@@ -399,6 +399,9 @@
   @media (max-width: 620px) { .light .long { display: none; } }   /* the phone's status row: one line each */
   @media (min-width: 2000px) { body { font-size: 17px; } }
   body.kiosk, body.kiosk * { cursor: none !important; -webkit-user-select: none; user-select: none; }
+  /* The car computer's own screen scrolls by a drag (below), so no scrollbar takes a small screen's width. */
+  html.kiosk, html.kiosk * { scrollbar-width: none; }
+  html.kiosk ::-webkit-scrollbar { display: none; }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 <style nonce="__NONCE__">
@@ -1788,9 +1791,10 @@
   $("startBtn").addEventListener("click", begin);
 
   /* ---------- the car computer's own screen: scrolling by dragging ----------
-     Some touchscreens report themselves as a mouse (a resistive 3.5-inch one, 28 November 2026): a finger's drag then
-     scrolled nothing, and only the thin scrollbar moved the cockpit. On the car computer's own screen a drag scrolls
-     what is under it, and the tap that ends a drag presses nothing. A real touchscreen scrolls by itself, as before. */
+     Some touchscreens report themselves as a mouse or as a pen (a resistive 3.5-inch one with a stylus, 28 November
+     2026): a finger's drag then scrolled nothing, and only the thin scrollbar moved the cockpit. On the car computer's
+     own screen a mouse's or a pen's drag scrolls what is under it, and the tap that ends a drag presses nothing. A
+     screen that reports touch scrolls by itself, as before. */
   let dragScroll = null, swallowClick = false;
   function scrollerOf(node) {
     for (let n = node; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
@@ -1803,7 +1807,7 @@
   document.addEventListener("pointerdown", e => {
     swallowClick = false;
     dragScroll = null;
-    if (!screen || e.pointerType !== "mouse" || e.button !== 0 || mode === "drive"
+    if (!screen || e.pointerType === "touch" || e.button !== 0 || mode === "drive"
         || e.target.closest("input, select, textarea")) return;
     dragScroll = { x: e.clientX, y: e.clientY, target: scrollerOf(e.target), moved: false };
   }, true);
@@ -1817,6 +1821,7 @@
     dragScroll.x = e.clientX; dragScroll.y = e.clientY;
   }, true);
   document.addEventListener("pointerup", () => { swallowClick = !!(dragScroll && dragScroll.moved); dragScroll = null; }, true);
+  document.addEventListener("pointercancel", () => { dragScroll = null; }, true);
   document.addEventListener("click", e => {
     if (!swallowClick) return;
     swallowClick = false;
@@ -1828,6 +1833,23 @@
      Served by the car computer itself, only to its own browser: no Start tap (the kiosk browser may
      play sound without one), no pointer, drive mode at every start whatever it was left on, and one bar
      or three kept on the car computer, so it survives a power cut that a browser's own storage might not. */
+  /* After an update the car computer has a new page, but its browser keeps the one it opened at power-up, before the
+     update was installed: a user's screen, 28 November 2026, said 1.8.1 and showed the old page until the next start.
+     p0/screen.py writes the page's fingerprint into it and gives the current one: when they differ, the screen opens
+     the new page (in drive mode, as at every start). */
+  const PAGE_ID = "__PAGE_ID__", PAGE_CHECK_MS = 10000;
+  async function checkPage() {
+    if (!screen || PAGE_ID.startsWith("__")) return;            // another server, or a car computer before 1.8.2
+    const a = document.activeElement;
+    if (a && a.matches("textarea, select, input:not([type=range])")) return;      // not while a note is written
+    try {
+      const r = await fetch("/api/screen", { cache: "no-store", signal: timeoutSignal(2000) });
+      if (!r.ok) return;
+      const s = await r.json();
+      if (s && typeof s.page === "string" && s.page && s.page !== PAGE_ID) location.reload();
+    } catch (_) { /* its server is starting again after an update: the next look */ }
+  }
+
   async function detectScreen() {
     try {
       const r = await fetch("/api/screen", { cache: "no-store", signal: timeoutSignal(2000) });
@@ -1836,6 +1858,8 @@
       if (!s || s.screen !== true) return;
       screen = s;
       document.body.classList.add("kiosk");
+      document.documentElement.classList.add("kiosk");
+      setInterval(checkPage, PAGE_CHECK_MS);
       $("screenHint").hidden = false;
       $("screenHint").textContent = "This is the car computer's own screen. It opens in drive mode at every start; one bar or three is kept on the car computer.";
       setText($("modeHint"), "One glance on a car mount. This screen opens in it at every start.");

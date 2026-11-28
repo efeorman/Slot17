@@ -3,6 +3,7 @@
 Run: python -m unittest display/test_screen.py. Nothing here stops, powers off or opens anything: the stop
 command is replaced with a recorder.
 """
+import hashlib
 import http.client
 import json
 import os
@@ -29,7 +30,8 @@ class ScreenTests(Base):
         self.screen = scr.Screen(self.sdir, self.settings, systemctl=lambda: dict(self.unit))
         self.pub.screen = pub.ScreenLink(self.sdir)
         self.page = self.dir / "page.html"
-        self.page.write_text("<html><script nonce=\"__NONCE__\"></script>THE PAGE</html>", encoding="utf-8")
+        self.page.write_text("<html><script nonce=\"__NONCE__\">const PAGE_ID = \"__PAGE_ID__\";</script>THE PAGE</html>",
+                             encoding="utf-8")
         self.shttpd = scr.Server(("127.0.0.1", 0), scr.make_handler(self.screen, self.page))
         self.sport = self.shttpd.server_address[1]
         threading.Thread(target=self.shttpd.serve_forever, daemon=True).start()
@@ -53,6 +55,9 @@ class ScreenTests(Base):
 
     def state(self):
         return json.loads(self.sreq("GET", "/api/state")[1])
+
+    def page_id(self):
+        return hashlib.sha256(self.page.read_bytes()).hexdigest()[:16]
 
     def burst(self, eid, ch=154, snr=55.0):
         with open(self.session / "events.jsonl", "a") as fh:
@@ -141,10 +146,11 @@ class ScreenTests(Base):
         self.assertIn("font-src data:", headers["Content-Security-Policy"])        # the page carries its own fonts
 
     def test_one_bar_or_three_is_kept_on_the_car_computer(self):
-        self.assertEqual(json.loads(self.sreq("GET", "/api/screen")[1]), {"screen": True, "bars": 1})
+        page = self.page_id()
+        self.assertEqual(json.loads(self.sreq("GET", "/api/screen")[1]), {"screen": True, "bars": 1, "page": page})
         self.assertEqual(self.sreq("POST", "/api/screen", {"bars": 3})[0], 204)
         self.assertEqual(json.loads(self.settings.read_text()), {"bars": 3})
-        self.assertEqual(json.loads(self.sreq("GET", "/api/screen")[1]), {"screen": True, "bars": 3})
+        self.assertEqual(json.loads(self.sreq("GET", "/api/screen")[1]), {"screen": True, "bars": 3, "page": page})
         for wrong in ({"bars": 2}, {"bars": True}, {"bars": "3"}, {"bars": 3, "x": 1}, {"mode": "cockpit"}, [3]):
             self.assertEqual(self.sreq("POST", "/api/screen", wrong)[0], 400, wrong)
         self.assertEqual(json.loads(self.settings.read_text()), {"bars": 3})
@@ -152,7 +158,49 @@ class ScreenTests(Base):
     def test_drive_or_cockpit_is_no_longer_kept_the_screen_opens_in_drive_mode(self):
         # What release 31 to 33 kept: the page now opens in drive mode at every start, and this reads as one bar.
         self.settings.write_text('{"mode": "cockpit"}')
-        self.assertEqual(json.loads(self.sreq("GET", "/api/screen")[1]), {"screen": True, "bars": 1})
+        self.assertEqual(json.loads(self.sreq("GET", "/api/screen")[1]), {"screen": True, "bars": 1, "page": self.page_id()})
+
+    # A user's screen, 28 November 2026: after the update it said 1.8.1 and showed the page its browser had opened at
+    # power-up, before the update was installed. The page carries its fingerprint; /api/screen gives the current one.
+    def test_the_page_carries_its_fingerprint_and_a_new_page_has_a_new_one(self):
+        old = self.page_id()
+        body = self.sreq("GET", "/")[1]
+        self.assertIn(f'const PAGE_ID = "{old}";'.encode(), body)
+        self.assertNotIn(b"__PAGE_ID__", body)
+        self.assertEqual(json.loads(self.sreq("GET", "/api/screen")[1])["page"], old)
+        new = self.page.with_name("page.html.new")      # as an update puts it in place: renamed over the old one
+        new.write_text("<html><script nonce=\"__NONCE__\">const PAGE_ID = \"__PAGE_ID__\";</script>THE NEXT PAGE</html>",
+                       encoding="utf-8")
+        os.replace(new, self.page)
+        self.assertNotEqual(self.page_id(), old)
+        self.assertEqual(json.loads(self.sreq("GET", "/api/screen")[1])["page"], self.page_id())
+        body = self.sreq("GET", "/")[1]
+        self.assertIn(b"THE NEXT PAGE", body)
+        self.assertIn(f'const PAGE_ID = "{self.page_id()}";'.encode(), body)
+        self.page.unlink()                                # the moment it is replaced: asked again in 2 s, not an error
+        status, body, _ = self.sreq("GET", "/")
+        self.assertEqual(status, 503)
+        self.assertIn(b'http-equiv="refresh" content="2"', body)
+        self.assertNotIn("page", json.loads(self.sreq("GET", "/api/screen")[1]))
+
+    def test_the_screen_ends_when_an_update_replaces_it_so_the_new_one_starts(self):
+        code = self.dir / "screen.py"
+        code.write_text("# this release\n")
+        ended = threading.Event()
+
+        class Httpd:
+            def shutdown(self):
+                ended.set()
+        threading.Thread(target=scr.watch_code, args=(Httpd(), code, 0.02), daemon=True).start()
+        time.sleep(0.15)
+        self.assertFalse(ended.is_set())                  # unchanged: it keeps serving
+        code.unlink()
+        time.sleep(0.15)
+        self.assertFalse(ended.is_set())                  # gone for a moment, while the update puts the new one in place
+        new = self.dir / "screen.py.new"
+        new.write_text("# the next release, a little longer\n")
+        os.replace(new, code)
+        self.assertTrue(ended.wait(2))
 
     def test_with_no_publisher_the_screen_says_why(self):
         msg = self.state()

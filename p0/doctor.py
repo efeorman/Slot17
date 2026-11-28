@@ -434,6 +434,9 @@ def check_disk(p):
         return []
     kind = storage_kind(p)
     on = f" on the {kind}" if kind else ""
+    if free < 0.5:
+        return [("Storage", PROBLEM, f"{free:.1f} GB free{on}: full, so the detector cannot keep its status. Delete old "
+                                     "folders in captures/")]
     if free < 5:
         return [("Storage", PROBLEM, f"{free:.1f} GB free{on}: recording has paused. Delete old folders in captures/")]
     # Recordings the storage could not write in time this session (1.5.1 writes them in batches, one sync each).

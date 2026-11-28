@@ -17,6 +17,10 @@ written so a power cut keeps it.
 Only this computer can reach it: it listens on 127.0.0.1 and refuses any other Host header (a web page in
 the kiosk browser cannot point a name of its own at it).
 
+After an update: the kiosk browser opened the page at power-up, before the update was installed. The page
+carries its fingerprint (written in when served) and /api/screen gives the current one, so the screen opens
+the new page by itself. This program ends when an update replaces it, and systemd starts the new one.
+
     python3 -B p0/screen.py                  serve on 127.0.0.1:5733 (deploy/install-screen.sh makes it a service)
     python3 -B p0/screen.py --port 5733
 """
@@ -43,6 +47,7 @@ PAGES = (ROOT / "p0" / "web" / "page.html", ROOT / "display" / "page.html")
 STALE_S = 4.0               # the publisher writes at least twice a second; this long without, it isn't running
 STREAM_POLL_S = 0.05        # how often a stream looks for a new state: the publisher's own loop
 STREAM_REPEAT_S = 2.0       # a repeat at least this often, so the page can tell a live link from a dead one
+CODE_CHECK_S = 5.0          # how often this program looks whether an update replaced it
 MAX_BODY = 8192
 MAX_WAITING_OPS = 32
 OP_KINDS = {"mark", "notify", "doctor", "bluetooth", "support", "logs", "poweroff"}
@@ -51,6 +56,9 @@ OP_ID = re.compile(r"[0-9a-f]{32}")
 SESSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z_.-]{0,79}")
 BLUETOOTH_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,19}")
 BARS = (1, 3)                # drive mode: the strongest channel's bar, or the three strongest channels' bars
+# While an update replaces the page: the kiosk browser asks again in 2 s instead of showing an error for good.
+PAGE_AGAIN = ('<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="2">'
+              '<title>Slot17</title><body style="background:#0b0e13"></body>')
 DETECTOR_UNIT = "tetra-detector.service"
 # The same policy as the display server's page (display/server.py), with a fresh nonce per page.
 PAGE_CSP = ("default-src 'none'; script-src 'nonce-{n}'; style-src 'nonce-{n}'; connect-src 'self'; "
@@ -280,14 +288,17 @@ def find_page():
 
 
 def make_handler(screen, page_path):
-    page_cache = {"key": None, "bytes": b""}
+    cache = [None]       # (stat, bytes, fingerprint), replaced whole, so a thread never sees half of one
 
-    def page_bytes():
+    def current_page():
+        """The page's bytes and fingerprint. An update renames a new file into place: read again when it differs."""
         st = page_path.stat()
-        key = (st.st_mtime_ns, st.st_size)
-        if key != page_cache["key"]:
-            page_cache.update(key=key, bytes=page_path.read_bytes())
-        return page_cache["bytes"]
+        key = (st.st_mtime_ns, st.st_size, st.st_ino)
+        now = cache[0]
+        if now is None or now[0] != key:
+            data = page_path.read_bytes()
+            now = cache[0] = (key, data, hashlib.sha256(data).hexdigest()[:16])
+        return now[1], now[2]
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -345,10 +356,20 @@ def make_handler(screen, page_path):
                 return self.send(200, "ok\n", "text/plain")
             if path == "/":
                 nonce = secrets.token_urlsafe(16)
-                return self.send(200, page_bytes().replace(b"__NONCE__", nonce.encode()), "text/html; charset=utf-8",
+                try:
+                    data, page_id = current_page()
+                except OSError:
+                    return self.send(503, PAGE_AGAIN, "text/html; charset=utf-8")
+                body = data.replace(b"__NONCE__", nonce.encode()).replace(b"__PAGE_ID__", page_id.encode())
+                return self.send(200, body, "text/html; charset=utf-8",
                                  {"Content-Security-Policy": PAGE_CSP.format(n=nonce)})
             if path == "/api/screen":
-                return self.send(200, json.dumps({"screen": True, "bars": read_bars(screen.settings)}))
+                out = {"screen": True, "bars": read_bars(screen.settings)}
+                try:
+                    out["page"] = current_page()[1]
+                except OSError:
+                    pass                                 # being replaced this moment: the page asks again
+                return self.send(200, json.dumps(out))
             if path == "/api/state":
                 return self.send(200, json.dumps(screen.message()))
             if path == "/api/stream":
@@ -416,6 +437,26 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = True
 
 
+def code_stamp(path):
+    try:
+        st = path.stat()
+    except OSError:
+        return None                                      # being replaced this moment
+    return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+
+def watch_code(httpd, path, every=CODE_CHECK_S):
+    """End when an update replaced this program, so systemd (Restart=always) starts the new one."""
+    first = code_stamp(path)
+    while True:
+        time.sleep(every)
+        now = code_stamp(path)
+        if first is not None and now is not None and now != first:
+            print("screen: an update replaced this program; it starts again", flush=True)
+            httpd.shutdown()
+            return
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=PORT)
@@ -426,6 +467,7 @@ def main(argv=None):
     digest = hashlib.sha256(page.read_bytes()).hexdigest()[:12]
     print(f"screen: serving {page.relative_to(ROOT)} ({digest}) on http://127.0.0.1:{args.port}/, "
           f"state from {screen.dir}", flush=True)
+    threading.Thread(target=watch_code, args=(httpd, Path(__file__).resolve()), daemon=True).start()
     try:
         httpd.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:

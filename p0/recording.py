@@ -18,6 +18,14 @@ import numpy as np
 
 MIN_FREE_BYTES = 5 * (1 << 30)
 MAX_PENDING_BYTES = 256 * (1 << 20)
+# With little space left (1.8.2). Below MIN_FREE_BYTES new recordings are refused at once and the per-window health
+# line keeps its 200-channel table once in CHANNEL_TABLE_EVERY (every 30 s); below HEALTH_MIN_FREE_BYTES the health
+# lines stop, and the heartbeat still carries the latest one. Matches, sightings and faults are always written. Each
+# health line is about 38 KB, four a second: about 0.56 GB an hour, which went on after the recordings had paused and
+# filled a user's SD card to 0.0 GB, so even the heartbeat could not be written (28 November 2026).
+HEALTH_MIN_FREE_BYTES = 1 << 30
+CHANNEL_TABLE_EVERY = 120
+SPACE_CHECK_S = 10.0        # how often the events thread looks at the free space
 
 
 def atomic_json(path, value, durable=True):
@@ -96,13 +104,17 @@ class Recorder:
     """
 
     def __init__(self, directory, max_bytes=MAX_PENDING_BYTES, min_free=MIN_FREE_BYTES,
-                 event_capacity=4096, sync=SYNCFS):
+                 event_capacity=4096, sync=SYNCFS, health_min_free=HEALTH_MIN_FREE_BYTES):
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
         self.events = queue.Queue(maxsize=event_capacity)
         self.data = queue.Queue(maxsize=DATA_CAPACITY)
         self.max_bytes = max_bytes
         self.min_free = min_free
+        self.health_min_free = health_min_free
+        self.space = "ok"           # "ok", "low" (below min_free) or "very_low" (below health_min_free)
+        self.thinned_events = 0     # health lines written without their channel table, or left out: never a fault
+        self._health_lines = 0
         self.sync = sync
         self.pending_bytes = 0
         self.event_errors = self.data_errors = self.dropped_events = self.skipped_data = 0
@@ -128,17 +140,38 @@ class Recorder:
             if self._stop.is_set():
                 self.dropped_events += 1
                 return False
+            if self.space != "ok" and isinstance(event, dict) and event.get("event_type") == "rf_health":
+                event = self._thin_health(event)
+                if event is None:
+                    return True
             self.events.put_nowait(json.dumps(event, allow_nan=False) + "\n")
             return True
         except (queue.Full, TypeError, ValueError):
             self.dropped_events += 1
             return False
 
+    def _thin_health(self, event):
+        """Little space left: the health line without its channel table (one in CHANNEL_TABLE_EVERY keeps it), or
+        none at all when almost none is left."""
+        if self.space == "very_low":
+            self.thinned_events += 1
+            return None
+        self._health_lines += 1
+        if self._health_lines % CHANNEL_TABLE_EVERY == 1:
+            return event
+        self.thinned_events += 1
+        thin = {key: value for key, value in event.items() if key != "channels"}
+        thin["channels_left_out"] = "low_disk"
+        return thin
+
     def samples(self, name, samples, metadata):
         if Path(name).name != name or not name or name in {".", ".."}:
             raise ValueError("recording name must be a plain filename")
         samples = np.ascontiguousarray(samples)
         size = samples.nbytes
+        if self.space != "ok":                    # the batch writer checks again before each file
+            self.skipped_data += 1
+            return "low_disk"
         with self._lock:
             if size > self.max_bytes - self.pending_bytes or self._stop.is_set():
                 self.skipped_data += 1
@@ -164,6 +197,7 @@ class Recorder:
                 "written_events": self.written_events, "written_data": self.written_data,
                 "batches": self.batches, "largest_batch": self.largest_batch, "syncs": self.syncs,
                 "slowest_batch_s": round(self.slowest_batch_s, 3),
+                "space": self.space, "thinned_events": self.thinned_events,
                 "durable": "syncfs" if self.sync is not None else "fsync",
                 "alive": self.alive(), "last_error": self.last_error}
 
@@ -187,8 +221,11 @@ class Recorder:
     def _events_loop(self):
         try:
             with (self.directory / "events.jsonl").open("a", encoding="utf-8") as events:
-                last_sync = time.monotonic()
+                last_sync, last_space = time.monotonic(), None
                 while not self._stop.is_set() or not self.events.empty():
+                    if last_space is None or time.monotonic() - last_space >= SPACE_CHECK_S:
+                        self._check_space()
+                        last_space = time.monotonic()
                     try:
                         line = self.events.get(timeout=0.05)
                     except queue.Empty:
@@ -209,6 +246,14 @@ class Recorder:
                 self._fsync(events, event=True)
         except Exception as exc:
             self._error(exc, event=True)
+
+    def _check_space(self):
+        try:
+            free = shutil.disk_usage(self.directory).free
+        except OSError:
+            return                                 # unknown is not full: as it was
+        self.space = ("ok" if free >= self.min_free else
+                      "low" if free >= self.health_min_free else "very_low")
 
     def _write_event(self, events, line):
         try:

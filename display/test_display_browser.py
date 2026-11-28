@@ -8,13 +8,17 @@ network conditions reproduced (hung requests, late stale responses) are exact.
 """
 import json
 from pathlib import Path
+import shutil
 import sys
+import tempfile
 import threading
 import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import server as srv  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "p0"))
+import screen as scr  # noqa: E402
 import display_publisher as pub
 
 try:
@@ -84,8 +88,8 @@ class BrowserTests(unittest.TestCase):
         cls.httpd.shutdown()
         cls.httpd.server_close()
 
-    def open(self, routes=None, width=390, cookie=True, start=True, init="", height=800):
-        ctx = self.browser.new_context(viewport={"width": width, "height": height})
+    def open(self, routes=None, width=390, cookie=True, start=True, init="", height=800, touch=False):
+        ctx = self.browser.new_context(viewport={"width": width, "height": height}, has_touch=touch)
         if cookie:
             ctx.add_cookies([{"name": "s17", "value": KEY, "url": self.url}])
         ctx.add_init_script(TONES)
@@ -888,6 +892,8 @@ class BrowserTests(unittest.TestCase):
         self.assertGreater(page.evaluate("scrollY"), 120)
         page.click("#driveBtn")                                          # a tap still presses
         self.wait(page, "document.getElementById('drive').hidden", False)
+        # No scrollbar on this screen: a drag scrolls. In an ordinary browser the page keeps its scrollbar.
+        self.assertEqual(page.evaluate("getComputedStyle(document.documentElement).scrollbarWidth"), "none")
         # In an ordinary browser a mouse drag stays a mouse drag.
         page = self.open(self.scripted(self.three()), width=480, height=320)
         page.mouse.move(240, 280)
@@ -896,6 +902,94 @@ class BrowserTests(unittest.TestCase):
             page.mouse.move(240, 280 - 20 * step)
         page.mouse.up()
         self.assertEqual(page.evaluate("scrollY"), 0)
+        self.assertEqual(page.evaluate("getComputedStyle(document.documentElement).scrollbarWidth"), "auto")
+
+    # The same user's screen after 1.8.1 still scrolled only by its scrollbar. A touchscreen can also report itself as a
+    # pen (a stylus), whose drag Chrome doesn't scroll by itself; one that reports touch scrolls by itself.
+    def test_on_the_car_computers_screen_a_pen_drag_scrolls_and_touch_scrolls_as_before(self):
+        def cockpit(page):
+            self.wait(page, "document.body.classList.contains('kiosk')", True)
+            page.click("#dExit")
+            self.wait(page, "document.getElementById('drive').hidden", True)
+            return page.context.new_cdp_session(page)
+
+        def centre(page, sel):
+            return page.evaluate(f"(() => {{ const r = document.querySelector('{sel}').getBoundingClientRect();"
+                                 " return [r.left + r.width / 2, r.top + r.height / 2]; })()")
+        page = self.open(self.screen_routes(self.three(), []), start=False, width=480, height=320)
+        cdp = cockpit(page)
+
+        def pen(kind, x, y, buttons):
+            cdp.send("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": "left", "buttons": buttons,
+                                                  "clickCount": 1, "pointerType": "pen"})
+
+        def pen_drag(x, y, dy):
+            pen("mouseMoved", x, y, 0)
+            pen("mousePressed", x, y, 1)
+            for step in range(1, 11):
+                pen("mouseMoved", x, y + dy * step / 10, 1)
+            pen("mouseReleased", x, y + dy, 0)
+        pen_drag(*centre(page, "#driveBtn"), 120)                       # a drag that starts on a button
+        time.sleep(0.3)
+        self.assertTrue(page.evaluate("document.getElementById('drive').hidden"), "the drag's end pressed it")
+        pen_drag(240, 280, -200)
+        self.assertGreater(page.evaluate("scrollY"), 150)
+        page.evaluate("scrollTo(0, 0)")
+        x, y = centre(page, "#driveBtn")
+        pen("mousePressed", x, y, 1)                                     # a tap still presses
+        pen("mouseReleased", x, y, 0)
+        self.wait(page, "document.getElementById('drive').hidden", False)
+
+        page = self.open(self.screen_routes(self.three(), []), start=False, width=480, height=320, touch=True)
+        cdp = cockpit(page)
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": 240, "y": 280}]})
+        for step in range(1, 11):
+            cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": 240, "y": 280 - 20 * step}]})
+            time.sleep(0.016)
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        self.wait(page, "scrollY > 150", True)
+        page.evaluate("scrollTo(0, 0)")
+        time.sleep(0.6)                                                  # the fling has ended
+        page.evaluate("scrollTo(0, 0)")
+        page.tap("#driveBtn")
+        self.wait(page, "document.getElementById('drive').hidden", False)
+
+    # The same user's screen said 1.8.1 after the update and still showed the old page: its browser had opened the page
+    # at power-up, before the update was installed. Through the real p0/screen.py: a new page is opened by itself.
+    def test_the_car_computers_screen_opens_the_new_page_after_an_update(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        page_file = tmp / "page.html"
+        page_file.write_bytes(PAGE.read_bytes())
+        screen = scr.Screen(tmp / "screen", tmp / "screen.json",
+                            systemctl=lambda: {"ActiveState": "inactive", "Result": "success"})
+        httpd = scr.Server(("127.0.0.1", 0), scr.make_handler(screen, page_file))
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        url = f"http://127.0.0.1:{httpd.server_address[1]}/"
+        ctx = self.browser.new_context(viewport={"width": 480, "height": 320})
+        self.addCleanup(ctx.close)
+        page = ctx.new_page()
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(url)
+        self.wait(page, "document.body.classList.contains('kiosk')", True)
+        page_id = page.evaluate("fetch('/api/screen').then(r => r.json()).then(s => s.page)")
+        self.assertRegex(page_id, "^[0-9a-f]{16}$")
+        self.assertIn(f'const PAGE_ID = "{page_id}"', page.content())     # the same: it doesn't open itself again
+        page.click("#dExit")
+        self.wait(page, "document.getElementById('drive').hidden", True)
+        new = tmp / "page.html.new"                                       # as an update puts it in place
+        data = PAGE.read_bytes()
+        end = data.rindex(b"</body>")
+        new.write_bytes(data[:end] + b"<!-- the next release -->\n" + data[end:])
+        with page.expect_navigation(timeout=15000):
+            new.replace(page_file)
+        self.wait(page, "document.body.classList.contains('kiosk')", True)
+        self.assertIn("the next release", page.content())
+        self.assertFalse(page.evaluate("document.getElementById('drive').hidden"))     # in drive mode, as at a start
+        self.assertEqual(errors, [])
 
     def test_three_bars_fit_every_screen_and_no_word_is_cut(self):
         cut = ("[...document.querySelectorAll('#drive .d-acts button span, #dBars span, #dStatus, #dVia, #dAlert, .d-rch')]"

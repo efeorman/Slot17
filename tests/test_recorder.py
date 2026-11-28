@@ -131,6 +131,60 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual({o["state"] for o in lines(self.dir / "recordings.jsonl")}, {"written"})
         self.assertGreaterEqual(r.syncs, 1)
 
+    def wait_for_space(self, r, state):
+        deadline = time.monotonic() + 5
+        while r.space != state and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(r.space, state)
+
+    @staticmethod
+    def health(i):
+        return {"event_type": "rf_health", "window_id": f"w{i}", "median_floor_db": -3.1,
+                "channels": [{"channel": c, "floor_db": -3.0, "peak_db": 1.0} for c in range(200)]}
+
+    def test_with_little_space_the_log_stops_growing_fast_and_matches_are_still_written(self):
+        """A user's SD card went to 0.0 GB: the recordings had paused at 5 GB, but the per-window health lines
+        (38 KB, four a second) went on, until even the heartbeat could not be written (1.8.2)."""
+        r = recording.Recorder(self.dir, min_free=10**30, health_min_free=0, sync=self.sync).start()
+        self.wait_for_space(r, "low")
+        for i in range(240):
+            self.assertTrue(r.event(self.health(i)))
+        self.assertTrue(r.event({"event_type": "match", "event_id": "m1", "confirmed": True}))
+        self.assertEqual(r.samples("w1.power", np.zeros(100, np.int8), {"format": "int8_db"}), "low_disk")
+        self.assertTrue(r.stop())
+        got = lines(self.dir / "events.jsonl")
+        self.assertEqual(len(got), 241)
+        health = [e for e in got if e["event_type"] == "rf_health"]
+        self.assertEqual([e["window_id"] for e in health if "channels" in e], ["w0", "w120"])   # every 30 s
+        self.assertTrue(all(e["channels_left_out"] == "low_disk" for e in health if "channels" not in e))
+        self.assertEqual(health[5]["median_floor_db"], -3.1)
+        self.assertEqual(got[-1]["event_id"], "m1")
+        self.assertEqual(lines(self.dir / "recordings.jsonl"), [])
+        snap = r.snapshot()
+        self.assertEqual((snap["space"], snap["thinned_events"], snap["skipped_data"]), ("low", 238, 1))
+        self.assertEqual((snap["dropped_events"], snap["event_errors"]), (0, 0))       # thinning is not a fault
+
+    def test_with_almost_no_space_only_matches_sightings_and_faults_are_written(self):
+        r = recording.Recorder(self.dir, min_free=10**30, health_min_free=10**30, sync=self.sync).start()
+        self.wait_for_space(r, "very_low")
+        for i in range(40):
+            self.assertTrue(r.event(self.health(i)))
+        self.assertTrue(r.event({"event_type": "human_observation", "kind": "police"}))
+        self.assertTrue(r.stop())
+        self.assertEqual([e["event_type"] for e in lines(self.dir / "events.jsonl")], ["human_observation"])
+        self.assertEqual((r.thinned_events, r.dropped_events, r.event_errors), (40, 0, 0))
+
+    def test_with_enough_space_every_health_line_keeps_its_channel_table(self):
+        r = self.recorder().start()
+        self.wait_for_space(r, "ok")
+        for i in range(130):
+            r.event(self.health(i))
+        self.assertTrue(r.stop())
+        got = lines(self.dir / "events.jsonl")
+        self.assertEqual(len(got), 130)
+        self.assertTrue(all(len(e["channels"]) == 200 for e in got))
+        self.assertEqual(r.thinned_events, 0)
+
 
 class SkippedRecordingsAreNoFault(unittest.TestCase):
     def test_only_lost_events_and_failed_writes_degrade_the_detector(self):

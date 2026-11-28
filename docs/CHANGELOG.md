@@ -2,6 +2,37 @@
 
 What changed, why, and what was tried and left out. Newest first. Figures come from our own car, receiver and drives; yours will differ.
 
+## 1.8.2: the car computer's screen opens the new page after an update, a pen's drag scrolls, and a full card no longer stops the status (28 November 2026)
+
+From the same user's 3.5-inch screen after the update to 1.8.1: the cockpit said 1.8.1, but the screen still showed the
+old drive mode and scrolled only by its scrollbar. And their SD card was full (0.0 GB), with the detector degraded.
+
+- **The new page after an update.** The car computer's screen opens its page at power-up, and an update is installed a
+  little later in the same start, once its tests pass. The screen then kept the old page for the whole drive, while
+  the cockpit already showed the new version. Now the page carries its fingerprint, and the screen opens the new page
+  by itself within about 10 seconds of an update, in drive mode as at every start (not while a note is being typed).
+  The screen's own server (`p0/screen.py`) starts again by itself when an update replaces it. This works from the
+  update after 1.8.2 on: the start that installs 1.8.2 itself still shows the old page until the next start.
+- **A pen's drag scrolls.** Some touchscreens report themselves as a pen (a stylus) rather than as a mouse or as touch,
+  and Chrome scrolls nothing on a pen's drag. On the car computer's own screen a pen's drag now scrolls like a mouse's
+  (1.8.1), a drag that starts on a button presses nothing, and a tap presses as before. A screen that reports touch
+  scrolls by itself, as before.
+- **No scrollbar on the car computer's own screen,** since a drag scrolls there. Phones and browsers keep theirs.
+- **With little space left, the log no longer fills the card.** Recording pauses below 5 GB free, but the detector's
+  log went on with a health line for every quarter second, each with a table of all 200 channels: about 0.56 GB an
+  hour. On a user's SD card that went on until the card was full, so the detector could no longer write its status
+  and showed as degraded. Now, below 5 GB free, those lines keep the channel table only every 30 seconds (about
+  0.05 GB an hour), and below 1 GB they stop; the car computer's screen and the apps still show the latest health,
+  and matches, sightings and faults are always written. New recordings are refused at once below 5 GB, as before.
+  A full card still needs old drive folders deleted (`~/Slot17/captures/`): recordings are never deleted by
+  themselves.
+- Detection, the apps and the setup are unchanged.
+
+Tests: browser 64, two new: a pen's and a finger's drag on the car computer's screen, and the screen opening the new
+page through the real `p0/screen.py` after the page is replaced. Screen server 14, two new: the page's fingerprint, and
+the server ending when an update replaces it. Detector, three new: with little space, with almost none, and with
+enough, each with the health lines and a match or a sighting.
+
 ## 1.8.1: drive mode on small screens, and scrolling on a touchscreen that acts as a mouse (28 November 2026)
 
 From a user's car computer with a 3.5-inch 480 x 320 resistive touchscreen in a case on a Raspberry Pi 5:
