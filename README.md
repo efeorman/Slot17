@@ -114,15 +114,10 @@ Not used to Linux? [SETUP-WITH-AI.md](docs/SETUP-WITH-AI.md) has a prompt for an
 
 **Who makes your login.** Imager, if you set a username and password there; otherwise the Pi, from `username` and `password` in `slot17.txt`. Either way it is the account you log in with over SSH, and an account that already exists is never changed: a password in `slot17.txt` is then ignored and removed. There is no default password. With neither, the card installs nothing and says so in `slot17-setup.log`; add the two lines, then cut the power and plug it back in.
 
-**What the first start sets up.** Everything on the Pi that the setup in step 3 does with its recommended answers: the detector, which from then on starts by itself at every power-up (at once, if the receiver is plugged in); the link to your server, if `slot17.txt` has one; Bluetooth to the app (on, unless `bluetooth=no`); updates by themselves; the receiver's driver (an SDRplay's only with `sdrplay_licence=accepted`); and logs that survive power cuts. The display server is not on the Pi: that is [step 2](#step-2-set-up-the-display-server), or none with Bluetooth. Left for later, each with one command on the Pi: [a 4G stick](#optional-a-4g-stick-instead-of-the-hotspot), [a screen on the Pi](#optional-a-screen-on-the-pi), Pushover notifications (`bash ~/Slot17/setup.sh car` asks), and calibrating the receiver.
+**What the first start sets up.** Everything on the Pi that the setup in step 3 does with its recommended answers: the detector, which from then on starts by itself at every power-up (at once, if the receiver is plugged in); the link to your server, if `slot17.txt` has one; Bluetooth to the app (on, unless `bluetooth=no`); updates by themselves; the receiver's driver (an SDRplay's only with `sdrplay_licence=accepted`); and logs that survive power cuts. The display server is not on the Pi: that is [step 2](#step-2-set-up-the-display-server), or none with Bluetooth. Left for later, each with one command on the Pi: [a 4G stick](#optional-a-4g-stick-instead-of-the-hotspot), [a screen on the Pi](#optional-a-screen-on-the-pi), and Pushover notifications (`bash ~/Slot17/setup.sh car` asks).
 
 <a id="calibrating-the-receiver"></a>
-**Calibrating the receiver.** The first start doesn't calibrate. Slot17 runs without it, with no frequency correction (0 ppm); calibrating once, with the antenna connected, measures how far your receiver's frequency is off. The detector has already opened the receiver in this power-up, and a second opening can make it stop responding, so stop the detector, calibrate, then cut the power and plug it back in; the detector starts with the correction. If the receiver stopped answering, that power cut fixes it too.
-
-```bash
-sudo systemctl stop tetra-detector.service
-bash ~/Slot17/setup.sh car --calibrate --no-start
-```
+**The receiver's frequency.** Every receiver's frequency is a little off, and a TETRA channel is only 25 kHz wide. Since 1.9.2 the detector measures that by itself, so there is nothing to calibrate. It learns the error from the bursts it recognises during a drive: at least 20 strong ones, on 3 channels or more. It uses the result from the next start, and keeps refining it on every drive. `bash ~/Slot17/setup.sh doctor` shows what it learned, on its **Calibration** line. Only a receiver more than about 8 ppm off, such as an RTL-SDR stick without a TCXO, needs a rough start by hand first ([RECEIVERS.md](docs/design/RECEIVERS.md)).
 
 Then go on to [step 4](#step-4-install-the-app); the optional parts of [step 3](#step-3-set-up-the-pi) apply to the image too. [BUILD.md](docs/BUILD.md) walks through the whole build, hardware included.
 
@@ -241,8 +236,9 @@ It installs everything and runs the detector's own tests (about a minute; they n
 | Connect to a display server? | **Yes**, if you have one: paste the server address and the Pi key from step 2. Without a server, say no: Bluetooth then sets up with a [pairing code](#without-a-server) |
 | Send alerts over Bluetooth too? | **Yes**: the app then gets everything straight from the Pi, also without internet. Say no if you'd rather the Pi weren't visible to Bluetooth scanners nearby, or what it sends readable by a phone nearby. It then asks for the name phones show (Enter keeps **Slot17**), and without a server for the pairing code the app made (Enter makes one here, to type into the app). See [Bluetooth to the app](#optional-bluetooth-to-the-app) |
 | Set up Pushover notifications? | Optional. You need a Pushover app token and user key |
-| Calibrate the receiver? | **Yes**, once, with the antenna connected. It measures how far your receiver's frequency is off, which differs per receiver |
-| Start it now? | **Yes**. Not asked after a calibration: the receiver is opened only once per power-up, so the detector then starts at the next power-up |
+| Start it now? | **Yes** |
+
+It no longer asks to calibrate the receiver: the detector learns its frequency by itself ([The receiver's frequency](#calibrating-the-receiver)).
 
 From now on the detector **starts by itself every time the Pi gets power**. You don't need to log in again for normal use.
 
@@ -253,8 +249,8 @@ bash ~/Slot17/setup.sh car --check
 ```
 
 **Changing a setting later.** The detector runs as a background service (`tetra-detector.service`), which
-`systemctl` starts and stops. The setup only runs with the detector stopped, and it asks again whether to calibrate
-and start. Say no to both, or add `--no-calibrate --no-start`: the receiver was already opened once in this power-up,
+`systemctl` starts and stops. The setup only runs with the detector stopped, and it asks again whether to start it.
+Say no, or add `--no-start`: the receiver was already opened once in this power-up,
 and a second opening can make it stop responding. The detector starts again at the next power-up. For example:
 
 ```bash
@@ -464,7 +460,7 @@ Environment=SLOT17_CHECK_THREADS=2
 | The app feels slow, or you want to know which network the Pi is on | Open the app's **Pi** screen, card **Connection**: the phone's round trip to the server, the network the Pi uses (4G stick, hotspot or cable) and its upload times over the last minute, and for the stick its signal (RSRP; from -90 dBm is good, under -105 weak), quality, its own ping to the server and whether data roaming is on. Needs Pi software 1.2.1 and app 1.4.9 or later |
 | **Undervoltage** or **throttling** warnings | The power supply or cooling is too weak. Check on the Pi, with the engine running: `vcgencmd get_throttled` (`0x0` is fine; `0x1` is undervoltage now, `0x4` throttled now, `0x8` too hot now; the same with `0x10000`, `0x40000`, `0x80000` means since power-up), `vcgencmd measure_temp`, and on a Pi 5 `vcgencmd pmic_read_adc EXT5V_V` (about 5.1 V is good, under 4.8 V is too low). Put the Pi on the charger's main port with nothing else on that charger; if it still says undervoltage, use a 12 V to 5 V 5 A converter (see [What you need](#what-you-need)). For heat: a case with a fan, out of the sun |
 | No sound on the iPhone | Open the app again, because iOS needs that to start the sound. Check the volume and **Settings > Sound** in the app. The app's Logs screen says why each alert did or didn't make a sound |
-| Calibration found no carriers | Your country may not use 390–395 MHz for the base stations, or the antenna isn't connected. Slot17 still runs, without a frequency correction (0 ppm). Connect the antenna and calibrate again, as in [Calibrating the receiver](#calibrating-the-receiver) |
+| `setup.sh doctor` says the frequency is **not learned yet** | The detector learns it from strong matches during a drive: at least 20 bursts of 15 dB or more, on 3 channels. Until then it uses what it had (0 ppm on a new install), and detection works. A quiet road may need a longer drive. If it stays unlearned after several drives with matches, the receiver may be more than about 8 ppm off: see [RECEIVERS.md](docs/design/RECEIVERS.md). To start again from 0, delete `~/Slot17/p0/calibration.learned.local.json` |
 | The storage is full | Old recordings are never deleted automatically. Below 5 GB free the Pi stops recording and writes much less to its log (from 1.8.2), so it keeps detecting, but delete old folders in `~/Slot17/captures/` |
 | Bluetooth: **A different car computer answered**, or it never connects | Settings, Bluetooth to the car computer, **Set up again**, with the Pi on and nearby. On the Pi, `bash ~/Slot17/setup.sh doctor` has a Bluetooth line. On Android, allow **Nearby devices** for Slot17, and switch Location on while setting up |
 | Bluetooth: the phone asks to **pair**, or to confirm a code, at every connection | On the Pi, with the detector stopped (`sudo systemctl stop tetra-detector.service`), run `bash ~/Slot17/setup.sh car --bluetooth --no-calibrate --no-start` once (since 1.5.1 it stops the Pi from asking phones to pair), then forget the Pi in the phone's own Bluetooth settings. The app's Bluetooth card says when this is still needed |
@@ -494,7 +490,7 @@ A match also says which rule made it, in `matched_burst.rule`: `standard`, or `w
 
 Since 1.2.6 every match also says `band_edge`: true for channels 0–2 and 196–199, the three and four channels at the two ends of the receiver's 5 MHz, examined only since 1.2.6. A strong signal just outside 380–385 MHz could in principle fold onto them, so they can be counted apart.
 
-Since 1.2.5 a match also carries `matched_burst.carrier_hz`: the burst's carrier offset measured over the whole burst, and `carrier_noise_hz`, its uncertainty. From about 15 dB it is good to 0.3 to 2 Hz, where the older `residual_offset_hz` (training pattern only) scatters by tens of Hz. It is a record for research and decides nothing. Our receiver's own frequency drifts by 37 to 124 Hz over a drive, so compare values within minutes, not between drives.
+Since 1.2.5 a match also carries `matched_burst.carrier_hz`: the burst's carrier offset measured over the whole burst, and `carrier_noise_hz`, its uncertainty. From about 15 dB it is good to 0.3 to 2 Hz, where the older `residual_offset_hz` (training pattern only) scatters by tens of Hz. It decides nothing about a match. Since 1.9.2 the strong ones teach the detector the receiver's frequency error ([The receiver's frequency](#calibrating-the-receiver)). Our receiver's own frequency drifts by 37 to 124 Hz over a drive, so compare values within minutes, not between drives.
 
 Most unchecked candidates are one short burst of interference seen on every channel at once. `unchecked_own_burst` in the heartbeat and `summary.json` counts the ones that matter: candidates holding a burst at a moment of their own that was never looked at. It should stay at or near zero.
 
@@ -548,7 +544,7 @@ The public repository runs these tests by itself, on every push to `main` and ev
 
 | Command | What it covers |
 |---|---|
-| `python -B p0/preflight.py --offline --tests` | The detector: 369 tests. Before every detector start the Pi runs them only if its code changed since they last passed, and in any case every 20th start; otherwise a smoke test of a few seconds (`--tests-if-changed`) |
+| `python -B p0/preflight.py --offline --tests` | The detector: 385 tests. Before every detector start the Pi runs them only if its code changed since they last passed, and in any case every 20th start; otherwise a smoke test of a few seconds (`--tests-if-changed`) |
 | `python -m unittest display/test_hardening.py` | Server and Pi limits |
 | `python -m unittest display/test_app_backend.py` | What the app uses on the server |
 | `python -m unittest display/test_display.py` | Display logic |
@@ -589,7 +585,7 @@ Read [SECURITY.md](SECURITY.md) before relying on this. The main points:
 - **iOS decides when the app runs.** iOS sometimes pauses the app for 5–36 seconds in the background, and can end it, after which it stays silent until you open it again.
 - **CarPlay shows a Live Activity, not an app.** A CarPlay app needs permission from Apple.
 - **Bluetooth needs iOS 18 on an iPhone**, reaches about as far as the car, and the Pi is visible to Bluetooth scanners nearby under its name whenever Bluetooth is on, also while your phone is connected (it keeps advertising, more slowly, so a second phone can join). If iOS ended the app, it reconnects but beeps again only once the app is opened, as without Bluetooth. The first set-up needs the server or a pairing code.
-- **Frequency drift.** A receiver's frequency changes with temperature and age. Ours measured +9.6 and later +4.1 ppm (parts per million: a tiny offset). Detection worked at both settings, but recalibrating now and then does no harm.
+- **Frequency drift.** A receiver's frequency changes with temperature and age (it is measured in ppm, parts per million: a tiny offset). Since 1.9.2 the detector learns it again on every drive, so it follows that by itself. On 7 of our drives it found 3.8 to 4.1 ppm for our Airspy.
 
 ## Repository layout
 

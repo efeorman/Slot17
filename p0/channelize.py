@@ -54,6 +54,16 @@ CHANNELS = 200
 USABLE_HZ = 5.0e6
 EDGE_LOW, EDGE_HIGH = 3, 195
 
+# The detector's correction, fixed for its session (watch.py, from autocal.py: learned, else measured by hand).
+# None: read the calibration file at each call, as the offline tools and the tests do.
+_SESSION_PPM = None
+
+
+def use_calibration(ppm):
+    """Fix the frequency correction for this process; None goes back to reading the file."""
+    global _SESSION_PPM
+    _SESSION_PPM = None if ppm is None else float(ppm)
+
 
 def raster_base(centre_hz):
     return BASE_DL_HZ if centre_hz > 387e6 else BASE_UL_HZ
@@ -124,7 +134,7 @@ def channelise(iq, fs, centre_hz, frame_ms=DEFAULT_FRAME_MS, apply_cal=True,
                          f"channelisation would straddle bins")
     n_fft = base_bins * oversample
 
-    cal_ppm = load_calibration() if apply_cal else 0.0
+    cal_ppm = (_SESSION_PPM if _SESSION_PPM is not None else load_calibration()) if apply_cal else 0.0
 
     # The raster alignment is done by ROLLING BINS, not by rotating samples.
     # 12.5 kHz is exactly `oversample/2` fine bins, so the shift is an integer

@@ -454,16 +454,26 @@ def check_disk(p):
 
 def check_settings(p):
     out = []
-    if p.exists(ROOT / "p0/calibration.local.json"):
-        out.append(("Calibration", OK, "this receiver's own (calibration.local.json)"))
+    # Since 1.9.2 the detector learns the receiver's frequency from the bursts it recognises (autocal.py).
+    learned = (_json(p.read(ROOT / "p0/calibration.learned.local.json")) or {}).get("receivers")
+    entries = [e for e in (learned.values() if isinstance(learned, dict) else [])
+               if isinstance(e, dict) and isinstance(e.get("median_ppm"), (int, float))]
+    if entries:
+        e = max(entries, key=lambda x: str(x.get("measured_utc", "")))
+        out.append(("Calibration", OK, f"learned by the detector: {e['median_ppm']:+.2f} ppm from "
+                                       f"{e.get('bursts')} bursts on {e.get('channels')} channels, "
+                                       f"{str(e.get('measured_utc', ''))[:10]}"))
+    elif p.exists(ROOT / "p0/calibration.local.json"):
+        out.append(("Calibration", OK, "measured by hand (calibration.local.json); the detector refines it from "
+                                       "strong matches during a drive"))
     else:
         # calibration.json may be the shipped example or, on an older install, this receiver's own
         # measurement: the doctor cannot tell, so it says what the file says.
         cal = _json(p.read(ROOT / "p0/calibration.json")) or {}
         ppm, when = cal.get("median_ppm"), str(cal.get("measured_utc", ""))[:10]
         said = f"{ppm:+.2f} ppm, measured {when}" if isinstance(ppm, (int, float)) and when else "no measurement in it"
-        out.append(("Calibration", NOTE, f"calibration.json ({said}). If that was not measured on this receiver, "
-                                         "bash setup.sh car can measure it"))
+        out.append(("Calibration", NOTE, f"not learned yet: the detector learns the receiver's frequency by itself "
+                                         f"from strong matches during a drive. Until then calibration.json ({said})"))
     if not p.exists(PUSHOVER_CONFIG):
         out.append(("Pushover", NOTE, "not set up (optional; the app can show faults itself)"))
     else:

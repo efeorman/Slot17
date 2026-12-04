@@ -931,6 +931,13 @@ class WholeDetectorOnAnRsp1b(unittest.TestCase):
         self.assertEqual(session["gain"], {"lna_state": 2, "if_gain_reduction_db": 40, "agc": False})
         self.assertFalse(session["agc"])
         self.assertEqual(summary["receiver"]["model"], "RSP1B")
+        # The session's frequency correction is chosen once the receiver is open, and recorded (autocal.py, 1.9.2).
+        fixed = [e for e in events if e.get("event_type") == "frequency_correction"]
+        self.assertEqual(len(fixed), 1)
+        self.assertEqual(fixed[0]["receiver"]["kind"], "rsp1b")
+        self.assertIn("Frequency correction:", out)
+        self.assertIn(beat["frequency_correction"]["source"], ("learned", "hand", "file", "none"))
+        self.assertEqual(summary["frequency_correction"]["ppm"], fixed[0]["ppm"])
         self.assertGreater(beat["receiver"]["callbacks"], 0)
         self.assertEqual(beat["receiver"]["gaps"], 0)
         self.assertEqual(beat["dropped"], 0)

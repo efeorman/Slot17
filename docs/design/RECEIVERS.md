@@ -41,8 +41,12 @@ the detector starts, and until then the first try counted, so a whole drive coul
 - **An RSP:** the detector also waits up to 45 s for SDRplay's service to answer and to list the receiver, and says
   so when another program holds it. Its service starts after `sdrplay.service`, and that service, which carries the
   RSP's USB traffic, runs at a higher priority than the detector (`Nice=-10`).
-- **Before calibration:** a receiver runs with no frequency correction (0 ppm) until it is calibrated. Until 1.7.2
-  the shipped `calibration.json` held our own Airspy's +4.09 ppm, which is wrong for any other receiver.
+- **The frequency:** a new receiver starts with no frequency correction (0 ppm). Since 1.9.2 the detector learns
+  the error from the bursts it recognises (`p0/autocal.py`), saves it per receiver (kind, serial numbers, sample
+  rate) and uses it from the next start. A receiver must be within about ±8 ppm for bursts to be recognised at
+  all (synthetic bursts at 25 dB: still at 11 ppm, lost at 13; one field burst was lost at 11 ppm). An Airspy,
+  an RSP and RTL-SDR sticks with a TCXO are well inside that. Until 1.7.2 the shipped `calibration.json` held
+  our own Airspy's +4.09 ppm, which is wrong for any other receiver.
 - **Overload:** the receiver's own word counts. An RTL stick's 8-bit clipping (from 0.1 % of its samples at 0 or 255)
   and the RSP's overload event mark the window as saturating, as the 16-bit stream near its limits does for the
   Airspy. The joined RTL stream is scaled well below those limits, so it could never show it by itself.
@@ -185,7 +189,9 @@ not counted as lost samples: until 1.8.0 they were, which degraded the session a
 stick A from the carriers below 392.5 MHz and stick B from those above. It saves each stick's error as `ppm_a`
 and `ppm_b` in whole ppm, which is what librtlsdr takes, and keeps what is left over (at most 0.5 ppm) as the
 shared correction. librtlsdr's sign convention was taken from its source: the tuner's crystal is taken to run at
-nominal × (1 + ppm/10⁶).
+nominal × (1 + ppm/10⁶). Since 1.9.2 the detector learns the shared correction by itself, on top of the sticks'
+own settings (`p0/autocal.py`). A learned value belongs to those settings, so a new `ppm_a` or `ppm_b` starts it
+again. The capture above is then only needed for sticks more than about 8 ppm off, or 2 ppm apart.
 
 **Which captures calibration measures.** Only those made the way this computer's receiver is set up now:
 - the same kind;
@@ -249,7 +255,8 @@ per receiver.
 
 1. `bash ~/Slot17/setup.sh car --receiver rsp1b`: shows SDRplay's licence and installs the API and its service.
 2. `bash ~/Slot17/setup.sh doctor`: "Receiver" and "SDRplay API" ok.
-3. `bash ~/Slot17/setup.sh car --calibrate --no-display --no-notify`, with the antenna connected.
+3. After a drive with matches, `bash ~/Slot17/setup.sh doctor`: the **Calibration** line says what the
+   detector learned (1.9.2). No calibration capture is needed.
 4. Ten minutes parked, then read the heartbeat's `receiver` counters:
    - `gaps` should be 0, and `gap_detection` should still be `on`. If it switched itself off, `firstSampleNum`
      means something else on this receiver.

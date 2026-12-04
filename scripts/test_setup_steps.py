@@ -116,9 +116,11 @@ class Steps(unittest.TestCase):
 
 class OneOpeningPerSetup(Steps):
     def test_the_default_answers_open_the_receiver_once(self):
+        """Since 1.9.2 the detector learns the frequency (p0/autocal.py): the defaults no longer calibrate, so the
+        one opening is the detector's."""
         captures, starts, _, out = self.calibrate_and_start()
-        self.assertEqual((len(captures), len(starts)), (1, 0), out)
-        self.assertIn("starts by itself at the next power-up", out)
+        self.assertEqual((len(captures), len(starts)), (0, 1), out)
+        self.assertIn("learned by the detector", out)
 
     def test_calibrating_and_an_explicit_start_still_open_it_once(self):
         captures, starts, _, out = self.calibrate_and_start(CALIBRATE="yes", START="yes")
@@ -129,7 +131,7 @@ class OneOpeningPerSetup(Steps):
         self.assertEqual((len(captures), len(starts)), (0, 1), out)
 
     def test_without_autostart_the_note_says_how_to_start_it(self):
-        captures, starts, _, out = self.calibrate_and_start(AUTOSTART="0")
+        captures, starts, _, out = self.calibrate_and_start(AUTOSTART="0", CALIBRATE="yes")
         self.assertEqual(len(starts), 0, out)
         self.assertIn("sudo systemctl start tetra-detector.service", out)
 

@@ -472,6 +472,12 @@ def _finish_event(h, recording, ch, floors, ctx, writer, window_id, sample_start
     h["call_like"] = bool(h.get("confirmed") and run >= detect_mod.CALL_MIN_RUN)
     if h.get("confirmed"):
         st.confirmed += 1
+        learner = getattr(ctx, "autocal", None)
+        if learner is not None:
+            try:
+                learner.add(h)
+            except Exception:                 # noqa: BLE001 - learning the frequency must never cost a match
+                st.telemetry_errors = getattr(st, "telemetry_errors", 0) + 1
         if h["call_like"]:
             st.call_matches = getattr(st, "call_matches", 0) + 1
         if (h.get("matched_burst") or {}).get("rule") == "weak":

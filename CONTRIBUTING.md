@@ -28,6 +28,7 @@ A channel can carry several radios. Timing and signal trend can't establish iden
 | `p0/watch.py` | Owns the process: USB setup, callback ring, worker, watchdog and session lifecycle |
 | `p0/pipeline.py` | Energy candidates, fair confirmation scheduling, telemetry and recording requests |
 | `p0/channelize.py` | 25 kHz channel power, with frequency calibration |
+| `p0/autocal.py` | The receiver's frequency error, learned from the bursts the detector recognises |
 | `p0/detect.py` | Sensitive energy candidates and advisory timing; not protocol confirmation |
 | `p0/phy.py`, `p0/confirmation.py` | Training-pattern recognition and its exact replay |
 | `p0/recording.py` | Bounded background recorder with explicit write results |

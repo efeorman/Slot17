@@ -29,6 +29,8 @@ import notify
 import failure
 import receiver as receivers
 import recording
+import autocal
+import channelize
 from version import provenance
 from detect import load_downlink_channels, BurstHistory
 
@@ -549,6 +551,17 @@ def describe_fault(reason):
             else f"{reason['fault']} {reason['total']}")
 
 
+def frequency_correction(ctx):
+    """The session's correction and what it has learned so far (autocal.py), or None before the receiver opened."""
+    learner = getattr(ctx, "autocal", None)
+    if learner is not None:
+        try:
+            return learner.status()
+        except Exception as exc:              # noqa: BLE001 - a record must not stop the liveness write
+            return {"error": f"{type(exc).__name__}: {exc}"[:200]}
+    return getattr(ctx, "frequency_correction", None)
+
+
 def build_summary(final, *, stats, ring, ctx, recorder, started_mono,
                   receiver, failed, failure_reason, recorder_drained):
     """Session counters, built repeatedly so an interrupted drive keeps them.
@@ -593,6 +606,7 @@ def build_summary(final, *, stats, ring, ctx, recorder, started_mono,
             "telemetry_errors": stats.telemetry_errors, "heartbeat_errors": stats.heartbeat_errors,
             "notifications": ctx.notifier.snapshot() if getattr(ctx, "notifier", None) else None,
             "receiver": receiver, "software": provenance(),
+            "frequency_correction": frequency_correction(ctx),
             "host_at_end": diagnostics.host_health() if final else None}
 
 
@@ -646,6 +660,7 @@ def write_heartbeat(path, ctx, ring, now_t):
     data['rf_health'] = getattr(ctx, 'rf_health', None)
     data['host_health'] = ctx.host_sampler.latest if getattr(ctx, 'host_sampler', None) else None
     data['sample_rate_hz'] = getattr(ctx, 'fs', None)
+    data['frequency_correction'] = frequency_correction(ctx)
     data['gain_indices'] = getattr(ctx, 'gain', None)
     # The receiver's own counters (an RSP's overloads, gaps, ...); the Airspy has none, so its heartbeat is unchanged.
     receiver_status = getattr(ctx, "receiver_status", None)
@@ -998,12 +1013,22 @@ def main():
         if waited >= 1.0:
             print(f"Receiver: on USB after {waited:.1f} s", flush=True)
         rx.open()
+        # The frequency correction is fixed for the session once the receiver says what it is: the value this
+        # receiver's own matches taught an earlier session, else the one measured by hand (autocal.py).
+        correction = autocal.session_correction(kind, rx.info, fs)
+        channelize.use_calibration(correction.ppm)
+        ctx.frequency_correction = correction.record()
+        ctx.autocal = autocal.Learner(correction, session=os.path.basename(outdir)) if autocal.enabled() else None
+        print(f"Frequency correction: {correction.ppm:+.2f} ppm, {correction.describe()}", flush=True)
+        recorder.event({"schema_version": 1, "event_type": "frequency_correction", "utc": time.time(),
+                        **correction.record(), "learning": ctx.autocal is not None})
         rx.start()
         # Discard pre-tune samples before the worker starts.
         worker.start()
         last_in, last_windows = ring.write, 0
         last_advance = last_window = time.monotonic()
         last_hb = last_summary = 0.0
+        last_learned = time.monotonic()
         while not _stop.is_set():
             now = time.monotonic()
             if duration is not None and now - started_mono >= duration:
@@ -1044,6 +1069,12 @@ def main():
                     # Empty as well: a steady fault that has ended must be able to report a new episode.
                     if ctx.notifier:
                         ctx.notifier.alert_health(beat["degraded_reasons"])
+            if getattr(ctx, "autocal", None) is not None and now - last_learned >= autocal.SAVE_EVERY_S:
+                last_learned = now
+                try:
+                    ctx.autocal.save()
+                except (OSError, ValueError) as exc:
+                    note_metadata_error(stats, "learned calibration", exc)
             if now - last_summary >= SUMMARY_INTERVAL_S:
                 last_summary = now
                 try:
@@ -1082,13 +1113,16 @@ def main():
         if not recorder_drained:
             print("Recorder did not finish: some events or recordings may be missing", flush=True)
         # Each on its own: the lock must be released whatever happens to these files.
-        for what, write in (("heartbeat", lambda: write_heartbeat(heartbeat, ctx, ring, time.time())),
+        for what, write in (("learned calibration", lambda: getattr(ctx, "autocal", None) and ctx.autocal.save()),
+                            ("heartbeat", lambda: write_heartbeat(heartbeat, ctx, ring, time.time())),
                             ("summary", lambda: write_summary(final=True, recorder_drained=recorder_drained))):
             try:
                 write()
-            except OSError as exc:
+            except (OSError, ValueError) as exc:
                 note_metadata_error(stats, what, exc)
                 print(f"Could not write the final {what}: {type(exc).__name__}: {exc}", flush=True)
+        # The correction belongs to this session: a later one in the same process (the tests) reads its own.
+        channelize.use_calibration(None)
         instance_lock.close()
     print(f"Completed {stats.windows} windows; {stats.confirmed}/{stats.hits} candidates recognised.")
     return failure_exit if failed else 0

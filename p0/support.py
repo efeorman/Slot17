@@ -257,7 +257,7 @@ def system_text(run=_run):
 def settings():
     """What may be shown of the settings: never a key, token or password."""
     out = {}
-    for name in ("calibration.local.json", "downlink_channels.local.json"):
+    for name in ("calibration.local.json", "calibration.learned.local.json", "downlink_channels.local.json"):
         data = _json(ROOT / "p0" / name)
         if data:
             out[name] = data

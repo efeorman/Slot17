@@ -25,7 +25,9 @@
 #     --accept-sdrplay-licence  install SDRplay's API without asking (for someone who has read its licence)
 #     --screen / --no-screen        show the display page full screen on a screen attached to this computer,
 #                                   at every power-up, or switch that off (deploy/install-screen.sh)
-#     --calibrate / --no-calibrate  measure this receiver's frequency error, or not
+#     --calibrate / --no-calibrate  measure this receiver's frequency error from the downlink now, or not. Not
+#                                   needed since 1.9.2: the detector learns it (p0/autocal.py); --calibrate is a
+#                                   rough start for a receiver more than about 8 ppm off
 #     --start / --no-start          start the detector at the end, or not
 #     --no-autostart        don't start the detector at every power-up
 #     --no-services         install packages and run the checks only (for testing)
@@ -110,7 +112,7 @@ import json, sys
 s = json.load(sys.stdin)
 print("on, shown as " + s["name"] if s["on"] else "off")' 2>/dev/null || echo unknown)"
     printf '  %-22s %s\n' "Notifications" "$([ -f "$HOME/.config/tetra-pushover.json" ] && echo configured || echo 'not configured')"
-    printf '  %-22s %s\n' "Own calibration" "$([ -f "$PROJECT/p0/calibration.local.json" ] && echo yes || echo 'no, using the shipped example')"
+    printf '  %-22s %s\n' "Frequency" "$(if [ -f "$PROJECT/p0/calibration.learned.local.json" ]; then echo 'learned by the detector'; elif [ -f "$PROJECT/p0/calibration.local.json" ]; then echo 'measured by hand; the detector refines it'; else echo 'not learned yet: the detector learns it during a drive'; fi)"
 }
 
 if [ "$CHECK" = 1 ]; then
@@ -127,7 +129,7 @@ fi
 cat <<EOF
 
 ${BOLD}Setting up the Slot17 Pi${RESET} in $PROJECT, for user $RUN_USER.
-This takes a few minutes. Nothing here opens the receiver unless you agree to calibrate it.
+This takes a few minutes. Nothing here opens the receiver unless you ask for --calibrate.
 EOF
 
 # --- 1. packages ------------------------------------------------------------
@@ -493,7 +495,14 @@ elif [ "$SCREEN" = no ] && [ -f /etc/systemd/system/slot17-kiosk.service ]; then
 fi
 
 # --- 11. calibration ----------------------------------------------------------
-step "Calibrating the receiver (recommended once)"
+step "The receiver's frequency"
+# Since 1.9.2 the detector learns the receiver's frequency error from the bursts it recognises (p0/autocal.py),
+# so the setup no longer asks. The downlink capture stays for --calibrate: a rough start for a receiver too far off
+# for any burst to be recognised (more than about 8 ppm, such as an RTL-SDR stick without a TCXO).
+if [ "$CALIBRATE" = ask ]; then
+    CALIBRATE=no
+    note "learned by the detector from the bursts it recognises during the first drive; nothing to do here. Only a receiver more than about 8 ppm off (an RTL-SDR stick without a TCXO) needs a start: bash setup.sh car --calibrate --no-start, with the detector stopped."
+fi
 # Did the detector already use the receiver in this power-up? systemd keeps the monotonic time the service last
 # became active, 0 until it has run once since boot. The setup only runs with the detector stopped, so a re-run
 # (an update, Bluetooth or the screen switched later) came after an opening; until 26 November 2026 its default
@@ -508,18 +517,9 @@ esac
 if [ "$RAN_THIS_BOOT" = 0 ] && [ -n "$(journalctl -b -u "$SERVICE" -q -n 1 --no-pager 2>/dev/null || true)" ]; then
     RAN_THIS_BOOT=1
 fi
-if [ "$RAN_THIS_BOOT" = 1 ] && [ "$CALIBRATE" = ask ]; then
-    CALIBRATE=no
-    note "not calibrating: the detector has already used the receiver in this power-up, and a second opening can make it stop responding. To calibrate anyway, run the setup with --calibrate."
-fi
-if ! receiver_present; then
+if [ "$CALIBRATE" = yes ] && ! receiver_present; then
     note "no $(receiver_name "${RECEIVER:-airspy}") found on USB, so this is skipped. Plug it in and run: bash setup.sh car --calibrate --no-display --no-notify"
     CALIBRATE=no
-fi
-if [ "$CALIBRATE" = ask ]; then
-    echo "  Every receiver's frequency is slightly off. This listens to the base stations' own signals"
-    echo "  (390-395 MHz) for a few seconds to measure it. The antenna must be connected."
-    ask_yes "Calibrate now?" y && CALIBRATE=yes || CALIBRATE=no
 fi
 RECEIVER_OPENED=0
 OPENED_BY="the detector has already used the receiver in this power-up"
@@ -545,7 +545,7 @@ if [ "$CALIBRATE" = yes ]; then
     if run_capture >/dev/null 2>&1 \
        && CAL_FILES=("$CAL_DIR"/*_"$CAL_TAG"_*.iq) && [ -f "${CAL_FILES[0]}" ] \
        && (cd "$PROJECT/p0" && python3 -B calibrate.py "${CAL_FILES[@]}" 2>&1 | tail -4); then
-        ok "calibrated; saved in p0/calibration.local.json"
+        ok "calibrated; saved in p0/calibration.local.json. The detector refines it from the bursts it recognises."
     else
         note "calibration didn't work. Common reasons: no TETRA base stations in 390-395 MHz where you are, or the antenna isn't connected. The detector still runs, without a frequency correction. If the receiver stops responding, unplug it and plug it back in."
     fi

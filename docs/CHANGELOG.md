@@ -2,6 +2,42 @@
 
 What changed, why, and what was tried and left out. Newest first. Figures come from our own car, receiver and drives; yours will differ.
 
+## 1.9.2: the detector learns the receiver's frequency by itself (4 December 2026)
+
+Why: every receiver's frequency is a little off, and a TETRA channel is 25 kHz wide. Until now the error was
+measured once, by `setup.sh car --calibrate`, from the base stations' downlink (390-395 MHz). That had four
+problems:
+- **The image skipped it**, and so did anyone who answered no.
+- **It needed a second opening of the receiver**, at the start of a power-up.
+- **It found nothing** indoors, behind concrete, or in countries with another downlink band.
+- **For an Airspy it measured another set-up than the detector's**: 3 MSPS against the detector's 6. On our
+  Airspy it said +9.6 ppm, while the detector's own matches fit +4.09. The cause is not shown. If it holds for
+  other Airspys, that calibration left them about 2.1 kHz off, against 1.6 kHz without it.
+
+- **Learned from its own matches.** Every recognised burst already carried its carrier offset (`carrier_hz`,
+  good to 1-2 Hz from 15 dB). Radios hold their frequency to within about 100 Hz of their mast's, so the median
+  over many radios is the receiver's own error, measured at exactly the settings the detector uses.
+  `p0/autocal.py` takes bursts recognised by the standard rule at 15 dB or more, not on the aircraft channels
+  (helicopters' Doppler) or the band edges. It takes the median per channel, then across channels, from at
+  least 20 bursts on 3 channels. Every 5 minutes, and at the end of a session, it saves the result in
+  `p0/calibration.learned.local.json`, per receiver (kind, serial numbers, sample rate). The next start uses
+  it; a running session never changes its correction.
+- **Safeguards:**
+  - Channels that disagree by more than 200 Hz save nothing.
+  - A learned value moves at most 1 ppm a session, and never past 30 ppm.
+  - `carrier_hz` repeats every 4.5 kHz, so the training word's own estimate chooses the right one.
+  - `SLOT17_LEARN_CALIBRATION=0` switches it off.
+- **Measured:**
+  - Synthetic bursts from a receiver 4.09, -3, 6.5, 8 or 11 ppm off, through the real channeliser,
+    detector and recogniser, are learned to within 0.01 ppm.
+  - So is our Airspy set to the downlink's 9.61 ppm.
+  - On 7 of our drives (8 to 17 November) it gives 3.83 to 4.08 ppm, from 38 to 135 bursts each.
+- **The setup no longer asks to calibrate.** `--calibrate` stays as a rough start for a receiver more than about
+  8 ppm off (an RTL-SDR stick without a TCXO); the detector then refines it. The doctor and `setup.sh car
+  --check` say what was learned. The heartbeat and `summary.json` carry `frequency_correction`, and each
+  session's `events.jsonl` says which correction it used.
+- Detection itself, its thresholds and the apps are unchanged.
+
 ## 1.9.1: the setup page makes the pairing code, and the image is for a Raspberry Pi 4 too (4 December 2026)
 
 Why: without a server, the setup page asked for a pairing code from the app, so the app had to be installed and

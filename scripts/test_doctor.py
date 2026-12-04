@@ -255,6 +255,16 @@ class DoctorTests(unittest.TestCase):
         text = verdicts(m)[2]
         self.assertIn("+4.09 ppm, measured 2026-11-03", text)
         self.assertNotIn("shipped example", text)
+        self.assertIn("not learned yet", text)
+
+    def test_calibration_learned_by_the_detector(self):
+        """From 1.9.2 the detector learns it (p0/autocal.py); the newest receiver's value is shown."""
+        m = Machine()
+        m.files[str(doctor.ROOT / "p0/calibration.learned.local.json")] = json.dumps({"receivers": {
+            "a": {"median_ppm": -1.0, "bursts": 30, "channels": 4, "measured_utc": "2026-12-01T10:00:00+00:00"},
+            "b": {"median_ppm": 3.84, "bursts": 99, "channels": 6, "measured_utc": "2026-12-05T10:00:00+00:00"}}})
+        text = verdicts(m)[2]
+        self.assertIn("learned by the detector: +3.84 ppm from 99 bursts on 6 channels, 2026-12-05", text)
 
     def test_json_for_the_apps(self):
         out = io.StringIO()
