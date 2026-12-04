@@ -2,7 +2,7 @@
 # End-to-end test of the installer and both setups, on a disposable Linux machine with systemd.
 # It installs real services and permission rules, so never run it on a machine you use.
 #
-#     bash scripts/test_setup.sh full          release installer, server, car computer, uninstall
+#     bash scripts/test_setup.sh full          release installer, server, Pi, uninstall
 #     bash scripts/test_setup.sh distro IMAGE  packages and checks inside a Docker image
 #
 # Needs passwordless sudo. Used by .github/workflows/linux-setup.yml and codemagic.yaml.
@@ -46,7 +46,7 @@ full() {
     check "keys are private to the service user" test "$(sudo stat -c '%a %U' /opt/slot17-display/config.json)" = "600 slot17"
     sudo sha256sum /opt/slot17-display/config.json > /tmp/slot17-keys-before
 
-    echo "--- car computer, installed through install.sh"
+    echo "--- Pi, installed through install.sh"
     SLOT17_TARBALL="$tarball" bash dist/install.sh car --yes --server 127.0.0.1 --pi-key "$(config pi_token)" \
         --no-calibrate --no-notify --no-start
     bash "$HOME/Slot17/setup.sh" car --check
@@ -67,10 +67,10 @@ full() {
     check "service files are valid" systemd-analyze verify /etc/systemd/system/tetra-detector.service /etc/systemd/system/tetra-display-publisher.service
     check "logs are kept across power cuts" test -f /etc/systemd/journald.conf.d/60-slot17-persistent.conf
 
-    echo "--- the car computer reaches the server"
+    echo "--- the Pi reaches the server"
     python "$HOME/Slot17/display/display_publisher.py" --once
     check "the on/off shortcut says on" test "$(curl -s "http://127.0.0.1:5732/api/pi-on?token=$(config pi_status_key)")" = on
-    check "the phone sees the car computer's state" bash -c "curl -s -b 's17=$key' http://127.0.0.1:5732/api/state | python -c 'import json, sys; assert json.load(sys.stdin)[\"seq\"] >= 1'"
+    check "the phone sees the Pi's state" bash -c "curl -s -b 's17=$key' http://127.0.0.1:5732/api/state | python -c 'import json, sys; assert json.load(sys.stdin)[\"seq\"] >= 1'"
 
     echo "--- without a receiver the detector fails once and does not retry"
     if sudo systemctl start tetra-detector.service; then fail "the detector started without a receiver"; fi

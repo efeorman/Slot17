@@ -1,6 +1,6 @@
 """shared/parity/ble-frames.json is exactly what p0/bluetooth_frames.py makes, so the apps test the real format.
 
-Not in tests/: the car computer runs tests/ before every start, and its signed updates bring p0/ and
+Not in tests/: the Pi runs tests/ before every start, and its signed updates bring p0/ and
 tests/ but not shared/. Regenerate the file with: python -B p0/bluetooth_frames.py > shared/parity/ble-frames.json
 """
 import json

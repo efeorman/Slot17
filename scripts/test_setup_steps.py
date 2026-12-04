@@ -52,11 +52,15 @@ sudo() { echo "sudo $*" >> "$LOG"; return 0; }
 journalctl() { case "$*" in *"-b -u"*) [ -n "${JOURNAL_THIS_BOOT:-}" ] && echo "$JOURNAL_THIS_BOOT" ;; esac; return 0; }
 systemctl() { [ "$1" = show ] && echo "${ACTIVE_SINCE_BOOT:-0}"; return 0; }   # the service's last start, this boot
 bash() { echo "bash $*" >> "$LOG"; return "${DRIVER_RC:-0}"; }
+curl() { return 1; }                              # no server answers in a test
 python3() {
     echo "python3 $*" >> "$LOG"
     case "$*" in
+        *SLOT17_URL*)                                                     # the display settings writer
+            echo "url $SLOT17_URL" >> "$LOG"
+            if [ -n "${REAL_PYTHON:-}" ]; then "$REAL_PYTHON" "$@"; fi; return ;;
         *"bluetooth_link.py adapter"*) [ "${ADAPTER:-1}" = 1 ] && echo '{"present": true}' ;;
-        *key_id*) [ "${KEY_HERE:-0}" = 1 ]; return ;;                    # a key already on this car computer?
+        *key_id*) [ "${KEY_HERE:-0}" = 1 ]; return ;;                    # a key already on this Pi?
         *--new-code*) echo "0000-0000-0000-0000-0000-0000-00W" ;;
         *"--code -"*) cat > /dev/null ;;                                  # the code, on stdin
         *"import paths"*) echo "$IQ" ;;                                   # where captures go
@@ -168,7 +172,7 @@ class TheScreenWithoutAServer(Steps):
     """Found in review on 26 November 2026: a screen set up without a display server showed no data, with no word why.
     Since 27 November the publisher, which feeds the screen, runs without a server too, so the screen installs it."""
     def test_a_screen_without_a_server_gets_its_data(self):
-        rc, calls, out = self.run_section("# --- 10b. the car computer's own screen", "# --- 11. calibration",
+        rc, calls, out = self.run_section("# --- 10b. the Pi's own screen", "# --- 11. calibration",
                                           SCREEN="yes", DISPLAY_LINK="no", DISPLAY_CONFIG="/nonexistent/slot17-display.json", RUN_USER="pi")
         self.assertEqual(rc, 0, out)
         self.assertTrue(any("install-publisher.sh" in c for c in calls), calls)
@@ -180,6 +184,39 @@ class TheScreenWithoutAServer(Steps):
                                           NOTIFY="no", BT_SETTINGS="/x/bluetooth_config.py", RUN_USER="pi", HOME="/nonexistent")
         self.assertEqual(rc, 0, out)
         self.assertEqual(sum("install-publisher.sh" in c for c in calls), 1, calls)
+
+
+class DisplayServerAddress(Steps):
+    """Found in review on 4 December 2026: "203.0.113.5/" lost its port 5732 (the slash went after the port was
+    chosen), a hosted name written with http:// would have sent the key over plain HTTP, and an older settings file
+    kept its own permissions when it was written again."""
+    def connect(self, server, folder, **env):
+        return self.run_section("# --- 8. display server", "# --- 9. Bluetooth", DISPLAY_LINK="yes", SERVER=server,
+                                PI_KEY="k" * 40, DISPLAY_CONFIG=(folder / "slot17-display.json").as_posix(),
+                                RUN_USER="pi", PUBLISHER_DONE="0", **env)
+
+    def test_the_address_as_people_write_it(self):
+        cases = {"203.0.113.5": "http://203.0.113.5:5732", "203.0.113.5/": "http://203.0.113.5:5732",
+                 "http://203.0.113.5:8080/": "http://203.0.113.5:8080", "k7f2q.slot17.cloud/": "https://k7f2q.slot17.cloud",
+                 "http://k7f2q.slot17.cloud": "https://k7f2q.slot17.cloud", "https://example.org/": "https://example.org"}
+        for given, used in cases.items():
+            with self.subTest(given=given), tempfile.TemporaryDirectory() as tmp:
+                rc, calls, out = self.connect(given, Path(tmp))
+                self.assertEqual(rc, 0, out)
+                self.assertIn(f"url {used}", calls)
+
+    def test_an_older_settings_file_is_replaced_privately(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "slot17-display.json"
+            path.write_text("old")
+            os.chmod(path, 0o644)
+            rc, calls, out = self.connect("203.0.113.5", Path(tmp), REAL_PYTHON=Path(sys.executable).as_posix())
+            self.assertEqual(rc, 0, out)
+            import json
+            self.assertEqual(json.loads(path.read_text()), {"url": "http://203.0.113.5:5732", "token": "k" * 40})
+            if os.name != "nt":
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertFalse((Path(tmp) / "slot17-display.json.new").exists())
 
 
 class BluetoothWithoutAServer(Steps):

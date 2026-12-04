@@ -62,7 +62,7 @@ The tests run in the cloud; see the [app README](../../ios/README.md#build-and-t
 - The Live Activity keeps up with the sounds.
 - The widget's buttons reach the Pi.
 - Closing the app fully stops the sounds.
-- Bluetooth (1.4.0): Set up finds the car computer; with the hotspot and the stick off, a match still beeps;
+- Bluetooth (1.4.0): Set up finds the Pi; with the hotspot and the stick off, a match still beeps;
   with both routes on, Settings shows which came first; after the engine starts, it reconnects by itself.
 
 ## 5. Installation
@@ -70,7 +70,7 @@ The tests run in the cloud; see the [app README](../../ios/README.md#build-and-t
 `scripts/test_setup.sh` tests the installer and both setups. It installs real services and permission rules, so only run it on a throwaway Linux machine with passwordless sudo:
 
 ```bash
-bash scripts/test_setup.sh full            # release installer, server, car computer, update, uninstall
+bash scripts/test_setup.sh full            # release installer, server, Pi, update, uninstall
 bash scripts/test_setup.sh distro debian:12   # packages and checks in a Docker image
 ```
 

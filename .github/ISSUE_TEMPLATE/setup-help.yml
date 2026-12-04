@@ -5,13 +5,13 @@ body:
   - type: markdown
     attributes:
       value: |
-        Never paste your private link, car computer key, Pushover keys or passwords here. Replace them with XXXX.
+        Never paste your private link, Pi key, Pushover keys or passwords here. Replace them with XXXX.
   - type: dropdown
     id: where
     attributes:
       label: Where is the problem?
       options:
-        - Car computer (Raspberry Pi, receiver, antenna)
+        - Pi (Raspberry Pi, receiver, antenna)
         - Display server
         - iPhone app
         - Web page
@@ -28,7 +28,7 @@ body:
     id: doctor
     attributes:
       label: Output of `bash ~/Slot17/setup.sh doctor`
-      description: Run it on the car computer (or `bash ~/Slot17/setup.sh doctor server` on the server). It only looks and contains no keys.
+      description: Run it on the Pi (or `bash ~/Slot17/setup.sh doctor server` on the server). It only looks and contains no keys.
       render: text
     validations:
       required: true

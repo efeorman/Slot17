@@ -1,27 +1,45 @@
 # Slot17: fill this in after flashing the card, save it, then put the card in the Raspberry Pi.
-# Open it with Notepad (Windows) or TextEdit (Mac). Lines starting with # are only notes.
+# Open it with Notepad (Windows) or TextEdit (Mac). Lines starting with # are only notes. The setup page,
+# https://slot17.cloud/setup/, fills it in for you and checks it. Put a value between double quotes if it
+# starts or ends with a space or a quote mark: password="my password ".
+#
+# Your login for the Pi, used over SSH. Leave these empty if you set a username and password in
+# Raspberry Pi Imager: that account is used, and nothing here changes it. username: small letters (a-z),
+# digits and dashes, starting with a letter. password: at least 8 characters. ssh_key (optional): the whole
+# line of your public key (the .pub file), to log in without the password.
+username=
+password=
+ssh_key=
+#
+# The Pi's name on your network (you reach it as name.local) and your country's two-letter code,
+# which Wi-Fi needs (NL, BE, DE, GB...). Empty: raspberrypi, or what you set in Raspberry Pi Imager.
+hostname=slot17
+country=
+#
+# Wi-Fi. Each is entered here once: Raspberry Pi Imager's Wi-Fi isn't needed as well (if you did set the same
+# network there, it isn't saved twice). Home Wi-Fi is optional. The phone's hotspot is how the Pi
+# goes online in the car; on an iPhone, its name is under Settings > General > About > Name. Leave the hotspot
+# empty if you'll use Bluetooth alone in the car: the app then needs no internet there.
+wifi_name=
+wifi_password=
+hotspot_name=
+hotspot_password=
 #
 # Your display server, if you use one. From /server create in the Slot17 Discord (or your own server's
-# setup): the server address, like https://k7f2q.slot17.cloud, and the car computer key. Fill in both now: this
-# file is read only until the first start has finished. No server? Leave both empty and fill in
+# setup): the server address, like https://k7f2q.slot17.cloud, and the Pi key. Fill in both now: this
+# part is read only until the first start has finished. No server? Leave both empty and fill in
 # bluetooth_code below: the app then gets everything over Bluetooth in the car.
 server=
 car_key=
 #
-# Your phone's hotspot, so the car computer goes online in the car.
-# On an iPhone, the name is under Settings > General > About > Name.
-# Leave both empty if you'll use Bluetooth alone in the car: the app then needs no internet there.
-hotspot_name=
-hotspot_password=
-#
-# Bluetooth to your phone: the app gets everything straight from the car computer, faster, and also
+# Bluetooth to your phone: the app gets everything straight from the Pi, faster, and also
 # where there is no internet. Set it up in the app afterwards: Settings, Bluetooth to the car computer.
 # yes or no, and the name phones show (up to 20 letters, digits, spaces, . - _).
 bluetooth=yes
 bluetooth_name=Slot17
 # Without a server: the pairing code the app makes under Settings, Bluetooth to the car computer, Without a
 # server, Make a pairing code (27 characters, like ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-234). It is removed from this card once
-# it is saved on the car computer. With a server, leave it empty.
+# it is saved on the Pi. With a server, leave it empty.
 bluetooth_code=
 #
 # The receiver: airspy (Airspy Mini), rsp1b or rsp1a (SDRplay), rtlsdr2 (two RTL-SDRs). Empty: the one plugged in.
@@ -33,7 +51,10 @@ receiver=
 # says why in slot17-setup.log: write accepted here and start again, or set it up over SSH.
 sdrplay_licence=
 #
-# At the first start the car computer reads this, sets itself up (about 5 minutes) and then removes the
-# key and the password from this card. If something goes wrong, the reason is in slot17-setup.log,
-# next to this file. If the setup stopped, fix what it says here and start the car computer again. Once it
-# has finished, this file isn't read again: change settings over SSH (README, step 3).
+# At the first start the Pi reads this. Within a minute it makes the account and joins your Wi-Fi
+# (SSH works from then on), then installs Slot17 (about 5 minutes), and removes the passwords, the key and the
+# pairing code from this card once they are saved (the file is rewritten, which doesn't securely erase the card).
+# What it did, or why it stopped, is in slot17-setup.log next to this file. If it stopped, fix what it says here
+# and start the Pi again. A Wi-Fi password written here later is saved again at the next start (to
+# correct a wrong one); the rest is read only until the first start has finished: change it over SSH (README,
+# step 3).

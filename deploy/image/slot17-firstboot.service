@@ -1,13 +1,16 @@
 [Unit]
-Description=Slot17: finish the setup on the first start (from slot17.txt on the boot partition)
-After=network-online.target userconfig.service systemd-user-sessions.service
+Description=Slot17: the install on the first start (from slot17.txt on the boot partition)
+# After slot17-provision.service made the account and saved the Wi-Fi networks, and after Raspberry Pi OS's
+# own ways of making the account (cloud-init for Imager's settings, userconfig.service for a screen and
+# keyboard) have finished.
+After=slot17-provision.service network-online.target cloud-config.service userconfig.service systemd-user-sessions.service bluetooth.service
 Wants=network-online.target
 ConditionPathExists=!/var/lib/slot17/firstboot-done
 
 [Service]
 Type=oneshot
 ExecStart=/opt/slot17/firstboot.sh
-# 75: the user isn't there yet, try again shortly. 1: the setup stopped; it runs again at the next start.
+# 1: the setup stopped; it runs again at the next start. Anything else (a crash): tried again shortly.
 Restart=on-failure
 RestartSec=20
 RestartPreventExitStatus=1

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Save your phone's hotspot as a Wi-Fi network, so the car computer joins it by itself in the car.
+# Save your phone's hotspot as a Wi-Fi network, so the Pi joins it by itself in the car.
 #
 #     printf '%s' "$PASSWORD" | sudo bash deploy/hotspot.sh "Hotspot name"
 #
@@ -32,7 +32,7 @@ mkdir -p "$DIR"
 umask 077
 tmp="$(mktemp "$DIR/.slot17-hotspot.XXXXXX")"
 cat >"$tmp" <<EOF
-# Written by Slot17 (deploy/hotspot.sh): your phone's hotspot, so the car computer joins it in the car.
+# Written by Slot17 (deploy/hotspot.sh): your phone's hotspot, so the Pi joins it in the car.
 [connection]
 id=slot17-hotspot
 type=wifi

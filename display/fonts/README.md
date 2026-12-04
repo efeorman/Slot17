@@ -1,6 +1,6 @@
 # Fonts in the web page
 
-`display/page.html` carries two fonts inside it, as `data:` URLs in its second style block, so the car computer's
+`display/page.html` carries two fonts inside it, as `data:` URLs in its second style block, so the Pi's
 own screen (no internet, and a page policy that loads nothing from elsewhere) shows the same type as a phone:
 
 - **Inter** (https://github.com/rsms/inter), weights 400 to 800. Licence: `OFL-Inter.txt`.

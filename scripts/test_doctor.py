@@ -14,7 +14,7 @@ GOOD_HB = {"windows": 100, "samples_in": 6000000, "windows_started": 101, "ready
 
 
 class Machine(doctor.Probe):
-    """A healthy car computer unless a test changes it. Records every command, to prove it only looks."""
+    """A healthy Pi unless a test changes it. Records every command, to prove it only looks."""
 
     def __init__(self, **change):
         self.commands = []
@@ -163,7 +163,7 @@ class DoctorTests(unittest.TestCase):
         self.assertIn("switched off in the app", verdicts(m)[2])
 
     def bluetooth(self, adapter, on=True, main_conf="[General]\n[GATT]\nClient = false\n"):
-        """A car computer with Bluetooth switched on, whose adapter check answers `adapter`."""
+        """A Pi with Bluetooth switched on, whose adapter check answers `adapter`."""
         m = Machine()
         m.files[str(doctor.BLUETOOTH_SETTINGS)] = json.dumps({"on": on, "name": "Car 2", "key": "ab" * 32})
         m.files[str(doctor.BLUEZ_MAIN_CONF)] = main_conf
@@ -237,7 +237,7 @@ class DoctorTests(unittest.TestCase):
         self.assertNotIn("p" * 40, text)
 
     def test_the_version_is_what_runs_not_the_stale_version_file(self):
-        """Found on the car computer, 18 Nov: signed updates never bring VERSION, so it said "unknown"."""
+        """Found on the Pi, 18 Nov: signed updates never bring VERSION, so it said "unknown"."""
         m = Machine()
         del m.files[str(doctor.ROOT / "VERSION")]
         self.assertIn("software unknown", verdicts(m)[2])
@@ -247,7 +247,7 @@ class DoctorTests(unittest.TestCase):
         self.assertIn("software 1.2.9", verdicts(m)[2])
 
     def test_calibration_says_what_the_file_says(self):
-        """Found on the car computer: its own measurement is in calibration.json, so "shipped example" was wrong."""
+        """Found on the Pi: its own measurement is in calibration.json, so "shipped example" was wrong."""
         m = Machine()
         del m.files[str(doctor.ROOT / "p0/calibration.local.json")]
         m.files[str(doctor.ROOT / "p0/calibration.json")] = json.dumps(

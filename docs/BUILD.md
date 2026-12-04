@@ -1,6 +1,6 @@
 # Building it into your car
 
-From a box of parts to a car computer that beeps on the first drive. It takes an evening. The software side is in the [README](../README.md); this page is about the hardware and where it goes in the car.
+From a box of parts to a Pi that beeps on the first drive. It takes an evening. The software side is in the [README](../README.md); this page is about the hardware and where it goes in the car.
 
 <!-- The pictures are drawings, made from docs/images/build/src/illustrations.html. Photos of real builds are welcome in the Discord. -->
 
@@ -20,22 +20,24 @@ Where to buy each part in your country, with prices and a total: [slot17.cloud/p
 
 ## 2. The software first
 
-First get your server address and car computer key: type `/server create` in the [Discord](https://discord.gg/rSFPWSWNfh) ([README step 2](../README.md#step-2-set-up-the-display-server)). Or use no server: install the app first and make a pairing code in it ([README: Without a server](../README.md#without-a-server)). Then write the ready-made image from the [latest release](https://github.com/efeorman/Slot17/releases/latest) (`slot17-…-raspios-lite-arm64.img.xz`, under **Assets**) to the storage, while it's still connected to your computer: an NVMe SSD through a USB enclosure for NVMe drives, a microSD card through a card reader.
+First get your server address and Pi key: type `/server create` in the [Discord](https://discord.gg/rSFPWSWNfh) ([README step 2](../README.md#step-2-set-up-the-display-server)). Or use no server: install the app first and make a pairing code in it ([README: Without a server](../README.md#without-a-server)). Then write the ready-made image from the [latest release](https://github.com/efeorman/Slot17/releases/latest) (`slot17-…-raspios-lite-arm64.img.xz`, under **Assets**) to the storage, while it's still connected to your computer: an NVMe SSD through a USB enclosure for NVMe drives, a microSD card through a card reader.
 
-1. In [Raspberry Pi Imager](https://www.raspberrypi.com/software/), choose your Raspberry Pi 5. For Imager 2.x, follow the [README's Imager compatibility instructions](../README.md#step-1-prepare-the-car-computer) to load the image through a custom OS manifest; **Use custom** with a raw local image skips Customisation. Then choose your card or SSD. Writing erases it, so check its name and size.
-2. In **Customisation**, set a **username and password**, your **Wi-Fi** (home Wi-Fi is fine for now) and your country. SSH is already on in the image. **If Imager shows no Customisation, stop here** and follow the [README's steps by hand](../README.md#step-1-prepare-the-car-computer) instead. The first-start script waits for a Linux user before reading the hotspot settings from `slot17.txt`; hotspot credentials and DHCP alone do not provide SSH login access.
-3. Write it. Then open the card's **bootfs** drive on your computer, open **slot17.txt** and fill in your server address and car computer key (or, without a server, only `bluetooth_code` with the app's pairing code) and your phone's hotspot name and password. Fill in both the address and the key now: the card reads them only at its first start. Using Bluetooth alone in the car? Leave the hotspot empty: Bluetooth is on by default there. With an SDRplay RSP1B or RSP1A, read the note about SDRplay's licence in that file. Save it as plain text and eject the drive.
+The [setup page](https://slot17.cloud/setup/) takes you through these steps and makes `slot17.txt` for you, in your browser.
 
-Prefer to do it by hand? The [README](../README.md#step-1-prepare-the-car-computer) has every step.
+1. **Write the image.** In [Raspberry Pi Imager](https://www.raspberrypi.com/software/) 2, add Slot17 to its list: **App Options**, **Content Repository**, the address `https://github.com/efeorman/Slot17/releases/latest/download/slot17.rpi-imager-manifest` (or the setup page's **Open in Imager** button). Choose **Raspberry Pi 5**, then **Slot17**, then your card or SSD; writing erases it, so check its name and size. When Imager offers its settings, set a **username and password**, your **Wi-Fi** (home Wi-Fi is fine for now), your country, and switch on SSH. Or write the downloaded file with any other program, such as balenaEtcher or Imager's **Use custom**: that writes it without settings, and your username, password and Wi-Fi go in `slot17.txt` in the next step instead.
+2. **Fill in `slot17.txt`** on the card's **bootfs** drive (take the card out and back in if it doesn't show), or replace it with the one the setup page made: your server address and Pi key (or, without a server, only `bluetooth_code` with the app's pairing code), and your phone's hotspot name and password. Each Wi-Fi network is entered once, in Imager or here. Fill in both the address and the key now: the card reads them only at its first start. Using Bluetooth alone in the car? Leave the hotspot empty: Bluetooth is on by default there. With an SDRplay RSP1B or RSP1A, read the note about SDRplay's licence in that file. Save it as plain text and eject the drive.
+3. **The first start** comes in section 3: within a minute or two the card has its account and joins your Wi-Fi, so SSH works, and then it installs Slot17 in about 5 minutes (without internet, except an SDRplay receiver's driver). If anything stops it, `slot17-setup.log` next to `slot17.txt` says why; correct `slot17.txt`, then cut the power and plug it back in (not a reboot, with the receiver attached).
+
+Prefer to do it by hand? The [README](../README.md#step-1-prepare-the-pi) has every step.
 
 ## 3. Put it together on the table
 
 1. Fit the SSD in the case (or put the card in), and close the case.
 2. Plug the antenna into the receiver, then the receiver into a **blue USB 3 port** on the Pi. Two RTL-SDR sticks each need the antenna's signal: a splitter for 380 to 400 MHz, or two antennas.
 3. With a 4G stick: put it in the **other blue port**. Each blue port has its own USB controller; a stick starting up on the same one as the receiver can cost a few samples in the first minute.
-4. Install the app ([README step 4](../README.md#step-4-install-the-app)), then power the Pi from a normal USB-C supply at home. After about 5 minutes the app shows the car computer. If not, open **slot17-setup.log** on the card; it says what went wrong.
+4. Install the app ([README step 4](../README.md#step-4-install-the-app)), then power the Pi from a normal USB-C supply at home. After about 5 minutes the app shows the Pi. If not, open **slot17-setup.log** on the card; it says what went wrong.
 5. Check that the app's Pi screen says **Detector running** before anything goes into the car.
-6. In the app, set up Bluetooth: Settings, **Bluetooth to the car computer**, **Set up**, with the car computer nearby. The app then also works in the car without internet ([README](../README.md#optional-bluetooth-to-the-app)).
+6. In the app, set up Bluetooth: Settings, **Bluetooth to the car computer**, **Set up**, with the Pi nearby. The app then also works in the car without internet ([README](../README.md#optional-bluetooth-to-the-app)).
 
 ![Pi, Airspy and antenna connected](images/build/02-on-the-table.png)
 

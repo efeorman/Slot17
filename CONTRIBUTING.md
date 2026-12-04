@@ -2,7 +2,7 @@
 
 ## Rules that do not change
 
-1. **Receive-only.** There's no transmit path, and no decryption or interception. This is about the band Slot17 listens to; the car computer's own links to the app and the server (Wi-Fi, 4G, Bluetooth since 1.4.0) never transmit there.
+1. **Receive-only.** There's no transmit path, and no decryption or interception. This is about the band Slot17 listens to; the Pi's own links to the app and the server (Wi-Fi, 4G, Bluetooth since 1.4.0) never transmit there.
 2. **Honest claims.** A match means a public TETRA training pattern was recognised. Never claim distance, identity or "police" from a signal.
 3. **One Airspy session at a time.** This board has hung after stop/start cycles and warm reboots, and only removing power clears that. Don't cycle it for diagnostics, don't reboot the Pi with it attached, and never reopen it automatically. The display can stop the detector and can never start it.
 4. **Keep the evidence.** Don't overwrite captures or logs. Keep source and configuration hashes with each session.

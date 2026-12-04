@@ -1,6 +1,6 @@
 # Slot17
 
-Slot17 is a research tool that recognises TETRA radio bursts by the public training pattern that the ETSI standard (EN 300 392-2) puts inside every burst. A small computer with a radio receiver, for example in a car, listens to the band, and a phone or web page shows what it hears, with signal bars and an optional sound.
+Slot17 is a research tool that recognises TETRA radio bursts by the public training pattern that the ETSI standard (EN 300 392-2) puts inside every burst. A Raspberry Pi with a radio receiver, for example in a car, listens to the band (these guides call it **the Pi**), and a phone or web page shows what it hears, with signal bars and an optional sound.
 
 TETRA is a digital radio standard. In many countries emergency services are among its users.
 
@@ -8,7 +8,7 @@ TETRA is a digital radio standard. In many countries emergency services are amon
 
 > **What a match means:** a TETRA radio transmitted and the receiver heard it. A match does **not** identify police, an ambulance, a radio or a vehicle, and it does not measure distance. A vehicle whose radio is silent is invisible. Radios in buildings, parked cars or carried on foot look the same as one coming towards you. [TETRA-SIGNALS.md](docs/design/TETRA-SIGNALS.md) explains why.
 
-It only listens to the TETRA band: it never transmits there, and it never decodes, decrypts or listens to what anyone says. The car computer sends its own results over Wi-Fi, 4G or Bluetooth.
+It only listens to the TETRA band: it never transmits there, and it never decodes, decrypts or listens to what anyone says. The Pi sends its own results over Wi-Fi, 4G or Bluetooth.
 
 **Status:** it runs in daily drives in the Netherlands, Belgium and Germany. How far away it hears a radio depends on the antenna, the car and the land in between, and it never tells you a distance. See [Limits](#limits).
 
@@ -29,9 +29,9 @@ These show demo data. More pictures are in [SCREENSHOTS.md](docs/SCREENSHOTS.md)
 1. [How it works](#how-it-works)
 2. [Does it work in my country?](#does-it-work-in-my-country)
 3. [What you need](#what-you-need)
-4. [Step 1: Prepare the car computer](#step-1-prepare-the-car-computer)
+4. [Step 1: Prepare the Pi](#step-1-prepare-the-pi)
 5. [Step 2: Set up the display server](#step-2-set-up-the-display-server)
-6. [Step 3: Set up the car computer](#step-3-set-up-the-car-computer)
+6. [Step 3: Set up the Pi](#step-3-set-up-the-pi)
 7. [Step 4: Install the app](#step-4-install-the-app)
 8. [Daily use](#daily-use)
 9. [Updating](#updating)
@@ -49,20 +49,20 @@ These show demo data. More pictures are in [SCREENSHOTS.md](docs/SCREENSHOTS.md)
 ```mermaid
 flowchart LR
     A[Antenna] --> B["Receiver<br/>(Airspy Mini, SDRplay<br/>or two RTL-SDRs)"]
-    B --> C["Car computer<br/>(Raspberry Pi)"]
+    B --> C["Raspberry Pi"]
     C -- "over your phone's hotspot<br/>or a 4G stick" --> D["Display server<br/>(a small Linux server)"]
     D --> E["App<br/>(iPhone or Android)"]
     D --> F[Web page]
     C -.->|Bluetooth, optional| E
-    C -.-> G["Screen on the car computer<br/>(optional)"]
+    C -.-> G["Screen on the Pi<br/>(optional)"]
 ```
 
 1. The **antenna and receiver** pick up the radio band TETRA uses.
-2. The **car computer** looks for the fixed training pattern in the middle of every TETRA burst, four times a second, on all 200 channels of 380–385 MHz. It runs by itself from the moment the car powers it.
+2. The **Pi** looks for the fixed training pattern in the middle of every TETRA burst, four times a second, on all 200 channels of 380–385 MHz. It runs by itself from the moment the car powers it.
 3. It sends what it hears through your **phone's hotspot** (or a 4G stick) to a **display server** on the internet, and, if you want, straight to the app over **Bluetooth** as well. Over Bluetooth the app works with **no internet in the car at all** (since 1.6.0), and since 1.8.0 **without any server**: a pairing code sets it up.
-4. The **app** (iPhone or Android), the **web page** or a **screen on the car computer** itself shows the signal bars and plays a sound for strong signals. From the app you can also mark what you saw, stop the detector, power off the car computer, run its setup check and make a support package.
+4. The **app** (iPhone or Android), the **web page** or a **screen on the Pi** itself shows the signal bars and plays a sound for strong signals. From the app you can also mark what you saw, stop the detector, power off the Pi, run its setup check and make a support package.
 
-Why a separate server? The car computer sits behind your phone's hotspot, so the phone can't reach it over the internet. Both can reach a server on the internet. Nothing on the internet ever connects to the car computer itself; the only thing that can is your phone over Bluetooth, if you switch that on. Bluetooth needs no internet and, since 1.8.0, no server either: the app and the car computer share a key made from a pairing code (see [Without a server](#without-a-server)); [Bluetooth or the server?](#bluetooth-or-the-server) compares the two.
+Why a separate server? The Pi sits behind your phone's hotspot, so the phone can't reach it over the internet. Both can reach a server on the internet. That is also why the server can't run on the Pi itself: the Pi switches off with the car, and nothing on the internet can reach it. Nothing on the internet ever connects to the Pi itself; the only thing that can is your phone over Bluetooth, if you switch that on. Bluetooth needs no internet and, since 1.8.0, no server either: the app and the Pi share a key made from a pairing code (see [Without a server](#without-a-server)); [Bluetooth or the server?](#bluetooth-or-the-server) compares the two.
 
 ## Does it work in my country?
 
@@ -83,14 +83,14 @@ These are the parts we use. Equivalent parts should work too. **Where to buy the
 
 | Part | What we use | Alternatives and advice |
 |---|---|---|
-| **Car computer** | [Raspberry Pi 5](https://www.raspberrypi.com/products/raspberry-pi-5/), 8 GB | Any memory size from 2 GB up should do: the detector uses about 0.6 GB. We have only tested the Raspberry Pi 5; slower computers may not keep up |
+| **Pi** | [Raspberry Pi 5](https://www.raspberrypi.com/products/raspberry-pi-5/), 8 GB | Any memory size from 2 GB up should do: the detector uses about 0.6 GB. We have only tested the Raspberry Pi 5; slower computers may not keep up |
 | **Storage** | 512 GB NVMe SSD (a fast solid-state drive that fits in the case) | A good microSD card of 128 GB or more works too: since 1.5.1 the recordings are written in batches, so even a slow card keeps up with a busy band, and detection never waits for the storage. Recordings grow with every drive: ours collected about 155 GB in two months. Recording pauses when less than 5 GB is free |
 | **Case** | Argon case with NVMe slot | Any case with cooling. A car gets hot in summer |
 | **Power in the car** | [UGREEN Nexode 60 W car charger, EC602](https://www.amazon.nl/dp/B0DSBSBSGW), Pi on its built-in USB-C cable | It gives 3 A at 5 V. That was enough for our Pi 5 with the Airspy, an NVMe SSD and a 4G stick: no undervoltage during a whole drive (19 November 2026). Bigger car chargers don't help: almost all give 3 A at 5 V, and their extra watts are at 9 to 20 V, which the Pi doesn't use. A car charger that offers the Pi 5's own 5 V 5 A profile is very rare. If `setup.sh doctor` reports undervoltage, your setup draws more: use a 12 V to 5 V converter rated for 5 A with a fused lighter plug or a fused connection, and tell the Pi it can draw 5 A with `sudo rpi-eeprom-config --edit`, adding `PSU_MAX_CURRENT=5000` (only with a supply that really gives 5 A) |
 | **Receiver** | [Airspy Mini](https://itead.cc/product/airspy-mini/) | Its antenna socket is SMA (the common screw-on radio connector). Since 1.7.0 also the SDRplay RSP1B and RSP1A, and a pair of RTL-SDRs, each half of the band on one stick. Their code is checked against the receivers' own header files and stand-ins; [RECEIVERS.md](docs/design/RECEIVERS.md) explains each |
 | **Antenna** | [Motorola GMAE4258B](https://www.firecom.nl/merken/motorola/motorola-gmae4258b/), a hidden TETRA antenna for 380–410 MHz, stuck inside the front windscreen | Any antenna made for 380–400 MHz works. **An antenna on the outside of the car, such as a magnetic roof antenna, receives better** than one inside. Some windscreens have a metal coating that blocks radio signals. You may need an adapter to the Airspy's SMA socket |
 | **Internet in the car** | The iPhone's personal hotspot, or a ZTE MF833N 4G USB stick with its own SIM | Any hotspot or car Wi-Fi works and needs nothing extra. A 4G stick spares the phone's battery; ours needs one extra setup command on a Raspberry Pi 5, see [the optional step](#optional-a-4g-stick-instead-of-the-hotspot). A stick that Linux recognises by itself needs no setup at all. **With Bluetooth you can drive without it** (since 1.6.0); what you then miss is in [Bluetooth or the server?](#bluetooth-or-the-server) |
-| **Display server** | A hosted server from us, your own, or none | Optional since 1.8.0: with Bluetooth, a pairing code takes its place (see [Without a server](#without-a-server)). Ours: one command in the Discord, nothing to rent; see [step 2](#step-2-set-up-the-display-server). Your own: any Debian or Ubuntu machine with a public address that the car and phone can reach, such as a cheap VPS (a small Linux computer you rent on the internet). A home computer works if you forward a port on your router |
+| **Display server** | A hosted server from us, your own, or none | Optional since 1.8.0: with Bluetooth, a pairing code takes its place (see [Without a server](#without-a-server)). Ours: one command in the Discord, nothing to rent; see [step 2](#step-2-set-up-the-display-server). Your own: any Debian or Ubuntu machine with a public address that the car and phone can reach, such as a cheap VPS (a small Linux computer you rent on the internet). A home computer works if you forward a port on your router. Not the Pi itself: it is off whenever the car is, and your phone can't reach it over the internet; for the Pi alone, use Bluetooth with a pairing code |
 | **Phone** | iPhone with iOS 16.2 or newer | An Android phone with Android 8 or newer works too, with its own app. The iPhone's Live Activity, widget and Bluetooth need iOS 18, and showing the Live Activity on CarPlay needs iOS 26. Computers can use the web page |
 | **Notifications (optional)** | [Pushover](https://pushover.net) | Only for fault messages, such as "receiver hears nothing". The apps can show the same faults themselves (Settings, Fault messages) and switch Pushover off and on; their notifications work only while the app runs |
 
@@ -98,15 +98,23 @@ You also need a computer to set things up. Windows, macOS and Linux all work.
 
 Not used to Linux? [SETUP-WITH-AI.md](docs/SETUP-WITH-AI.md) has a prompt for any AI chat assistant that then walks you through these steps one at a time and checks each one.
 
-## Step 1: Prepare the car computer
+<a id="step-1-prepare-the-car-computer"></a>
 
-**Before you start:** do [step 2](#step-2-set-up-the-display-server) first. It takes two minutes in the Discord and gives you the server address and car computer key that the car computer needs. No server? Then make a pairing code in the app first instead; see [Without a server](#without-a-server).
+## Step 1: Prepare the Pi
 
-**The easy way: the ready-made image.** The [latest release](https://github.com/efeorman/Slot17/releases/latest) has `slot17-VERSION-raspios-lite-arm64.img.xz` under **Assets** (it appears about an hour after a new release): Raspberry Pi OS Lite with Slot17 on it and SSH on. Flash it with [Raspberry Pi Imager](https://www.raspberrypi.com/software/) using a compatible custom OS manifest (see Imager compatibility below), set a username, password and Wi-Fi in Imager's **Customisation**, and write it. **If Customisation is unavailable, stop:** without a username the card can't set itself up. Then open the card's **bootfs** drive on your computer, fill in **slot17.txt** (your server address and car computer key from step 2, and your phone's hotspot; leave the hotspot empty if you'll use Bluetooth alone, which the card has on by default; without a server, leave the server address and key empty and fill in `bluetooth_code` with the [pairing code](#without-a-server) the app makes) and start the Pi with it. Fill in the server address and key before the first start: the card reads them only once. It sets itself up in about 5 minutes and then removes the key and the password from the card; if something goes wrong, **slot17-setup.log** on the card says what. Then go on to [step 4](#step-4-install-the-app). [BUILD.md](docs/BUILD.md) walks through the whole build, hardware included.
+**Before you start:** do [step 2](#step-2-set-up-the-display-server) first. It takes two minutes in the Discord and gives you the server address and Pi key that the Pi needs. No server? Then make a pairing code in the app first instead; see [Without a server](#without-a-server).
 
-**Imager compatibility:** Imager 2.x intentionally skips Customisation for a raw local image selected with **Use custom** (including 2.0.12). To use the ready-made image with Imager 2.x, create a local OS manifest with Raspberry Pi's [local JSON helper](https://github.com/raspberrypi/rpi-imager/tree/main/doc/local_json), specifying the customisation format supported by the base OS (see the [official format guide](https://github.com/raspberrypi/rpi-imager/blob/main/doc/os_customisation_formats.md)). Load that manifest in Imager's custom repository settings and select the image from its OS list. Do not blindly downgrade to Imager 1.9.6: its local-image customisation works for Bookworm but can silently fail on newer Trixie images. If you cannot configure a user and Wi-Fi with the correct format, use the manual installation below with the official Raspberry Pi OS Lite entry in Imager 2.x.
+**The easy way: the ready-made image.** Raspberry Pi OS Lite with Slot17 on it and SSH on: `slot17-VERSION-raspios-lite-arm64.img.xz` under **Assets** in the [latest release](https://github.com/efeorman/Slot17/releases/latest) (it appears about an hour after a new release). The [setup page](https://slot17.cloud/setup/) walks you through it and makes the one file the card needs, `slot17.txt`, in your browser: what you type there stays on your computer, and your Linux password goes in the file only as a hash.
 
-**Hotspot and SSH:** `slot17.txt` does not create a Linux user. The first-start script waits for the UID 1000 user before reading the hotspot settings. SSH is enabled in the image, but hotspot credentials alone cannot make SSH usable: the Pi must join a reachable network, obtain an IP address (normally via DHCP), and have a user and valid SSH credentials. If the Pi does not join the hotspot, check `slot17-setup.log` on `bootfs` for `waiting for the user that Raspberry Pi Imager sets up...`.
+1. **Write the image**, in one of two ways:
+   - **Raspberry Pi Imager 2 with Slot17 in its list.** In Imager, **App Options**, **Content Repository**, use the address `https://github.com/efeorman/Slot17/releases/latest/download/slot17.rpi-imager-manifest` (the setup page's **Open in Imager** button does this for you). Then choose **Raspberry Pi 5**, **Slot17** and your card or SSD. Imager downloads the image, checks it, and offers its settings: set a username and password, your home Wi-Fi if you like, your country, and switch on SSH.
+   - **Any other program**, such as [balenaEtcher](https://etcher.balena.io/) or Imager's **Use custom** with the downloaded file: these write the image as it is, without settings (Imager 2 offers none for a file of your own). Your username, password and Wi-Fi then go in `slot17.txt`.
+2. **Fill in `slot17.txt`** on the card's **bootfs** drive (take the card out and put it back in if the drive doesn't show): your server address and Pi key from step 2 (without a server, only `bluetooth_code` with the [pairing code](#without-a-server) the app makes) and your phone's hotspot. Each Wi-Fi network is entered once: one you set in Imager isn't needed here as well, and if it is there too, it isn't saved twice. Leave the hotspot empty if you'll use Bluetooth alone in the car; Bluetooth is on by default. Fill in the server address and key before the first start: the card reads them only once.
+3. **Start the Pi** at home, with the receiver plugged in. Within a minute or two it has its account and its Wi-Fi networks, joins your Wi-Fi and answers SSH (`ssh yourname@slot17.local`), whether or not the rest goes well. Then it installs Slot17 in about 5 minutes, without internet (except an SDRplay receiver's driver, which it downloads), and removes the passwords, the key and the pairing code from `slot17.txt` once they are saved (the file is rewritten; that doesn't securely erase the card, so keep the card to yourself; Imager's own files there, `user-data` and `network-config`, keep what you gave Imager). What it did, or why it stopped, is in **slot17-setup.log** next to `slot17.txt`: correct what it says in `slot17.txt`, without writing the card again, then cut the Pi's power and plug it back in. Not `sudo reboot`: with the receiver plugged in, a restart without a power cut can leave the Airspy unresponsive.
+
+**Who makes your login.** Imager, if you set a username and password there; otherwise the Pi, from `username` and `password` in `slot17.txt`. Either way it is the account you log in with over SSH, and an account that already exists is never changed: a password in `slot17.txt` is then ignored and removed. There is no default password. With neither, the card installs nothing and says so in `slot17-setup.log`; add the two lines, then cut the power and plug it back in.
+
+Then go on to [step 4](#step-4-install-the-app). [BUILD.md](docs/BUILD.md) walks through the whole build, hardware included.
 
 **Writing to an NVMe SSD or a card:** Imager writes to storage connected to your computer. Connect an NVMe SSD with a USB enclosure for NVMe drives before it goes into the Pi's case, and a microSD card with a card reader. Writing erases the drive, so check its name and size in Imager.
 
@@ -119,7 +127,7 @@ The steps below do the same by hand.
    - **Hostname:** for example `slot17`.
    - **Localisation:** your country and time zone.
    - **User:** a username and password. Remember these.
-   - **Wi-Fi:** your **phone's hotspot name and password**, so it gets internet in the car. You can add your home Wi-Fi later. Using Bluetooth alone in the car? Then your home Wi-Fi is enough: the car computer needs internet to install and set up, and later for updates.
+   - **Wi-Fi:** your **phone's hotspot name and password**, so it gets internet in the car. You can add your home Wi-Fi later. Using Bluetooth alone in the car? Then your home Wi-Fi is enough: the Pi needs internet to install and set up, and later for updates.
    - **Remote access:** turn on **Enable SSH** with password authentication.
 4. Write the image (**Writing**), and let Imager verify it.
 
@@ -130,7 +138,7 @@ On an iPhone, the hotspot is under **Settings > Personal Hotspot**. Turn on **Ma
 2. Plug the receiver into a blue **USB 3** port on the Raspberry Pi.
 3. Insert the storage and connect the power.
 
-**3. Log in to it from your computer.** SSH lets you type commands on the car computer from your own computer.
+**3. Log in to it from your computer.** SSH lets you type commands on the Pi from your own computer.
 1. Turn on your phone's hotspot, and connect your computer to the same hotspot (or have both on your home Wi-Fi).
 2. Wait about two minutes after power-up.
 3. Open **PowerShell** on Windows or **Terminal** on a Mac, and type, using your username and hostname:
@@ -139,9 +147,9 @@ On an iPhone, the hotspot is under **Settings > Personal Hotspot**. Turn on **Ma
 ssh yourname@slot17.local
 ```
 
-The first time, type `yes` to trust it, then your password (nothing appears while you type it). You now control the car computer.
+The first time, type `yes` to trust it, then your password (nothing appears while you type it). You now control the Pi.
 
-If `slot17.local` isn't found, use the car computer's address instead, such as `ssh yourname@192.168.1.42`. Your router's or hotspot's list of connected devices shows it, or type `hostname -I` on the Pi with a keyboard and screen attached.
+If `slot17.local` isn't found, use the Pi's address instead, such as `ssh yourname@192.168.1.42`. Your router's or hotspot's list of connected devices shows it, or type `hostname -I` on the Pi with a keyboard and screen attached.
 
 **4. Optional: add your home Wi-Fi**, so you can work on it at home, and so it gets updates there when the car has no internet. Replace the name and password with yours:
 
@@ -151,27 +159,27 @@ sudo nmcli device wifi connect "Your home Wi-Fi" password "your-wifi-password"
 
 ## Step 2: Set up the display server
 
-Do this first, because it gives you the address and key that the car computer needs. There are two ways: a server we host for you, or your own.
+Do this first, because it gives you the address and key that the Pi needs. There are two ways: a server we host for you, or your own.
 
-**Using Bluetooth? A server is optional** (since 1.8.0). Without one, the app and the car computer share a key made from a pairing code, and everything the app needs in the car goes over Bluetooth: see [Without a server](#without-a-server), and skip this step. A server adds the extras: the web page and watching from anywhere, drive reports, the car computer's log every ten minutes, support packages and the apps' notice of a new version. For that, the hosted server is the easy choice: it costs nothing and you don't have to keep it running. [Bluetooth or the server?](#bluetooth-or-the-server) compares the two.
+**Using Bluetooth? A server is optional** (since 1.8.0). Without one, the app and the Pi share a key made from a pairing code, and everything the app needs in the car goes over Bluetooth: see [Without a server](#without-a-server), and skip this step. A server adds the extras: the web page and watching from anywhere, drive reports, the Pi's log every ten minutes, support packages and the apps' notice of a new version. For that, the hosted server is the easy choice: it costs nothing and you don't have to keep it running. [Bluetooth or the server?](#bluetooth-or-the-server) compares the two.
 
 ### Option A: a hosted server from us
 
 1. **Join the [Slot17 Discord](https://discord.gg/rSFPWSWNfh).**
 2. **Type `/server create`** in any channel. The bot answers in a message only you can see, with:
    - your **private link**, for the app and the web page;
-   - your **server address**, such as `https://k7f2q.slot17.cloud`, and your **car computer key**, for the next step.
+   - your **server address**, such as `https://k7f2q.slot17.cloud`, and your **Pi key**, for the next step.
 3. **Copy them somewhere safe.** They aren't shown again. Anyone with the private link can see your car's data and stop the detector.
 
 The server is linked to your Discord account. Other commands, again only visible to you:
 
 | Command | What it does |
 |---|---|
-| `/server info` | Your server's address, whether it runs, when your car computer last sent something, the detector's state and what is stored |
-| `/server new-keys` | New keys; the old link and car computer key stop working |
+| `/server info` | Your server's address, whether it runs, when your Pi last sent something, the detector's state and what is stored |
+| `/server new-keys` | New keys; the old link and Pi key stop working |
 | `/server delete` | Deletes your server and everything on it. The address is never handed out again |
 
-Each hosted server is a separate copy with its own address, keys and folder; other people's servers can't reach it. What it stores and who can see it: [slot17.cloud/privacy.html](https://slot17.cloud/privacy.html). Then go on to [step 3](#step-3-set-up-the-car-computer).
+Each hosted server is a separate copy with its own address, keys and folder; other people's servers can't reach it. What it stores and who can see it: [slot17.cloud/privacy.html](https://slot17.cloud/privacy.html). Then go on to [step 3](#step-3-set-up-the-pi).
 
 ### Option B: your own server
 
@@ -194,9 +202,9 @@ At the end it prints three things. **Copy them somewhere safe:**
 
 | What it prints | What it's for |
 |---|---|
-| Your **private link** | Opens the web page and connects the app. Treat it like a password, because anyone with it can also stop the detector and power off the car computer |
-| The **server address** and **car computer key** | For the next step |
-| An **on/off link** | Optional, for a phone shortcut that tells you whether the car computer is running |
+| Your **private link** | Opens the web page and connects the app. Treat it like a password, because anyone with it can also stop the detector and power off the Pi |
+| The **server address** and **Pi key** | For the next step |
+| An **on/off link** | Optional, for a phone shortcut that tells you whether the Pi is running |
 
 You can print them again at any time with `bash ~/Slot17/setup.sh server --show`.
 
@@ -204,9 +212,11 @@ The address it prints is the server's public internet address, which it looks up
 
 **The server must be reachable from the internet on port 5732.** The installer opens that port in `ufw` (Linux's firewall) if it's in use, but many hosting providers also have their own firewall in their web dashboard; allow incoming TCP on port 5732 there. To test, open the server address it printed with `/healthz` after it, for example `http://203.0.113.5:5732/healthz`, on your phone with Wi-Fi **off**: it should say `ok`.
 
-## Step 3: Set up the car computer
+<a id="step-3-set-up-the-car-computer"></a>
 
-On the car computer (logged in as in step 1), run:
+## Step 3: Set up the Pi
+
+On the Pi (logged in as in step 1), run:
 
 ```bash
 curl -fsSL https://github.com/efeorman/Slot17/releases/latest/download/install.sh | bash -s -- car
@@ -216,15 +226,15 @@ It installs everything and runs the detector's own tests (about a minute; they n
 
 | Question | Our advice |
 |---|---|
-| Save your phone's hotspot as a Wi-Fi network? | **Yes.** Type its name and password; the car computer then joins it by itself on every drive. Not asked when it is already saved. Using Bluetooth alone in the car? Then you can say no |
+| Save your phone's hotspot as a Wi-Fi network? | **Yes.** Type its name and password; the Pi then joins it by itself on every drive. Not asked when it is already saved. Using Bluetooth alone in the car? Then you can say no |
 | Install updates by themselves? | **Yes.** It then installs new versions signed by the Slot17 team at a start; see [Updates by themselves](#updates-by-themselves) |
-| Connect to a display server? | **Yes**, if you have one: paste the server address and the car computer key from step 2. Without a server, say no: Bluetooth then sets up with a [pairing code](#without-a-server) |
-| Send alerts over Bluetooth too? | **Yes**: the app then gets everything straight from the car computer, also without internet. Say no if you'd rather the car computer weren't visible to Bluetooth scanners nearby, or what it sends readable by a phone nearby. It then asks for the name phones show (Enter keeps **Slot17**), and without a server for the pairing code the app made (Enter makes one here, to type into the app). See [Bluetooth to the app](#optional-bluetooth-to-the-app) |
+| Connect to a display server? | **Yes**, if you have one: paste the server address and the Pi key from step 2. Without a server, say no: Bluetooth then sets up with a [pairing code](#without-a-server) |
+| Send alerts over Bluetooth too? | **Yes**: the app then gets everything straight from the Pi, also without internet. Say no if you'd rather the Pi weren't visible to Bluetooth scanners nearby, or what it sends readable by a phone nearby. It then asks for the name phones show (Enter keeps **Slot17**), and without a server for the pairing code the app made (Enter makes one here, to type into the app). See [Bluetooth to the app](#optional-bluetooth-to-the-app) |
 | Set up Pushover notifications? | Optional. You need a Pushover app token and user key |
 | Calibrate the receiver? | **Yes**, once, with the antenna connected. It measures how far your receiver's frequency is off, which differs per receiver |
 | Start it now? | **Yes**. Not asked after a calibration: the receiver is opened only once per power-up, so the detector then starts at the next power-up |
 
-From now on the detector **starts by itself every time the car computer gets power**. You don't need to log in again for normal use.
+From now on the detector **starts by itself every time the Pi gets power**. You don't need to log in again for normal use.
 
 To see what is installed, without changing anything:
 
@@ -244,7 +254,7 @@ bash ~/Slot17/setup.sh car --bluetooth --no-calibrate --no-start
 
 ### Optional: a 4G stick instead of the hotspot
 
-A 4G USB stick with its own SIM gives the car computer internet without your phone. The hotspot stays as the fallback: the car computer uses a wired network first, then the stick, then Wi-Fi. With Bluetooth you don't need either for the app; a stick then only adds what goes through the server, such as the web page and updates on the road.
+A 4G USB stick with its own SIM gives the Pi internet without your phone. The hotspot stays as the fallback: the Pi uses a wired network first, then the stick, then Wi-Fi. With Bluetooth you don't need either for the app; a stick then only adds what goes through the server, such as the web page and updates on the road.
 
 We use a **ZTE MF833N**. A Raspberry Pi 5 can't use that stick as it comes, so it needs one more command, with the stick plugged in and the detector stopped:
 
@@ -259,28 +269,28 @@ It installs a USB fix made by someone else and a small check of ours that keeps 
 
 ### Optional: Bluetooth to the app
 
-Besides the display server, the car computer can talk to the app straight over Bluetooth. Since 1.6.0 that carries everything the app needs in the car: the alerts, the whole **Pi** screen with the car computer's health and setup check, and the app's buttons (sightings, stop, power off, the Pushover switch, the Pi log and asking for a support package). So the app keeps working where **neither the phone nor the car computer has internet**. Setup asks about it (yes by default); `bash ~/Slot17/setup.sh car --bluetooth` or `--no-bluetooth` changes it later (see [Changing a setting later](#step-3-set-up-the-car-computer)), and so does the app.
+Besides the display server, the Pi can talk to the app straight over Bluetooth. Since 1.6.0 that carries everything the app needs in the car: the alerts, the whole **Pi** screen with the Pi's health and setup check, and the app's buttons (sightings, stop, power off, the Pushover switch, the Pi log and asking for a support package). So the app keeps working where **neither the phone nor the Pi has internet**. Setup asks about it (yes by default); `bash ~/Slot17/setup.sh car --bluetooth` or `--no-bluetooth` changes it later (see [Changing a setting later](#step-3-set-up-the-pi)), and so does the app.
 
-- **In the app:** Settings, **Bluetooth to the car computer**, **Set up**, with the car computer on and nearby. The first time, the app gets the car computer's key through the server, so both need internet once (at home is fine), or, without a server, from a [pairing code](#without-a-server); then the phone shows a list to pick it from. Setting it up again later needs no server. The same card switches Bluetooth on and off on the car computer and renames it (with the phone connected, off and renaming go straight over Bluetooth; on goes through the server), and shows which route brought each match first.
-- **Needs:** car computer software 1.6.0 for everything (1.4.0 sends only the alerts and the detector's state), iPhone app 1.9.0 on iOS 18 or Android app 1.11.0, and a car computer with Bluetooth (every Raspberry Pi from the 3 on has it). Without a server: software 1.8.0, iPhone app 1.10.0 or Android app 1.12.0.
-- **Measured** from a PC to our car computer: found in 0.2 s, connected in 0.9 s, 0 of 161 frames lost, round trip 79 ms. In another room, at −80 to −90 dBm, the PC saw it but could not connect: Bluetooth is for a phone in the car.
+- **In the app:** Settings, **Bluetooth to the car computer**, **Set up**, with the Pi on and nearby. The first time, the app gets the Pi's key through the server, so both need internet once (at home is fine), or, without a server, from a [pairing code](#without-a-server); then the phone shows a list to pick it from. Setting it up again later needs no server. The same card switches Bluetooth on and off on the Pi and renames it (with the phone connected, off and renaming go straight over Bluetooth; on goes through the server), and shows which route brought each match first.
+- **Needs:** Pi software 1.6.0 for everything (1.4.0 sends only the alerts and the detector's state), iPhone app 1.9.0 on iOS 18 or Android app 1.11.0, and a Pi with Bluetooth (every Raspberry Pi from the 3 on has it). Without a server: software 1.8.0, iPhone app 1.10.0 or Android app 1.12.0.
+- **Measured** from a PC to our Pi: found in 0.2 s, connected in 0.9 s, 0 of 161 frames lost, round trip 79 ms. In another room, at −80 to −90 dBm, the PC saw it but could not connect: Bluetooth is for a phone in the car.
 
 #### Without a server
 
-Since 1.8.0 Slot17 needs no server at all. The app and the car computer share Bluetooth's key, made from a **pairing code** of 27 characters, such as `ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-234`. The code never goes over the air. Whoever has it can set up a phone for this car computer, so keep it like a password.
+Since 1.8.0 Slot17 needs no server at all. The app and the Pi share Bluetooth's key, made from a **pairing code** of 27 characters, such as `ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-234`. The code never goes over the air. Whoever has it can set up a phone for this Pi, so keep it like a password.
 
 1. **In the app:** Settings, **Bluetooth to the car computer**, **Without a server**, **Make a pairing code**. Copy or share it.
-2. **On the car computer**, one of these:
+2. **On the Pi**, one of these:
    - With the ready-made image, write it in `slot17.txt` as `bluetooth_code=` before the first start, and leave `server` and `car_key` empty. The card removes the code once it is saved.
-   - With the setup, say no to the display server. It then asks for the code. Press Enter instead to have it make one, and type that into the app under **Code from the car computer**, then **Use the code**.
+   - With the setup, say no to the display server. It then asks for the code. Press Enter instead to have it make one, and type that into the app under **Code from the Pi**, then **Use the code**.
    - Later, with the detector stopped (`sudo systemctl stop tetra-detector.service`), run `bash ~/Slot17/setup.sh car --bluetooth --no-calibrate --no-start` and type the code when it asks. Enter keeps the key the phones already use.
-3. **In the app**, tap **Set up** with the car computer on and nearby, and pick it from the list.
+3. **In the app**, tap **Set up** with the Pi on and nearby, and pick it from the list.
 
-A second phone types in the same code: the app shows it again under **Without a server**, and the car computer with `python3 ~/Slot17/p0/bluetooth_config.py --show-code`. A new code replaces the key, so every phone and the car computer then need the new one.
+A second phone types in the same code: the app shows it again under **Without a server**, and the Pi with `python3 ~/Slot17/p0/bluetooth_config.py --show-code`. A new code replaces the key, so every phone and the Pi then need the new one.
 
-**What you have then:** the alerts, the Pi screen, sightings, stop, power off, the Pushover switch, the setup check and the Pi log, in the car and without internet. Updates still install by themselves when the car computer starts with a network, such as your home Wi-Fi or a hotspot. They then come straight from the newest [release](https://github.com/efeorman/Slot17/releases), signed as always.
+**What you have then:** the alerts, the Pi screen, sightings, stop, power off, the Pushover switch, the setup check and the Pi log, in the car and without internet. Updates still install by themselves when the Pi starts with a network, such as your home Wi-Fi or a hotspot. They then come straight from the newest [release](https://github.com/efeorman/Slot17/releases), signed as always.
 
-**What a server adds:** the web page and watching from elsewhere, drive reports, the car computer's log every ten minutes, support packages, and the apps' notice of a new version. Without a server, look at the [releases](https://github.com/efeorman/Slot17/releases) or the Discord for that. Without internet the car computer also can't set its clock, because a Raspberry Pi keeps no time without power (unless a Pi 5 has its clock battery). Detection works the same, but the times in its own recordings are then off. Sightings keep the phone's time.
+**What a server adds:** the web page and watching from elsewhere, drive reports, the Pi's log every ten minutes, support packages, and the apps' notice of a new version. Without a server, look at the [releases](https://github.com/efeorman/Slot17/releases) or the Discord for that. Without internet the Pi also can't set its clock, because a Raspberry Pi keeps no time without power (unless a Pi 5 has its clock battery). Detection works the same, but the times in its own recordings are then off. Sightings keep the phone's time.
 
 #### Bluetooth or the server?
 
@@ -288,21 +298,21 @@ Use both, which is the default: a match that comes both ways beeps once, and an 
 
 | | Bluetooth | Display server |
 |---|---|---|
-| **Internet** | Not needed | Needed by the car computer and the phone |
+| **Internet** | Not needed | Needed by the Pi and the phone |
 | **Speed** | Round trip 79 ms (measured from a PC) | 0.18 to 0.28 s per push usually, then up to 0.25 s until the phone picks it up; 2.8 s or more in 1 minute of 10; nothing for minutes when the car's mobile connection drops |
-| **Range** | The car: the phone must be near the car computer | Anywhere with internet |
-| **Who can watch** | Phones with the app, set up for this car computer | The app and the web page, on any number of phones and computers, also at home |
-| **What it carries** | Alerts, the Pi screen, sightings, stop, power off, the Pushover switch, the setup check, the Pi log, asking for a support package | All of that, plus switching Bluetooth on, the Bluetooth key, the web page, the drive report with the car computer's figures, the car computer's log every ten minutes, support packages, and the signed updates for the car computer |
+| **Range** | The car: the phone must be near the Pi | Anywhere with internet |
+| **Who can watch** | Phones with the app, set up for this Pi | The app and the web page, on any number of phones and computers, also at home |
+| **What it carries** | Alerts, the Pi screen, sightings, stop, power off, the Pushover switch, the setup check, the Pi log, asking for a support package | All of that, plus switching Bluetooth on, the Bluetooth key, the web page, the drive report with the Pi's figures, the Pi's log every ten minutes, support packages, and the signed updates for the Pi |
 | **Set-up** | A pairing code, or the server once, for the key; an iPhone needs iOS 18 | The private link |
-| **Privacy** | Signed, not encrypted: a phone nearby that connects can read what the car computer sends; the car computer is visible to Bluetooth scanners nearby, under its name, whenever Bluetooth is on. See [Security](#security) | A hosted server uses HTTPS; a server of your own uses plain HTTP |
+| **Privacy** | Signed, not encrypted: a phone nearby that connects can read what the Pi sends; the Pi is visible to Bluetooth scanners nearby, under its name, whenever Bluetooth is on. See [Security](#security) | A hosted server uses HTTPS; a server of your own uses plain HTTP |
 
-Without internet in the car you therefore miss the web page and anyone watching from elsewhere, the car computer's part of the drive report, and support packages (make those at home). Updates come when it starts with a network, such as your home Wi-Fi.
+Without internet in the car you therefore miss the web page and anyone watching from elsewhere, the Pi's part of the drive report, and support packages (make those at home). Updates come when it starts with a network, such as your home Wi-Fi.
 
 [BLUETOOTH.md](docs/design/BLUETOOTH.md) explains how it works, the frames, the key and what each phone does.
 
-### Optional: a screen on the car computer
+### Optional: a screen on the Pi
 
-A screen attached to the car computer (for example an HDMI touchscreen in a Pi case) can show the display page full screen from the moment the car powers it. It is served by the car computer itself: no server, internet or phone in between, so it is faster than a phone and works without signal. It opens in drive mode at every power-up, with one bar for the strongest channel or three for the three strongest, whichever was last chosen on it.
+A screen attached to the Pi (for example an HDMI touchscreen in a Pi case) can show the display page full screen from the moment the car powers it. It is served by the Pi itself: no server, internet or phone in between, so it is faster than a phone and works without signal. It opens in drive mode at every power-up, with one bar for the strongest channel or three for the three strongest, whichever was last chosen on it.
 
 It needs no display server (since 1.8.0): the part that feeds the screen is installed with it. With the detector stopped:
 
@@ -332,7 +342,7 @@ We used Sideloadly at first and use Signulous now (since app 1.5.1). With Signul
 
 3. **On iOS 16 and newer, turn on Developer Mode** if the iPhone asks: **Settings > Privacy & Security > Developer Mode**, then restart.
 4. **Open Slot17 and paste your private link** from step 2. It's stored in the iPhone's Keychain. No server? Set up Bluetooth instead: [Without a server](#without-a-server).
-5. **Set up Bluetooth** (optional, iOS 18): Settings, **Bluetooth to the car computer**, **Set up**, with the car computer on and nearby, then pick it from the list. From then on the app also works in the car without internet; see [Bluetooth to the app](#optional-bluetooth-to-the-app).
+5. **Set up Bluetooth** (optional, iOS 18): Settings, **Bluetooth to the car computer**, **Set up**, with the Pi on and nearby, then pick it from the list. From then on the app also works in the car without internet; see [Bluetooth to the app](#optional-bluetooth-to-the-app).
 
 ### Android
 
@@ -340,7 +350,7 @@ We used Sideloadly at first and use Signulous now (since app 1.5.1). With Signul
 2. **Install it.** Android asks once whether your browser or file manager may install apps; allow it for this one install. The app is signed with our own key, so later versions install over it and keep your settings.
 3. **Open Slot17 and paste your private link** from step 2. No server? Set up Bluetooth instead: [Without a server](#without-a-server).
 4. **Allow notifications, then in Settings tap Let Slot17 run in the background.** It keeps a notification while it listens, which lets it play the beeps with the screen off. Some phones (Samsung, Xiaomi, Huawei) also need battery optimisation turned off for Slot17 in the phone's own settings.
-5. **Set up Bluetooth** (optional): Settings, **Bluetooth to the car computer**, **Set up**, with the car computer on and nearby. Allow **Nearby devices**, and keep Location on while the phone looks for it. From then on the app also works in the car without internet.
+5. **Set up Bluetooth** (optional): Settings, **Bluetooth to the car computer**, **Set up**, with the Pi on and nearby. Allow **Nearby devices**, and keep Location on while the phone looks for it. From then on the app also works in the car without internet.
 
 It does the same as the iPhone app; [android/README.md](android/README.md) lists where it differs (a notification instead of the Live Activity, Quick Settings tiles instead of Control Center controls).
 
@@ -348,26 +358,26 @@ It does the same as the iPhone app; [android/README.md](android/README.md) lists
 
 ## Daily use
 
-1. **Start the car.** The car computer powers up, joins your phone's hotspot and starts listening by itself. Keep your hotspot on, unless you use Bluetooth alone; then the phone only needs to be in the car.
+1. **Start the car.** The Pi powers up, joins your phone's hotspot and starts listening by itself. Keep your hotspot on, unless you use Bluetooth alone; then the phone only needs to be in the car.
 2. **Open the Slot17 app once, then lock the phone.** iOS doesn't let an app start sound from the background, so opening it is what arms the sound. On CarPlay you hear it through the car, and a Live Activity shows the status. On Android the app keeps a notification while it runs and the sound follows the phone's audio, over Bluetooth or Android Auto.
-3. **Strong signals give a sound:** a chime at 35 dB above the background (dB here says how much stronger the burst is than that channel's usual noise), and an urgent beep at 50 dB. The apps and the web page take these levels from your display server; a level you change in an app's or the web page's Settings stays yours. The car computer's own screen doesn't read the server's settings: it uses 35 and 50 dB, or what you set in its Settings. These are signal strengths, not distances.
+3. **Strong signals give a sound:** a chime at 35 dB above the background (dB here says how much stronger the burst is than that channel's usual noise), and an urgent beep at 50 dB. The apps and the web page take these levels from your display server; a level you change in an app's or the web page's Settings stays yours. The Pi's own screen doesn't read the server's settings: it uses 35 and 50 dB, or what you set in its Settings. These are signal strengths, not distances.
    - **A radio in a call** (normal bursts on every TETRA frame, which is what speech or a data call looks like) gets a soft, lower two-note tone from 18 dB, below the chime level. It is traffic on that channel; it says nothing about who or how far.
    - The meters also say **Rising** when a channel's newest match is at least 6 dB above the weakest of the last minute and the strongest so far. Louder is not nearer: a radio sets its power by its own mast.
    - **An aircraft** (1.8.0): a match on channels L190 to L199 shows a helicopter mark and the word **Aircraft**, in blue, in the apps, the iPhone's Live Activity, the web page and drive mode. Those channels are set aside across Europe for emergency services' aircraft (384.750–385.000 MHz), and above about 150 m a helicopter's radio uses only them, so such a match is almost always a police or ambulance helicopter in the air. A helicopter landing or low over the road uses the normal channels and looks like any other radio. **Sound for aircraft** in Settings switches their sound off; they still show.
 4. **If you have a passenger, mark what you see** with **I SAW** in the app, including vehicles that gave no alert. That is the only way to learn what Slot17 misses.
 5. **Park and switch off.** Cutting the power is fine; [POWER-LOSS.md](docs/operations/POWER-LOSS.md) explains what that keeps.
 
-**The web page** (your private link in any browser) has the app's sections: Live, Sightings, Car computer, Logs and Settings. Tap **Start** once so it may play sounds. **Drive mode** (the steering-wheel button) is one glance for a car mount: the strongest channel in large figures with its bar, or with **3 bars** the three strongest channels, and large I saw buttons. That browser remembers the mode and the bars.
+**The web page** (your private link in any browser) has the app's sections: Live, Sightings, Pi, Logs and Settings. Tap **Start** once so it may play sounds. **Drive mode** (the steering-wheel button) is one glance for a car mount: the strongest channel in large figures with its bar, or with **3 bars** the three strongest channels, and large I saw buttons. That browser remembers the mode and the bars.
 
 **Where you drove:** with location allowed and **Record where alerts and sightings happen** on (the default), the app sends your route and sightings with the drive's data to your display server, for the drive report. Switch it off in the app's **Settings**, card **Location**; the alerts work the same.
 
-The app's **Pi** screen can stop the detector, power off the car computer, run its setup check, collect its log and make a support package. With Bluetooth these work without internet too, also when the detector stopped by itself. Only a support package needs the car computer to reach the server: without internet it fails after about a minute of tries, so make it at home. It can't start the detector again, on purpose: starting stays with the next power-up.
+The app's **Pi** screen can stop the detector, power off the Pi, run its setup check, collect its log and make a support package. With Bluetooth these work without internet too, also when the detector stopped by itself. Only a support package needs the Pi to reach the server: without internet it fails after about a minute of tries, so make it at home. It can't start the detector again, on purpose: starting stays with the next power-up.
 
 ## Updating
 
 Run the same line as in step 2 or 3 again. It downloads the latest release and keeps your keys, settings, calibration and recordings. A hosted server from us is updated by us; you don't have to do anything for it.
 
-On the car computer, stop the detector first:
+On the Pi, stop the detector first:
 
 ```bash
 sudo systemctl stop tetra-detector.service
@@ -379,14 +389,14 @@ can make it stop responding.
 
 To update the iPhone app, download the new **Slot17.ipa** and install it the same way as before. The Android app updates itself: **Settings > About > Download and install**, and Android asks you to confirm.
 
-**You hear about updates by yourself.** Every 6 hours the display server asks GitHub which Slot17 release is the newest (only the public release page is asked for; nothing about your server or car is sent). The app then says so in **Settings > About** for a new app, and on the **Pi** screen for new car computer software; the web page says it at the bottom. If you allowed the app's fault notifications, you also get one notification per new version. To turn the check off, set `"release_check": false` in the server's `config.json`; a fork can point it at its own repository with `"release_repo": "owner/name"`.
+**You hear about updates by yourself.** Every 6 hours the display server asks GitHub which Slot17 release is the newest (only the public release page is asked for; nothing about your server or car is sent). The app then says so in **Settings > About** for a new app, and on the **Pi** screen for new Pi software; the web page says it at the bottom. If you allowed the app's fault notifications, you also get one notification per new version. To turn the check off, set `"release_check": false` in the server's `config.json`; a fork can point it at its own repository with `"release_repo": "owner/name"`.
 
 ### Updates by themselves
 
-From 1.3.1 the car computer can install new versions by itself, at its next start, so you don't have to connect to it. The setup asks (say yes, the default) and then puts the Slot17 team's public key on the car computer (`deploy/slot17-release-key.pub` becomes `~/.config/slot17-release-key.pub`). The car computer then takes only software signed with the team's key.
+From 1.3.1 the Pi can install new versions by itself, at its next start, so you don't have to connect to it. The setup asks (say yes, the default) and then puts the Slot17 team's public key on the Pi (`deploy/slot17-release-key.pub` becomes `~/.config/slot17-release-key.pub`). The Pi then takes only software signed with the team's key.
 
 - **Where it comes from:** each release on GitHub carries the signed update (`slot17-update.json` and `slot17-update.tar.gz`). A server set up with 1.3.1 or later copies it into its `release/` folder (`"release_updates": true` in its `config.json`; set it to `false` to stop that), and so does a hosted server. An older server you set up yourself needs that line added.
-- **How it works:** the car computer asks the server for it at each start (if it already has a network) and a few times during a drive. It checks the signature, tests the complete new software in a copy, and only then replaces the files, before the receiver is opened.
+- **How it works:** the Pi asks the server for it at each start (if it already has a network) and a few times during a drive. It checks the signature, tests the complete new software in a copy, and only then replaces the files, before the receiver is opened.
 - **What it protects against:** the server holds no signing key, so neither the server nor anyone on the network can supply software. An older release is refused. A release that fails its tests is rejected and the installed software stays. A power cut during the replacement is finished at the next start.
 - **What it replaces:** `p0/`, `tests/` and `display/display_publisher.py`. Never your calibration or channel files, and never the service files.
 - **Where you see it:** the app's Pi screen shows the installed version, and the Live Activity says "Updated to …" for a few minutes after an update, or that one failed.
@@ -427,25 +437,29 @@ Environment=SLOT17_CHECK_THREADS=2
 
 | Problem | What to do |
 |---|---|
-| `ssh: Could not resolve hostname slot17.local` | Your computer and the car computer must be on the same network. Wait two minutes after power-up. Then use its address instead of `slot17.local`: your router's or hotspot's list of connected devices shows it, or `hostname -I` on the Pi with a keyboard and screen |
-| Someone helping you needs your logs | In the app: **Pi** screen, **Support package**. Choose a quick check, one drive or everything from a drive, then **Create the package**; the car computer makes one zip with a plain report, the setup check and the logs, without keys or passwords (under 1 MB for the quick check). Then **Share** it with anyone, or **Send to team** to give it to the Slot17 team: you get a code to tell them, and it is deleted after 30 days. Without the app, run `bash ~/Slot17/setup.sh logs` on the car computer. [SUPPORT.md](docs/operations/SUPPORT.md) explains the choices |
-| You don't know where to start | On the car computer, run `bash ~/Slot17/setup.sh doctor`. It only looks, changes nothing, and gives one verdict per part: receiver, service, detector, network, clock, server, power, storage, settings. The first problem it lists is usually the cause of the others. On your own server, `sudo bash ~/Slot17/setup.sh doctor server` |
-| The app says **No data from the car** | Is the hotspot on, and did the car computer join it? With your own server: is port 5732 open? With a hosted one, `/server info` in the Discord says when the car computer last sent something. On the car computer, `bash ~/Slot17/setup.sh car --check` shows what is set up. With Bluetooth set up and the phone in the car, the app shows the car computer **Over Bluetooth** even then |
+| `ssh: Could not resolve hostname slot17.local` | Your computer and the Pi must be on the same network. Wait two minutes after power-up. Then use its address instead of `slot17.local`: your router's or hotspot's list of connected devices shows it, or `hostname -I` on the Pi with a keyboard and screen |
+| The ready-made image set nothing up | Read **slot17-setup.log** on the card's **bootfs** drive: it says what the first start did and why it stopped. The usual causes: no username and password (in Imager or in `slot17.txt`), a Wi-Fi password of the wrong length (8 to 63 characters), or an SDRplay receiver without `sdrplay_licence=accepted`. Correct `slot17.txt`, then cut the power and plug it back in (not a reboot); a Wi-Fi password written there later is saved again at the next start |
+| A screen on the Pi says **My IP address is 127.0.1.1** | Raspberry Pi OS's login screen shows the Pi's own address until it joins a network, and 127.0.1.1 is that: it isn't on Wi-Fi or a cable yet. Lines like **Completed socket interaction for boot stage final** are Raspberry Pi OS's own setup finishing, nothing wrong. Check the Wi-Fi name and password, and that the network is in range; `slot17-setup.log` says which networks the card saved. A network cable to your router works meanwhile |
+| Imager shows no settings (username, Wi-Fi) for the image | Imager 2 offers its settings only for an image from a list, not for a file you chose with **Use custom**. Add Slot17's list to Imager (step 1), or write the file as it is and put your username, password and Wi-Fi in `slot17.txt` |
+| A browser can't open the Pi's address (`:5732`, `/healthz` or another port) | That is as it should be: the Pi serves no web page. From the network, only SSH answers. It sends to your server, and the app reaches it through the server or over Bluetooth. `http://ADDRESS:5732/healthz` checks **your own server** (option B), with that server's address. To check the Pi, log in with SSH and run `bash ~/Slot17/setup.sh doctor`; `cat /boot/firmware/slot17-setup.log` says what its first start did. Its own screen page (`--screen`) is on that computer only: from yours, `ssh -L 5733:127.0.0.1:5733 yourname@slot17.local`, then open `http://localhost:5733` |
+| Someone helping you needs your logs | In the app: **Pi** screen, **Support package**. Choose a quick check, one drive or everything from a drive, then **Create the package**; the Pi makes one zip with a plain report, the setup check and the logs, without keys or passwords (under 1 MB for the quick check). Then **Share** it with anyone, or **Send to team** to give it to the Slot17 team: you get a code to tell them, and it is deleted after 30 days. Without the app, run `bash ~/Slot17/setup.sh logs` on the Pi. [SUPPORT.md](docs/operations/SUPPORT.md) explains the choices |
+| You don't know where to start | On the Pi, run `bash ~/Slot17/setup.sh doctor`. It only looks, changes nothing, and gives one verdict per part: receiver, service, detector, network, clock, server, power, storage, settings. The first problem it lists is usually the cause of the others. On your own server, `sudo bash ~/Slot17/setup.sh doctor server` |
+| The app says **No data from the car** | Is the hotspot on, and did the Pi join it? With your own server: is port 5732 open? With a hosted one, `/server info` in the Discord says when the Pi last sent something. On the Pi, `bash ~/Slot17/setup.sh car --check` shows what is set up. With Bluetooth set up and the phone in the car, the app shows the Pi **Over Bluetooth** even then |
 | The phone can't open the private link | A hosted server: check `/server info` in the Discord. Your own server: its port 5732 isn't reachable from the internet. Open it in your hosting provider's firewall, and check the address with `bash ~/Slot17/setup.sh server --show` |
 | **Receiver input very low** | The receiver hears almost nothing. Check that the antenna is screwed in. A quiet place can also cause it, and indoors this message is normal |
 | The detector didn't start | Read why with `journalctl -u tetra-detector.service -n 40 --no-pager`. **Don't keep restarting it**: if the Airspy stopped responding, unplug it, plug it back in, and power-cycle the computer |
-| The 4G stick's light is red, or the app has no data while the stick is in | The stick has no mobile connection. Slot17 asks it to reconnect every 30 seconds and says what the stick reported: `journalctl -u slot17-modem.service -b \| grep modem:`. If the light stays red for minutes with good coverage, pull the stick out and put it back; with a hotspot switched on, the car computer uses that meanwhile |
-| The app feels slow, or you want to know which network the car computer is on | Open the app's **Pi** screen, card **Connection**: the phone's round trip to the server, the network the car computer uses (4G stick, hotspot or cable) and its upload times over the last minute, and for the stick its signal (RSRP; from -90 dBm is good, under -105 weak), quality, its own ping to the server and whether data roaming is on. Needs car computer software 1.2.1 and app 1.4.9 or later |
-| **Undervoltage** or **throttling** warnings | The power supply or cooling is too weak. Check on the car computer, with the engine running: `vcgencmd get_throttled` (`0x0` is fine; `0x1` is undervoltage now, `0x4` throttled now, `0x8` too hot now; the same with `0x10000`, `0x40000`, `0x80000` means since power-up), `vcgencmd measure_temp`, and on a Pi 5 `vcgencmd pmic_read_adc EXT5V_V` (about 5.1 V is good, under 4.8 V is too low). Put the Pi on the charger's main port with nothing else on that charger; if it still says undervoltage, use a 12 V to 5 V 5 A converter (see [What you need](#what-you-need)). For heat: a case with a fan, out of the sun |
+| The 4G stick's light is red, or the app has no data while the stick is in | The stick has no mobile connection. Slot17 asks it to reconnect every 30 seconds and says what the stick reported: `journalctl -u slot17-modem.service -b \| grep modem:`. If the light stays red for minutes with good coverage, pull the stick out and put it back; with a hotspot switched on, the Pi uses that meanwhile |
+| The app feels slow, or you want to know which network the Pi is on | Open the app's **Pi** screen, card **Connection**: the phone's round trip to the server, the network the Pi uses (4G stick, hotspot or cable) and its upload times over the last minute, and for the stick its signal (RSRP; from -90 dBm is good, under -105 weak), quality, its own ping to the server and whether data roaming is on. Needs Pi software 1.2.1 and app 1.4.9 or later |
+| **Undervoltage** or **throttling** warnings | The power supply or cooling is too weak. Check on the Pi, with the engine running: `vcgencmd get_throttled` (`0x0` is fine; `0x1` is undervoltage now, `0x4` throttled now, `0x8` too hot now; the same with `0x10000`, `0x40000`, `0x80000` means since power-up), `vcgencmd measure_temp`, and on a Pi 5 `vcgencmd pmic_read_adc EXT5V_V` (about 5.1 V is good, under 4.8 V is too low). Put the Pi on the charger's main port with nothing else on that charger; if it still says undervoltage, use a 12 V to 5 V 5 A converter (see [What you need](#what-you-need)). For heat: a case with a fan, out of the sun |
 | No sound on the iPhone | Open the app again, because iOS needs that to start the sound. Check the volume and **Settings > Sound** in the app. The app's Logs screen says why each alert did or didn't make a sound |
 | Calibration found no carriers | Your country may not use 390–395 MHz for the base stations, or the antenna isn't connected. Slot17 still runs, without a frequency correction (0 ppm). Connect the antenna and calibrate again: `bash ~/Slot17/setup.sh car --calibrate --no-start` with the detector stopped, at the start of a power-up |
-| The storage is full | Old recordings are never deleted automatically. Below 5 GB free the car computer stops recording and writes much less to its log (from 1.8.2), so it keeps detecting, but delete old folders in `~/Slot17/captures/` |
-| Bluetooth: **A different car computer answered**, or it never connects | Settings, Bluetooth to the car computer, **Set up again**, with the car computer on and nearby. On the car computer, `bash ~/Slot17/setup.sh doctor` has a Bluetooth line. On Android, allow **Nearby devices** for Slot17, and switch Location on while setting up |
-| Bluetooth: the phone asks to **pair**, or to confirm a code, at every connection | On the car computer, with the detector stopped (`sudo systemctl stop tetra-detector.service`), run `bash ~/Slot17/setup.sh car --bluetooth --no-calibrate --no-start` once (since 1.5.1 it stops the car computer from asking phones to pair), then forget the car computer in the phone's own Bluetooth settings. The app's Bluetooth card says when this is still needed |
+| The storage is full | Old recordings are never deleted automatically. Below 5 GB free the Pi stops recording and writes much less to its log (from 1.8.2), so it keeps detecting, but delete old folders in `~/Slot17/captures/` |
+| Bluetooth: **A different Pi answered**, or it never connects | Settings, Bluetooth to the car computer, **Set up again**, with the Pi on and nearby. On the Pi, `bash ~/Slot17/setup.sh doctor` has a Bluetooth line. On Android, allow **Nearby devices** for Slot17, and switch Location on while setting up |
+| Bluetooth: the phone asks to **pair**, or to confirm a code, at every connection | On the Pi, with the detector stopped (`sudo systemctl stop tetra-detector.service`), run `bash ~/Slot17/setup.sh car --bluetooth --no-calibrate --no-start` once (since 1.5.1 it stops the Pi from asking phones to pair), then forget the Pi in the phone's own Bluetooth settings. The app's Bluetooth card says when this is still needed |
 
 ## Reading a session
 
-Each detector run gets a folder in `~/Slot17/captures/`. **The folder name uses the clock from before the car computer had internet, so it's often wrong.** The car computer has no battery-backed clock, so use `corrected_start_utc` in `session-time.json` instead. That file is written once the clock was set from the network during the drive. Without it, for example on a drive with no internet, the exact start isn't known: order events by their seconds since the start.
+Each detector run gets a folder in `~/Slot17/captures/`. **The folder name uses the clock from before the Pi had internet, so it's often wrong.** The Pi has no battery-backed clock, so use `corrected_start_utc` in `session-time.json` instead. That file is written once the clock was set from the network during the drive. Without it, for example on a drive with no internet, the exact start isn't known: order events by their seconds since the start.
 
 | File | What it holds |
 |---|---|
@@ -472,7 +486,7 @@ Since 1.2.5 a match also carries `matched_burst.carrier_hz`: the burst's carrier
 
 Most unchecked candidates are one short burst of interference seen on every channel at once. `unchecked_own_burst` in the heartbeat and `summary.json` counts the ones that matter: candidates holding a burst at a moment of their own that was never looked at. It should stay at or near zero.
 
-**The car computer's log.** It loses power with the ignition, so it can't send a log when a drive ends. The server asks it for one two minutes into a drive and every ten minutes after, and keeps them next to the app's logs (`pi-….log`).
+**The Pi's log.** It loses power with the ignition, so it can't send a log when a drive ends. The server asks it for one two minutes into a drive and every ten minutes after, and keeps them next to the app's logs (`pi-….log`).
 
 To replay a recording on a computer that isn't capturing:
 
@@ -482,7 +496,7 @@ python -B p0/examine.py captures/SESSION_FOLDER/w00000001-ch104.c64
 
 ### The drive report
 
-When the app sends a drive's data to the server (by itself, a few minutes after the car stops, or by hand), the server writes a report beside it: matches and sounds, the delay from burst to phone, your sightings with what was heard around them, speed, and from the car computer's logs the session's counters, the noise floor, how the uploads went and the 4G stick's signal. It is in the app under **Logs**, as `report-…`, and in the server's `logs` folder.
+When the app sends a drive's data to the server (by itself, a few minutes after the car stops, or by hand), the server writes a report beside it: matches and sounds, the delay from burst to phone, your sightings with what was heard around them, speed, and from the Pi's logs the session's counters, the noise floor, how the uploads went and the 4G stick's signal. It is in the app under **Logs**, as `report-…`, and in the server's `logs` folder.
 
 ### Did the beeps help? The scorecard
 
@@ -501,7 +515,7 @@ Every dB the band's quiet level rises is a dB of reach lost, and in a car it is 
 - **Noise floor:** the quiet level now, and how far it is above your receiver alone. To get the second part, read the floor once at home with the antenna hearing nothing, and put that number in the server's `app-config.json` as `"floor_quiet_db"` under `"display"`.
 - **Interference, last minute:** the share of the detector's windows in which the whole band lit up at once.
 
-Parked with the ignition on, change one thing, wait a minute and read the floor: move the antenna away from the car computer, the phone and the chargers; unplug a charger; add ferrites to the receiver's USB lead and the power lead. What lowers the number is worth keeping.
+Parked with the ignition on, change one thing, wait a minute and read the floor: move the antenna away from the Pi, the phone and the chargers; unplug a charger; add ferrites to the receiver's USB lead and the power lead. What lowers the number is worth keeping.
 
 ## Tests
 
@@ -522,8 +536,8 @@ The public repository runs these tests by itself, on every push to `main` and ev
 
 | Command | What it covers |
 |---|---|
-| `python -B p0/preflight.py --offline --tests` | The detector: 347 tests. Before every detector start the car computer runs them only if its code changed since they last passed, and in any case every 20th start; otherwise a smoke test of a few seconds (`--tests-if-changed`) |
-| `python -m unittest display/test_hardening.py` | Server and car computer limits |
+| `python -B p0/preflight.py --offline --tests` | The detector: 369 tests. Before every detector start the Pi runs them only if its code changed since they last passed, and in any case every 20th start; otherwise a smoke test of a few seconds (`--tests-if-changed`) |
+| `python -m unittest display/test_hardening.py` | Server and Pi limits |
 | `python -m unittest display/test_app_backend.py` | What the app uses on the server |
 | `python -m unittest display/test_display.py` | Display logic |
 | `python -m unittest scripts/test_scorecard.py` | The scorecard |
@@ -532,12 +546,15 @@ The public repository runs these tests by itself, on every push to `main` and ev
 | `python3 scripts/test_install_rtlsdr.py` | The RTL-SDR pair's installer, in a sandbox (Linux) |
 | `python scripts/verify_rtlsdr.py --headers DIR`, `python scripts/verify_sdrplay.py --headers DIR` | The receivers' bindings against their own header files, which are not in this repository ([RECEIVERS.md](docs/design/RECEIVERS.md)) |
 | `python scripts/rtlsdr_fake_test.py LIB --detector`, `python scripts/sdrplay_fake_test.py LIB --detector` | The receiver code against a stand-in library written in C, built from `scripts/*_fake.c` |
-| `python -m unittest scripts/test_bluetooth_parity.py` | `shared/parity/ble-frames.json` is exactly what the car computer sends over Bluetooth |
+| `python -m unittest scripts/test_bluetooth_parity.py` | `shared/parity/ble-frames.json` is exactly what the Pi sends over Bluetooth |
 | `python -m unittest display/test_drive_report.py` | The drive report |
 | `python -m unittest display/test_display_browser.py` | The web page in a headless browser; needs `pip install playwright` and `playwright install chromium` |
 | `python display/stress_server.py` | Attacks and load on a local copy of the server |
 | `python scripts/bench_recorder.py --sync-ms 50` | The recorder under a busy band on slow storage, against 1.5.0's |
 | `bash scripts/test_setup.sh full` | The whole installation, on a **throwaway** Linux machine, because it installs real services |
+| `python -m unittest scripts/test_firstboot.py scripts/test_provision.py` | The ready-made image's first start: reading `slot17.txt`, the account, the Wi-Fi networks and the name, in a scratch copy of the image's files. The Wi-Fi profiles are also read back by NetworkManager's own reader where `nmcli` 1.44 or later is installed |
+| `python -m unittest scripts/test_imager_manifest.py` | Raspberry Pi Imager's list for a release, against Imager's own schema (with `pip install jsonschema`) |
+| `sudo bash scripts/check_image_first_start.sh ROOTFS BOOT` | The first start inside a built image, with Raspberry Pi OS's own commands, under ARM emulation (Linux with `qemu-user-static`); the image build runs it |
 | `ruff check p0 display deploy tests scripts` | Code style and common mistakes |
 
 The iPhone tests need a Mac, so they run in the cloud; see [ios/README.md](ios/README.md). More detail is in [TESTING.md](docs/operations/TESTING.md).
@@ -547,9 +564,9 @@ The iPhone tests need a Mac, so they run in the cloud; see [ios/README.md](ios/R
 Read [SECURITY.md](SECURITY.md) before relying on this. The main points:
 
 - **A server of your own has no encryption:** it uses plain HTTP, so someone who can watch your connection could read your private link and use it. A hosted server from us (`name.slot17.cloud`) uses HTTPS.
-- **One key does everything:** your private link can view everything and send every request below, including stopping the detector and powering off the car computer. Keep it like a password. To replace it: `/server new-keys` for a hosted server; for your own, see [SECURITY.md](SECURITY.md#running-a-server) (running the installer again keeps the old keys).
-- **The car computer accepts no incoming connections from the internet.** It collects the phone's requests from the server, and knows only these: stop the detector, power off, save a recording, send its log, run its setup check, switch its Pushover messages off or on, switch Bluetooth off or on or rename it, and make a support package. None of them can start the receiver.
-- **Bluetooth, if on: signed, not encrypted.** Everything the car computer sends is signed with a key only your phones get, through the server or from the pairing code, so nobody can feed your app false alerts. But no pairing is asked, so a phone nearby that connects can **read** what it sends: the alerts, and the car computer's state, which includes its health, its drives, its setup check, the network it uses and, with a 4G stick, the stick's provider and mobile cell, and a Pi log sent to your phone. It can't make the car computer do anything: the requests above go over Bluetooth too (except switching Bluetooth on and the key), only signed with that key, and each works once, so a recorded one can't be played back.
+- **One key does everything:** your private link can view everything and send every request below, including stopping the detector and powering off the Pi. Keep it like a password. To replace it: `/server new-keys` for a hosted server; for your own, see [SECURITY.md](SECURITY.md#running-a-server) (running the installer again keeps the old keys).
+- **The Pi accepts no incoming connections from the internet.** It collects the phone's requests from the server, and knows only these: stop the detector, power off, save a recording, send its log, run its setup check, switch its Pushover messages off or on, switch Bluetooth off or on or rename it, and make a support package. None of them can start the receiver.
+- **Bluetooth, if on: signed, not encrypted.** Everything the Pi sends is signed with a key only your phones get, through the server or from the pairing code, so nobody can feed your app false alerts. But no pairing is asked, so a phone nearby that connects can **read** what it sends: the alerts, and the Pi's state, which includes its health, its drives, its setup check, the network it uses and, with a 4G stick, the stick's provider and mobile cell, and a Pi log sent to your phone. It can't make the Pi do anything: the requests above go over Bluetooth too (except switching Bluetooth on and the key), only signed with that key, and each works once, so a recorded one can't be played back.
 - **Support packages** leave out keys, passwords and your private link, and include places only if you choose so. One goes to the Slot17 team only when you press **Send to team** and agree; the team's inbox can't be read from the internet, and deletes it after 30 days, or sooner when you take it back.
 
 ## Limits
@@ -559,7 +576,7 @@ Read [SECURITY.md](SECURITY.md) before relying on this. The main points:
 - **The receiver can hang.** An Airspy can stop responding after being started and stopped many times, and then only unplugging it helps. Slot17 therefore never restarts it automatically.
 - **iOS decides when the app runs.** iOS sometimes pauses the app for 5–36 seconds in the background, and can end it, after which it stays silent until you open it again.
 - **CarPlay shows a Live Activity, not an app.** A CarPlay app needs permission from Apple.
-- **Bluetooth needs iOS 18 on an iPhone**, reaches about as far as the car, and the car computer is visible to Bluetooth scanners nearby under its name whenever Bluetooth is on, also while your phone is connected (it keeps advertising, more slowly, so a second phone can join). If iOS ended the app, it reconnects but beeps again only once the app is opened, as without Bluetooth. The first set-up needs the server or a pairing code.
+- **Bluetooth needs iOS 18 on an iPhone**, reaches about as far as the car, and the Pi is visible to Bluetooth scanners nearby under its name whenever Bluetooth is on, also while your phone is connected (it keeps advertising, more slowly, so a second phone can join). If iOS ended the app, it reconnects but beeps again only once the app is opened, as without Bluetooth. The first set-up needs the server or a pairing code.
 - **Frequency drift.** A receiver's frequency changes with temperature and age. Ours measured +9.6 and later +4.1 ppm (parts per million: a tiny offset). Detection worked at both settings, but recalibrating now and then does no harm.
 
 ## Repository layout
@@ -568,7 +585,7 @@ Read [SECURITY.md](SECURITY.md) before relying on this. The main points:
 |---|---|
 | [install.sh](install.sh), [setup.sh](setup.sh) | The installer and the setup |
 | [p0/](p0) | The detector: capture, channels, burst detection, training-pattern recognition, recording, health |
-| [display/](display) | The car computer's link to the server, the server, the web page and their tests |
+| [display/](display) | The Pi's link to the server, the server, the web page and their tests |
 | [deploy/](deploy) | Setup scripts, service files, permission rules and `doctor.py`, which starts the setup check `p0/doctor.py` (`bash ~/Slot17/setup.sh doctor`) |
 | [ios/](ios) | The iPhone app, with its Live Activity and widget |
 | [android/](android) | The Android app, with its notification, widget and Quick Settings tiles |

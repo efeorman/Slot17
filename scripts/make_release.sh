@@ -14,10 +14,10 @@ git rev-parse --verify --quiet "$ref^{commit}" >/dev/null || { echo "no such com
 
 rm -rf dist
 mkdir dist
-# Not sim/: the hardware-free test environment is for development, not for a car computer (found in review,
+# Not sim/: the hardware-free test environment is for development, not for a Pi (found in review,
 # F36). Left out here rather than by export-ignore, so other archives of the tree (a test copy for the Pi) keep it.
 git archive --format=tar --prefix=slot17/ "$ref" -- . ':(exclude)sim' > dist/slot17.tar
-# The page for the car computer's own screen, where signed updates put it too (p0/screen.py prefers p0/web/:
+# The page for the Pi's own screen, where signed updates put it too (p0/screen.py prefers p0/web/:
 # signed updates replace p0/ but never display/). The same bytes as display/page.html.
 web="$(mktemp -d)"
 mkdir -p "$web/slot17/p0/web"

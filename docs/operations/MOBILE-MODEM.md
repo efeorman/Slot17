@@ -1,6 +1,6 @@
 # Internet from a 4G USB stick instead of a phone hotspot
 
-The car computer needs internet to send what it hears to the display server. A
+The Pi needs internet to send what it hears to the display server. A
 phone hotspot works and needs nothing extra. A 4G USB stick with its own SIM does
 the same job without the phone getting warm or its battery draining. This page
 records the one stick that has been tested and what it took.
@@ -13,7 +13,7 @@ you trust the stick.
 
 ## Setting it up
 
-With the stick plugged into the car computer, the detector stopped, and another
+With the stick plugged into the Pi, the detector stopped, and another
 internet connection still working:
 
 ```bash
@@ -95,7 +95,7 @@ With the USB fix the stick is a network interface, but some things are left:
   signal (RSRP, RSRQ, SNR), cell, and the round trip to the display server in
   milliseconds.
 
-The car computer's publisher (since 1.1.3) also does its part: a push that fails
+The Pi's publisher (since 1.1.3) also does its part: a push that fails
 is tried again at once over every other network with a default route, so with
 the hotspot on, a stall on the stick costs a fraction of a second rather than a
 gap. Once a minute it writes a `link:` line with the number of pushes, failures,
@@ -141,7 +141,7 @@ about its reception, which is what tells "no coverage" from "would not connect")
 ## The first drives (14 November 2026)
 
 Two sessions with the stick as the only internet (the hotspot was off), read
-from the car computer's own log and the phone's.
+from the Pi's own log and the phone's.
 
 - **Start:** internet over the stick 93 seconds after power-up on the first
   drive, on the second connection request.
@@ -182,8 +182,8 @@ connection over many drives.
   it is plugged into. On this firmware the connect command needs no login from
   that side, which is what the script relies on.
 - **Nothing can connect inwards.** The mobile network gives the stick a private
-  address. The car computer reaches the display server; you cannot SSH to the
-  car computer over the stick. Use the hotspot or a wired network for that.
+  address. The Pi reaches the display server; you cannot SSH to the
+  Pi over the stick. Use the hotspot or a wired network for that.
 - **It is a transmitter next to a receiver.** A 4G stick sends on its own
   frequencies a few centimetres from the SDR. Put it on a short USB extension
   lead away from the SDR and its antenna, and compare the interference figure in
@@ -212,7 +212,7 @@ connection over many drives.
   the Airspy did not appear on USB at all and the detector did not run; the
   stick was on the same controller. This receiver has also failed to appear
   after short power interruptions before the stick existed, so the stick is
-  not shown to be the cause. Switching the car computer fully off and on again
+  not shown to be the cause. Switching the Pi fully off and on again
   brought it back.
 - **Other sticks.** Any stick that Linux sees as a network interface by itself
   needs no setup: plug it in and look at `ip -br addr`. The session check is

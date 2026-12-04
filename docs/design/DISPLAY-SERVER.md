@@ -39,7 +39,7 @@ Levels are in dB above that channel's own noise floor. They're signal strength, 
 | `GET /api/state` | Viewer | The latest state |
 | `GET /api/stream` | Viewer | The live stream |
 | `POST /api/command` | Viewer | Stop the detector |
-| `POST /api/op` | Viewer | `mark` (a sighting), `logs` (ask the Pi for its log), `poweroff`, `notify` (the Pushover switch), `doctor` (the setup check), `bluetooth` and `support` (a support package); each has a 32-hex id, so a repeat is harmless. A client offers only what the car computer lists in its `features` |
+| `POST /api/op` | Viewer | `mark` (a sighting), `logs` (ask the Pi for its log), `poweroff`, `notify` (the Pushover switch), `doctor` (the setup check), `bluetooth` and `support` (a support package); each has a 32-hex id, so a repeat is harmless. A client offers only what the Pi lists in its `features` |
 | `POST /api/app-log`, `POST /api/pi-log` | Viewer, Pi | Store a log of up to 1 MB. The server chooses the name, and keeps at most 200 files and 100 MB of each kind |
 | `GET /api/logs`, `GET /api/logs/NAME` | Viewer | List and read stored logs |
 | `GET /api/config` | Viewer | `{"version": ..., "config": ...}` from `app-config.json` |
@@ -101,7 +101,7 @@ Each colour must be `#RRGGBB`, contrast at least 3 to 1 with the background, and
 
 ## Connection details
 
-From release 9 the car computer's push carries a `link` block, read every few seconds without running programs: `via` and `networks` (`cable`, `4G stick`, `Wi-Fi`, `none`, else `other`), `device`, the last minute's `pushes`, `failed`, `failovers`, `median_ms` and `slowest_ms`, `wifi_dbm` from `/proc/net/wireless` when the hotspot is in use, `clock_synced`, and `stick` from the stick check's `/run/slot17-modem.json` when that is under two minutes old: `connected`, `network`, `provider`, `roaming`, `bars`, `rsrp`, `rsrq`, `snr`, `cell`, `ping_ms`, `ping_worst_ms`, `ping_lost`, `down_s`. The server rebuilds it from these fields only, within fixed ranges, and drops a malformed block without refusing the push. App 1.4.9 shows it under the chain on the Pi screen's Connection card, with the phone's own last round trip to the server.
+From release 9 the Pi's push carries a `link` block, read every few seconds without running programs: `via` and `networks` (`cable`, `4G stick`, `Wi-Fi`, `none`, else `other`), `device`, the last minute's `pushes`, `failed`, `failovers`, `median_ms` and `slowest_ms`, `wifi_dbm` from `/proc/net/wireless` when the hotspot is in use, `clock_synced`, and `stick` from the stick check's `/run/slot17-modem.json` when that is under two minutes old: `connected`, `network`, `provider`, `roaming`, `bars`, `rsrp`, `rsrq`, `snr`, `cell`, `ping_ms`, `ping_worst_ms`, `ping_lost`, `down_s`. The server rebuilds it from these fields only, within fixed ranges, and drops a malformed block without refusing the push. App 1.4.9 shows it under the chain on the Pi screen's Connection card, with the phone's own last round trip to the server.
 
 ## Limits on the server
 

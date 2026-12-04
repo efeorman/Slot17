@@ -190,7 +190,7 @@ def recover(gateway, source, state, now):
 
 
 def ping_host():
-    """The display server, from the car computer's own publisher settings, unless one is set."""
+    """The display server, from the Pi's own publisher settings, unless one is set."""
     host = os.environ.get("SLOT17_MODEM_PING_HOST", "").strip()
     if host:
         return host
@@ -243,7 +243,7 @@ def load_state(path=None):
 
 
 def save_state(state, path=None):
-    """Written world-readable: the car computer's publisher (not root) shows the reading in the app."""
+    """Written world-readable: the Pi's publisher (not root) shows the reading in the app."""
     path = path or STATE_FILE
     try:
         with open(path + ".tmp", "w", encoding="utf-8") as fh:

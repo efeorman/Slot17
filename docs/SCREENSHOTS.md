@@ -8,7 +8,7 @@ All pictures use demo or test data, never a real drive. Signal strengths are in 
 <tr>
 <td align="center" width="33%"><img src="images/app-live.png" alt="The Live screen with three signal bars, the last alert and the I SAW buttons" width="240"><br><b>Live</b><br>Signal bars for the strongest channels, the last alert, and buttons to mark what you saw</td>
 <td align="center" width="33%"><img src="images/app-sightings.png" alt="The Sightings screen with a table comparing sounds and marks" width="240"><br><b>Sightings</b><br>What you marked, and how your marks compare with the sounds</td>
-<td align="center" width="33%"><img src="images/app-pi.png" alt="The Pi screen: the setup check, then the connection to the car computer" width="240"><br><b>Pi</b><br>The setup check first, then the connection, the car computer's health, a recording, its logs, a support package, stop and power off</td>
+<td align="center" width="33%"><img src="images/app-pi.png" alt="The Pi screen: the setup check, then the connection to the Pi" width="240"><br><b>Pi</b><br>The setup check first, then the connection, the Pi's health, a recording, its logs, a support package, stop and power off</td>
 </tr>
 <tr>
 <td align="center"><img src="images/app-logs.png" alt="The Logs screen listing alerts and why each was silent or sounded" width="240"><br><b>Logs</b><br>Every alert, and why it did or didn't make a sound</td>
@@ -58,11 +58,11 @@ For any phone or computer, through the same private link: the cockpit, with the 
 
 ### Drive mode
 
-One glance on a car mount, and on a screen on the car computer itself: the strongest channel in large figures with its bar, or with **3 bars** the three strongest channels, and large buttons to mark what you saw.
+One glance on a car mount, and on a screen on the Pi itself: the strongest channel in large figures with its bar, or with **3 bars** the three strongest channels, and large buttons to mark what you saw.
 
 <table>
 <tr>
 <td align="center" width="55%"><img src="images/web-drive.png" alt="Drive mode on a phone on its side, demo mode: 20.5 dB in large figures, its bar, the other channels below, and the I saw buttons" width="420"><br><b>One bar</b>, on a phone on its side</td>
-<td align="center" width="45%"><img src="images/web-drive-three.png" alt="Drive mode with three bars on a 1024 by 600 screen, demo mode: three channels, each with its figure and its own bar" width="340"><br><b>Three bars</b>, on a 7-inch car computer screen</td>
+<td align="center" width="45%"><img src="images/web-drive-three.png" alt="Drive mode with three bars on a 1024 by 600 screen, demo mode: three channels, each with its figure and its own bar" width="340"><br><b>Three bars</b>, on a 7-inch Pi screen</td>
 </tr>
 </table>

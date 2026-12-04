@@ -1,8 +1,8 @@
-# The car computer's own screen: the display page, served to this computer only (p0/screen.py).
+# The Pi's own screen: the display page, served to this computer only (p0/screen.py).
 # Installed by deploy/install-screen.sh. Independent of the detector, so the screen can say why the
 # detector isn't running. Never touches the receiver.
 [Unit]
-Description=Slot17: the display page for the car computer's own screen
+Description=Slot17: the display page for the Pi's own screen
 After=local-fs.target
 
 [Service]

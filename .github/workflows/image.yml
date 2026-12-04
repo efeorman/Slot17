@@ -1,19 +1,30 @@
 name: Pi image
 # The ready-made Raspberry Pi image for a release, attached to it as slot17-VERSION-raspios-lite-arm64.img.xz.
 # Run by the release workflow; or by hand (Actions > Pi image > Run workflow) for a release tag from
-# 1.3.1 on, the first with the image's first-start setup.
+# 1.3.1 on, the first with the image's first-start setup. By hand with "check only", for any commit or branch:
+# the same build and checks (the first start inside the image, Imager's repository file from it), and no
+# release is touched.
 on:
   workflow_call:
     inputs:
       tag:
         type: string
         required: true
+      check_only:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag, for example v1.3.1"
+        description: "Release tag, for example v1.3.1 (with check only: any commit or branch)"
         required: true
+      check_only:
+        description: "Check only: build and check the image, publish nothing"
+        type: boolean
+        default: false
 
+# Write access is for the two publishing steps only: they alone are given the token, and a check-only run skips
+# them. The checkout keeps no credentials, so the build scripts never see one (found in review, 4 December 2026).
 permissions:
   contents: write
 
@@ -28,18 +39,109 @@ jobs:
         with:
           ref: ${{ inputs.tag }}
           fetch-depth: 0
+          persist-credentials: false
+      # The tag goes to the scripts as a value, never into their text, where a branch name could be shell code
+      # (found in review, 4 December 2026). A check-only build is named by its commit: a branch name can hold a
+      # slash, which became a folder in the image's file name.
+      - name: Name of this build
+        env:
+          TAG: ${{ inputs.tag }}
+          CHECK_ONLY: ${{ inputs.check_only }}
+        run: |
+          set -euo pipefail
+          if [ "$CHECK_ONLY" = true ]; then
+            echo "REF=HEAD" >> "$GITHUB_ENV"
+            echo "LABEL=check-$(git rev-parse --short=12 HEAD)" >> "$GITHUB_ENV"
+          elif [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]]; then
+            echo "REF=$TAG" >> "$GITHUB_ENV"
+            echo "LABEL=$TAG" >> "$GITHUB_ENV"
+          else
+            echo "not a release tag (like v1.3.1); for any other commit or branch, choose check only" >&2
+            exit 1
+          fi
+      # An image Imager's repository file on this release already names is never replaced: a new build has other
+      # bytes, and Imager would refuse the download until a new file was up, or for good if this run failed (found
+      # in review, 4 December 2026). A file carried over from the release before names that release's image, so it
+      # doesn't count. Checked before the build, which takes an hour.
+      - name: Nothing published is replaced
+        if: ${{ !inputs.check_only }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          name="slot17-$LABEL-raspios-lite-arm64.img.xz"          # as scripts/build_image.sh names it
+          id="$(gh api "repos/$REPO/releases/tags/$LABEL" --jq '.assets[] | select(.name == "slot17.rpi-imager-manifest") | .id')"
+          [ -n "$id" ] || exit 0
+          file="$(gh api -H "Accept: application/octet-stream" "repos/$REPO/releases/assets/$id")"
+          if grep -qF "/releases/download/$LABEL/$name" <<< "$file"; then
+            echo "$LABEL already has its image, and Imager's repository file names it. To build it again anyway, delete" >&2
+            echo "the release's slot17.rpi-imager-manifest and $name first (Imager's repository address then has no" >&2
+            echo "file until this run is done)." >&2
+            exit 1
+          fi
       - name: Tools
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq qemu-user-static binfmt-support parted xz-utils e2fsprogs
-      - name: Release files of ${{ inputs.tag }}
-        run: bash scripts/make_release.sh "${{ inputs.tag }}"
+      - name: Release files
+        run: bash scripts/make_release.sh "$REF"
       - name: Build the image
-        run: sudo bash scripts/build_image.sh dist/slot17.tar.gz dist/install.sh "${{ inputs.tag }}" out
+        # The build runs as root; the steps after it write the Imager file into out/ as the runner's own user.
+        run: |
+          sudo bash scripts/build_image.sh dist/slot17.tar.gz dist/install.sh "$LABEL" out
+          sudo chown -R "$(id -u):$(id -g)" out
+      # A check-only run keeps what it made to itself: no release is touched, and the image goes nowhere.
+      - name: Imager's repository file, checked only
+        if: ${{ inputs.check_only }}
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          img="$(ls out/*.img.xz)"
+          python3 scripts/imager_manifest.py --image "$img" \
+            --url "https://github.com/$REPO/releases/download/check/$(basename "$img")" --out out/slot17.rpi-imager-manifest
+          python3 scripts/imager_manifest.py --validate out/slot17.rpi-imager-manifest
+          ls -l out; cat out/*.made-from.txt; cat out/slot17.rpi-imager-manifest
       - name: Attach it to the release
+        if: ${{ !inputs.check_only }}
         env:
           GH_TOKEN: ${{ github.token }}
         # nullglob: an older tag's build_image.sh writes no made-from file
         run: |
           shopt -s nullglob
-          gh release upload "${{ inputs.tag }}" out/*.img.xz out/*.img.xz.sha256 out/*.img.xz.made-from.txt --clobber
+          gh release upload "$LABEL" out/*.img.xz out/*.img.xz.sha256 out/*.img.xz.made-from.txt --clobber
+      # Raspberry Pi Imager's repository file (scripts/imager_manifest.py): only for an image that is on the release
+      # and is this one, so it never points at a missing or different image. Its address doesn't move:
+      # https://github.com/OWNER/REPO/releases/latest/download/slot17.rpi-imager-manifest
+      - name: Imager's repository file
+        if: ${{ !inputs.check_only }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG="$LABEL"
+          img="$(ls out/*.img.xz)"
+          name="$(basename "$img")"
+          if ! grep -q '^image extract sha256 ' "$img.made-from.txt" 2>/dev/null; then
+            echo "an image built before Imager repository files: none made"; exit 0
+          fi
+          # The upload itself, as GitHub keeps it, against this build's own SHA-256.
+          want="$(sha256sum "$img" | awk '{print $1}')"
+          got="$(gh api "repos/$REPO/releases/tags/$TAG" --jq ".assets[] | select(.name == \"$name\") | .digest")"
+          [ "$got" = "sha256:$want" ] || { echo "the release's $name is $got, not sha256:$want" >&2; exit 1; }
+          curl -fsSIL -o /dev/null "https://github.com/$REPO/releases/download/$TAG/$name"
+          python3 scripts/imager_manifest.py --image "$img" \
+            --url "https://github.com/$REPO/releases/download/$TAG/$name" --out out/slot17.rpi-imager-manifest
+          python3 scripts/imager_manifest.py --validate out/slot17.rpi-imager-manifest
+          # Up under another name first, then swapped in: the old file stays until the new one is complete.
+          cp out/slot17.rpi-imager-manifest out/slot17.rpi-imager-manifest.next
+          gh release upload "$TAG" out/slot17.rpi-imager-manifest.next --clobber
+          ids() { gh api "repos/$REPO/releases/tags/$TAG" --jq ".assets[] | select(.name == \"$1\") | .id"; }
+          old="$(ids slot17.rpi-imager-manifest)"; new="$(ids slot17.rpi-imager-manifest.next)"
+          [ -z "$old" ] || gh api -X DELETE "repos/$REPO/releases/assets/$old" >/dev/null
+          gh api -X PATCH "repos/$REPO/releases/assets/$new" -f name=slot17.rpi-imager-manifest >/dev/null
+          curl -fsSL "https://github.com/$REPO/releases/download/$TAG/slot17.rpi-imager-manifest" -o out/check.json
+          cmp out/check.json out/slot17.rpi-imager-manifest
+          echo "Imager's repository file is up: https://github.com/$REPO/releases/latest/download/slot17.rpi-imager-manifest"

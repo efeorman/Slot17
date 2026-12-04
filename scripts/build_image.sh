@@ -39,7 +39,11 @@ echo "== Making room for Slot17"
 truncate -s "+${GROW_MB}M" "$img"
 parted -s "$img" resizepart 2 100%
 loop="$(losetup -Pf --show "$img")"
-e2fsck -fy "${loop}p2" >/dev/null || true
+# e2fsck: 0 clean, 1 or 2 errors it corrected. 4 and up are errors left or no check at all, and no image is built on
+# that (found in review, 4 December 2026; until then any result went on).
+fsck_rc=0
+e2fsck -fy "${loop}p2" >/dev/null || fsck_rc=$?
+[ "$fsck_rc" -le 2 ] || { echo "the base image's filesystem check failed (e2fsck code $fsck_rc)" >&2; exit 1; }
 resize2fs "${loop}p2" >/dev/null
 mkdir -p "$mnt"
 mount "${loop}p2" "$mnt"
@@ -56,17 +60,42 @@ apt-get install -y -qq --no-install-recommends python3 python3-numpy python3-sci
 apt-get clean
 '
 
+echo "== Checking the base image's own first-start parts, which Slot17's first start builds on"
+# provision.py does what Raspberry Pi's cloud-init does with Imager's settings, with the same tools, and keeps
+# what cloud-init already did. If a newer Raspberry Pi OS changes any of this, stop here rather than ship an
+# image whose first start no longer works.
+base_has() { [ -e "$mnt$1" ] || { echo "the base image has no $1: its first start changed; check deploy/image/provision.py" >&2; exit 1; }; }
+for f in /usr/lib/userconf-pi/userconf /usr/lib/systemd/system/userconfig.service /usr/bin/raspi-config \
+         /usr/bin/nmcli /usr/sbin/chpasswd /usr/bin/cloud-init /boot/firmware/user-data /boot/firmware/meta-data; do
+    base_has "$f"
+done
+grep -qE '^pi:x:1000:1000:[^:]*:/home/pi:/usr/sbin/nologin$' "$mnt/etc/passwd" \
+    || { echo "uid 1000 isn't Raspberry Pi OS's placeholder user any more; check deploy/image/provision.py" >&2; exit 1; }
+grep -qE '^plugins=.*keyfile' "$mnt/etc/NetworkManager/NetworkManager.conf" \
+    || { echo "NetworkManager doesn't read keyfiles in this base image" >&2; exit 1; }
+[ "$(cat "$mnt/etc/hostname")" = raspberrypi ] || { echo "the base image isn't named raspberrypi" >&2; exit 1; }
+grep -q '^do_wifi_country()' "$mnt/usr/bin/raspi-config" || { echo "raspi-config has no do_wifi_country" >&2; exit 1; }
+# The login screen's "My IP address is \4" (/etc/issue.d/IP.issue) falls back to the Pi's own name, 127.0.1.1,
+# while no network is up; Slot17's line under it says so (people with a screen asked what that meant, 3 Dec 2026).
+# agetty reads /etc/issue.d only when /etc/issue exists.
+base_has /etc/issue
+echo "   ok"
+
 echo "== Adding this release and the first-start setup"
 install -d -m 755 "$mnt/opt/slot17"
 install -m 644 "$TARBALL" "$mnt/opt/slot17/slot17.tar.gz"
 install -m 755 "$INSTALLER" "$mnt/opt/slot17/install.sh"
 install -m 755 "$HERE/deploy/image/firstboot.sh" "$mnt/opt/slot17/firstboot.sh"
 install -m 755 "$HERE/deploy/image/firstboot_config.py" "$mnt/opt/slot17/firstboot_config.py"
+install -m 755 "$HERE/deploy/image/provision.py" "$mnt/opt/slot17/provision.py"
+install -m 644 "$HERE/deploy/image/slot17-provision.service" "$mnt/etc/systemd/system/slot17-provision.service"
 install -m 644 "$HERE/deploy/image/slot17-firstboot.service" "$mnt/etc/systemd/system/slot17-firstboot.service"
 install -D -m 644 "$HERE/deploy/image/slot17-firstboot.tmpfiles" "$mnt/etc/tmpfiles.d/slot17-firstboot.conf"
+install -D -m 644 "$HERE/deploy/image/slot17.issue" "$mnt/etc/issue.d/slot17.issue"
 echo "$VERSION" > "$mnt/opt/slot17/VERSION"
 install -m 644 "$HERE/deploy/image/slot17.txt" "$mnt/boot/firmware/slot17.txt"
-chroot "$mnt" systemctl enable slot17-firstboot.service ssh >/dev/null 2>&1
+chroot "$mnt" systemctl enable slot17-provision.service slot17-firstboot.service ssh >/dev/null 2>&1
+[ -L "$mnt/etc/systemd/system/multi-user.target.wants/slot17-provision.service" ] || { echo "slot17-provision.service isn't enabled" >&2; exit 1; }
 touch "$mnt/boot/firmware/ssh"   # SSH on from the first start, on top of Imager's own setting
 
 echo "== Slot17's offline checks inside the image (ARM emulation, slow)"
@@ -115,6 +144,9 @@ grep -E "left out here|^Ran [0-9]+ tests" "$d/checks.log"; rm -rf "$d"
 '
 rm -f "$mnt/tmp/slot17-image-checks.py"
 
+echo "== The first start's early stage, run in throwaway copies of this image (ARM emulation)"
+bash "$HERE/scripts/check_image_first_start.sh" "$mnt" "$mnt/boot/firmware"
+
 echo "== Packing"
 umount -l "$mnt/etc/resolv.conf" 2>/dev/null || true
 rm -f "$mnt/etc/resolv.conf.slot17"
@@ -123,6 +155,9 @@ losetup -d "$loop"; loop=""
 mkdir -p "$OUT"
 name="slot17-$VERSION-raspios-lite-arm64.img"
 mv "$img" "$OUT/$name"
+# Raspberry Pi Imager checks the unpacked image too (scripts/imager_manifest.py puts these in its repository file).
+extract_size="$(stat -c %s "$OUT/$name")"
+extract_sha="$(sha256sum "$OUT/$name" | awk '{print $1}')"
 xz -T0 -6 "$OUT/$name"
 (cd "$OUT" && sha256sum "$name.xz" > "$name.xz.sha256")
 # What it was made from, so an image can be made again the same way (the base URL moves to each new
@@ -133,5 +168,7 @@ xz -T0 -6 "$OUT/$name"
     echo "tarball sha256 $(sha256sum "$TARBALL" | awk '{print $1}')"
     echo "base image $real"
     echo "base image sha256 $BASE_SHA"
+    echo "image extract size $extract_size"
+    echo "image extract sha256 $extract_sha"
 } > "$OUT/$name.xz.made-from.txt"
 ls -l "$OUT"

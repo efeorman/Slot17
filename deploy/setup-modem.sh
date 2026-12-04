@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Optional: internet from a ZTE MF833N 4G USB stick instead of a phone hotspot.
-# Run it on the car computer, with the stick plugged in and another internet
+# Run it on the Pi, with the stick plugged in and another internet
 # connection (wired, Wi-Fi or the hotspot) still working.
 #
 #     bash setup.sh modem            install
@@ -89,7 +89,7 @@ fi
 
 cat <<EOF
 
-${BOLD}Setting up the ZTE MF833N 4G stick${RESET} on this car computer.
+${BOLD}Setting up the ZTE MF833N 4G stick${RESET} on this Pi.
 Keep your present internet connection until this has finished.
 EOF
 

@@ -356,7 +356,7 @@ TR 102 300-6 (the TETRA AGA designers' guide) has an aircraft's radio hand over 
 before 500 ft (150 m), at no more than 30 dBm (1 W), and back to a ground cell well below
 500 ft. Germany's BDBOS says the same of its Luftfahrzeugfunkzellen.
 
-**Our data.** All 133 sessions on the car computer (6 September to 27 November): 13,171
+**Our data.** All 133 sessions on the Pi (6 September to 27 November): 13,171
 matches, 3,113 (24 %) on channels 190–199; channel 190 is the busiest channel of all.
 Air-channel episodes stayed audible over up to 26 km of driving, ground channels never past
 10 km, and their strength varied less. Against the ADS-B Exchange tracks of 18 Dutch police

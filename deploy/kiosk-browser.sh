@@ -1,9 +1,9 @@
 #!/bin/sh
-# Chromium in kiosk mode on the car computer's own screen, run by cage (deploy/slot17-kiosk.service).
+# Chromium in kiosk mode on the Pi's own screen, run by cage (deploy/slot17-kiosk.service).
 #
 # It waits for the page (p0/screen.py), so the screen never shows "site can't be reached" at power-up.
 # Sound may play without a tap. Its profile lives in ~/.cache: a power cut costs nothing that matters,
-# since drive mode or the cockpit is kept by p0/screen.py on the car computer. SLOT17_KIOSK_SCALE sets a
+# since drive mode or the cockpit is kept by p0/screen.py on the Pi. SLOT17_KIOSK_SCALE sets a
 # zoom for a screen whose text comes out too small or too large (for example 1.25).
 URL="http://127.0.0.1:${SLOT17_SCREEN_PORT:-5733}/"
 i=0

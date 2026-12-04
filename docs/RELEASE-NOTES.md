@@ -2,15 +2,18 @@
 
 | File | What it is |
 |---|---|
-| `install.sh` | The installer. On the car computer or server, run: `curl -fsSL https://github.com/efeorman/Slot17/releases/latest/download/install.sh \| bash` |
+| `install.sh` | The installer. On the Pi or server, run: `curl -fsSL https://github.com/efeorman/Slot17/releases/latest/download/install.sh \| bash` |
 | `slot17.tar.gz` | Everything else. The installer downloads this by itself |
 | `Slot17.ipa` | The iPhone app, unsigned. Sign and install it with Signulous or Sideloadly; see the README's step 4 |
 | `Slot17.apk` | The Android app, signed. Open it on the phone to install; see the README's step 4 |
-| `slot17-…-raspios-lite-arm64.img.xz` | The ready-made image for the Raspberry Pi: flash it with Raspberry Pi Imager and fill in `slot17.txt` on the card. See the README's step 1 |
-| `slot17-update.json`, `slot17-update.tar.gz` | The signed update your server passes on to your car computer, so it updates itself |
+| `slot17-…-raspios-lite-arm64.img.xz` | The ready-made image for the Raspberry Pi: write it with Raspberry Pi Imager or any other program, and put `slot17.txt` on the card ([slot17.cloud/setup](https://slot17.cloud/setup/) makes it). See the README's step 1 |
+| `slot17.rpi-imager-manifest` | Slot17 in Raspberry Pi Imager's list: in Imager, **App Options**, **Content Repository**, use `https://github.com/efeorman/Slot17/releases/latest/download/slot17.rpi-imager-manifest`. It appears with the image |
+| `slot17-update.json`, `slot17-update.tar.gz` | The signed update your server passes on to your Pi, so it updates itself |
 | `SHA256SUMS` | Checksums, to check a download with `sha256sum -c SHA256SUMS` |
 
-**First installation:** follow the [README](https://github.com/efeorman/Slot17#readme): the server and the car computer (steps 1 to 3), then the [iPhone](https://github.com/efeorman/Slot17#iphone) or [Android](https://github.com/efeorman/Slot17#android) app. No server? See [Without a server](https://github.com/efeorman/Slot17#without-a-server). The one-line installer always installs the latest release.
+**First installation:** follow the [README](https://github.com/efeorman/Slot17#readme): the server and the Pi (steps 1 to 3), then the [iPhone](https://github.com/efeorman/Slot17#iphone) or [Android](https://github.com/efeorman/Slot17#android) app. No server? See [Without a server](https://github.com/efeorman/Slot17#without-a-server). The one-line installer always installs the latest release.
+
+**New in 1.9.0:** the ready-made image sets itself up from one file: the new setup page, [slot17.cloud/setup](https://slot17.cloud/setup/), makes `slot17.txt` in your browser without sending anything anywhere, and with it on the card the Pi makes your login, joins your home Wi-Fi and your phone's hotspot, and installs Slot17 at its first start, also when the card was written with balenaEtcher or Imager's **Use custom**; Raspberry Pi Imager can list Slot17 itself (**App Options**, **Content Repository**: `https://github.com/efeorman/Slot17/releases/latest/download/slot17.rpi-imager-manifest`), so Imager's own settings work for it; a screen on the Pi explains the address 127.0.1.1; `setup.sh car` sends the key to a slot17.cloud address over HTTPS only and handles a server address ending in `/`; and the guides call the Raspberry Pi in the car the Pi. Detection and the apps are unchanged. The new first start comes with the new image; for the setup's fixes on a Pi already in use, run the installer again.
 
 **New in 1.8.2:** the car computer's own screen opens the new page by itself after an update, so it no longer shows the old page until the next start (from the next update on: after installing 1.8.2, start the car computer once more); a drag scrolls the cockpit also on a touchscreen that reports itself as a pen; and the car computer's screen has no scrollbar; and with little space left on the car computer, its log no longer fills the card (below 5 GB free it writes about a tenth as much, below 1 GB only matches, sightings and faults), so a nearly full SD card no longer stops the detector's status. Recordings are still never deleted by themselves: delete old folders in `~/Slot17/captures/`. Detection and the apps are unchanged.
 

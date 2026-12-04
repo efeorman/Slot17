@@ -1,0 +1,20 @@
+[Unit]
+Description=Slot17: account, Wi-Fi networks, name and Wi-Fi country from slot17.txt, before the network starts
+Documentation=file:///opt/slot17/provision.py
+# After cloud-init has applied Raspberry Pi Imager's settings (both of its early stages finish before
+# sysinit.target, which this unit is after by default), so an account or network Imager made is seen and kept.
+# Before NetworkManager, avahi and Raspberry Pi OS's own account dialog (userconfig.service), so they start with
+# what slot17.txt asked for, and the install (slot17-firstboot.service) finds the account ready.
+After=local-fs.target systemd-remount-fs.service cloud-init-local.service cloud-init-network.service
+Before=NetworkManager.service avahi-daemon.service userconfig.service systemd-user-sessions.service slot17-firstboot.service
+RequiresMountsFor=/boot/firmware /var/lib
+ConditionPathExists=/boot/firmware/slot17.txt
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /opt/slot17/provision.py
+# Never holds the network back for long: each step is a few file writes and at most a few short commands.
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target

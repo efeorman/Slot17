@@ -75,7 +75,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install -r requirements-dev.txt
+      # jsonschema: the Imager repository file against Imager's own schema (that test skips without it)
+      - run: pip install -r requirements-dev.txt jsonschema
       - shell: bash
         run: |
           status=0
@@ -83,3 +84,19 @@ jobs:
             echo "::group::$t"; python -B -m unittest "$t" || status=1; echo "::endgroup::"
           done
           exit $status
+
+  keyfiles:
+    name: Wi-Fi profiles through NetworkManager 1.52 (Debian trixie, as in the image)
+    if: github.repository == 'efeorman/Slot17' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      # In a container, so installing NetworkManager doesn't touch the runner's own network.
+      - run: |
+          docker run --rm -v "$PWD:/src" -w /src debian:trixie bash -euc '
+            apt-get update -qq
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends network-manager python3 >/dev/null
+            nmcli --version
+            python3 -B -m unittest -v scripts.test_provision.NetworkManagerReads 2>&1 | tee /tmp/out
+            grep -q "^OK$" /tmp/out && ! grep -q "skipped" /tmp/out'

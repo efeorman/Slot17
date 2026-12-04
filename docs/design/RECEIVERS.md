@@ -10,7 +10,7 @@ and stand-ins that behave like the hardware. The checks to run with each receive
 
 `setup.sh car` chooses the receiver once, from the USB IDs it sees (or `--receiver KIND`), installs what that
 receiver needs, and keeps the choice in `~/.config/slot17-receiver.json`. With no such file the receiver is the
-Airspy Mini, so a car computer set up before this change behaves exactly as before. The detector never opens a
+Airspy Mini, so a Pi set up before this change behaves exactly as before. The detector never opens a
 receiver to find out what it is: that would be a second session, which the Airspy Mini does not survive.
 
 | Kind | Receiver | USB ID | What it needs installed | Tuning in the settings file (`"gain"`) |
@@ -20,7 +20,7 @@ receiver to find out what it is: that would be a second session, which the Airsp
 | `rsp1a` | SDRplay RSP1A | 1df7:3000 | the same | the same |
 | `rtlsdr2` | two RTL-SDRs | 0bda:2838, 0bda:2832 | `librtlsdr0`, `rtl-sdr` (Debian) | `tuner_gain_db10` (297), `rate_khz` 2560 or 2880, `ppm_a`, `ppm_b` |
 
-Only the chosen receiver's code is loaded (`p0/receiver.py`, `backend()`): an Airspy car computer never imports
+Only the chosen receiver's code is loaded (`p0/receiver.py`, `backend()`): an Airspy Pi never imports
 SDRplay or RTL-SDR code, and the other way round (tested). Every receiver delivers the same thing to the
 detector: 6 MSPS int16 I/Q centred on 382.5 MHz, the 200 channels of 380 to 385 MHz. Everything after that is
 the same detector, unchanged.
@@ -233,7 +233,7 @@ The C stand-in's checks on the Pi:
 - The whole detector recognised bursts on channels 1, 49, 99, 100, 150 and 198 (both ends of the band, both
   sides of each DC spike, and both sides of the handover) and on no other channel.
 
-**The updater's time.** A signed release is tested in a copy within 70 s on the car computer (`p0/update.py`).
+**The updater's time.** A signed release is tested in a copy within 70 s on the Pi (`p0/update.py`).
 The tests that run the whole detector on stand-in receivers, and the pair's calibration on synthetic captures,
 take seconds each. With them, that copy took 138 s on the development PC, so every release of this branch would
 have run out of time. They run in the full checks only (`FULL_ONLY`). The branch then costs about 1.23 times

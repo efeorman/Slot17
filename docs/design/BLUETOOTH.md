@@ -1,21 +1,21 @@
 # The Bluetooth link to the apps (1.4.0)
 
-Besides the display server, the car computer can send alerts and the detector's state straight to the iPhone and
+Besides the display server, the Pi can send alerts and the detector's state straight to the iPhone and
 Android apps over Bluetooth Low Energy. It is faster, and it keeps working where there is no internet. From 1.6.0
 it carries everything the server carries: the whole state, the app's controls and the Pi log (see "Everything over
 Bluetooth" below). The server stays for the link key, switching Bluetooth on, updates and more than one viewer.
 
 ## Why, in numbers
 
-From the car computer's own push times on the drives of 20 November 2026 (266 minutes):
+From the Pi's own push times on the drives of 20 November 2026 (266 minutes):
 
 | Route | Typical | Bad minute | Worst |
 |---|---|---|---|
-| Car computer to server, one push | 0.18 to 0.28 s | 2.8 s or more, 1 minute in 10 | 6.7 s |
+| Pi to server, one push | 0.18 to 0.28 s | 2.8 s or more, 1 minute in 10 | 6.7 s |
 | Phone picks it up | within 0.25 s, plus its own trip to the server | | |
 | 4G stick without service | nothing, for minutes (3.5 min at the Elten border, 8 min on the first drive with the stick) | | |
 
-Measured over Bluetooth from a Windows PC to the car computer, before anything was built (22 November 2026,
+Measured over Bluetooth from a Windows PC to the Pi, before anything was built (22 November 2026,
 −54 to −65 dBm):
 
 | Test | Result |
@@ -24,10 +24,10 @@ Measured over Bluetooth from a Windows PC to the car computer, before anything w
 | Connected | 0.92 s, MTU 517 |
 | 10 frames a second for 16 s | 161 of 161 |
 | 180-byte frames | all whole |
-| Round trip, PC to car computer and back | median 79 ms, slowest 207 ms |
+| Round trip, PC to Pi and back | median 79 ms, slowest 207 ms |
 | Advertising again after a disconnect | 0.05 s |
 
-The real code, before release, on the same car computer:
+The real code, before release, on the same Pi:
 - **82 frames in 35 s:** 35 status, 35 channels, 12 matches.
 - **Checks:** none refused for its signature, none as a replay, every match key right.
 - **Rename and switch-off from the settings:** both worked.
@@ -40,12 +40,12 @@ Phones came next: the operator's iPhone with 1.4.0 and 1.5.0, which found the pa
 
 | Where | File | What it does |
 |---|---|---|
-| Car computer | `p0/bluetooth_frames.py` | The wire format: frames, their signature, the match key |
+| Pi | `p0/bluetooth_frames.py` | The wire format: frames, their signature, the match key |
 | | `p0/bluetooth_config.py` | On or off, the name phones show, and the key (`~/.config/slot17-bluetooth.json`, only its owner can read it) |
 | | `p0/bluetooth_bluez.py` | A BLE peripheral through BlueZ's D-Bus API (Linux only; `python3-dbus`, `python3-gi`) |
 | | `p0/bluetooth_link.py` | The link's own process: commands from the publisher in, frames out, its state back |
 | | `display/display_publisher.py` | `BluetoothLink` runs that process while Bluetooth is on and feeds it; `run_bluetooth` carries out the app's switch, rename and pairing request |
-| Server | `display/server.py` | Lets the `bluetooth` operation through and keeps the car computer's `bluetooth` block, both checked field by field |
+| Server | `display/server.py` | Lets the `bluetooth` operation through and keeps the Pi's `bluetooth` block, both checked field by field |
 | Both apps | `Bluetooth.swift`, `Bluetooth.kt` (core) | The same decoder, replay check, feed and route figures, tested against `shared/parity/ble-frames.json` |
 | iPhone | `BluetoothLink.swift`, `BluetoothRoute.swift`, `BluetoothCard.swift` | AccessorySetupKit and Core Bluetooth; the route; the Settings card |
 | Android | `BluetoothLink.kt`, `BluetoothRoute.kt`, `SettingsScreen.kt` | Companion device pairing and GATT; the route; the Settings card |
@@ -73,7 +73,7 @@ A link that keeps ending is started again after 5, 30 and 120 s, then every 10 m
 | Advertising | The service UUID and the name, which ends up in the scan response. No TX power: with a 128-bit UUID it would leave no room for the name in 31 bytes |
 | Intervals | Apple's Accessory Design Guidelines (R32, chapter 57): 20 ms for 30 s after a start or a disconnect, then 152.5 ms. While a phone is connected, 1022.5 ms, so a second phone can still join |
 | Name | The adapter's alias, `Slot17` unless changed: up to 20 letters, digits, spaces, `.`, `-` or `_` (Apple advises against `:` and `;`). BlueZ keeps it across restarts |
-| Pairing | None. Apple advises not to require it to discover services; the signature below proves where a frame comes from. The link is therefore not encrypted, and any phone that connects can read the frames. Matches are no secret (anyone with an SDR hears the same band), but since 1.6.0 the state and the Pi log go this way too: the car computer's health, drives and setup check, its network and a 4G stick's provider and cell. SECURITY.md lists it as a known weakness. **And BlueZ must not act as a GATT client** (1.5.1, below) |
+| Pairing | None. Apple advises not to require it to discover services; the signature below proves where a frame comes from. The link is therefore not encrypted, and any phone that connects can read the frames. Matches are no secret (anyone with an SDR hears the same band), but since 1.6.0 the state and the Pi log go this way too: the Pi's health, drives and setup check, its network and a 4G stick's provider and cell. SECURITY.md lists it as a known weakness. **And BlueZ must not act as a GATT client** (1.5.1, below) |
 
 ## Frames (version 1)
 
@@ -100,7 +100,7 @@ larger MTU, which iPhones and Android phones do by themselves.
 without the server, and from 1.6.0 to send the app's operations (action 3, under "Everything over Bluetooth").
 - **Layout:** the same header with kind 16. Then the action (1 off, 2 rename), the name's length and the
   name, then the tag. Action 3 carries a piece of an operation instead of a name.
-- **Boot and counter** are those of the newest frame the phone has from the car computer. The car computer
+- **Boot and counter** are those of the newest frame the phone has from the Pi. The Pi
   takes the command only if:
   1. the tag checks out;
   2. the boot is its own;
@@ -117,30 +117,30 @@ brought the match first.
 from the server too, and remember matches by key, so a match that comes both ways plays once. When the server's
 copy arrives, an alert first heard over Bluetooth takes the server's id, so the drive report can still find it.
 
-**Ages.** A match over Bluetooth is the car computer's age plus the time since the frame arrived: an upper bound,
+**Ages.** A match over Bluetooth is the Pi's age plus the time since the frame arrived: an upper bound,
 like `LinkTracker`'s rule that ages may overstate but never freshen.
 
 **Live.** The car counts as live when a fresh status (under 8 s, as for the server) says the detector runs.
-Without the server, the app shows the car computer's own state and channels from Bluetooth on top of the
+Without the server, the app shows the Pi's own state and channels from Bluetooth on top of the
 server's last report.
 
 ## Keys and replays
 
-The key is 32 random bytes, made on the car computer the first time Bluetooth is switched on, or, without a
+The key is 32 random bytes, made on the Pi the first time Bluetooth is switched on, or, without a
 server (1.8.0), made from a pairing code.
 - **How it reaches the app:** over the display server, only in answer to the app's pairing request (the
   operation `bluetooth` with `pair`). It is never sent over Bluetooth, and never in a state.
-- **Or from a pairing code (1.8.0):** 16 random bytes, made by the app (or by the car computer's setup), written
+- **Or from a pairing code (1.8.0):** 16 random bytes, made by the app (or by the Pi's setup), written
   as 26 characters of Crockford's base32 (no I, L, O or U; typed O counts as 0, I and L as 1) and one check
   character, `SHA-256("slot17-bluetooth-code-check-v1" + bytes)[0] >> 3`, in groups of four. The key is
   `SHA-256("slot17-bluetooth-code-v1" + bytes)`. The person carries the code over: `slot17.txt` on the image
   (`bluetooth_code=`, removed from the card once saved), the setup's question or `--bluetooth-code`, or the
-  app's field. The car computer keeps it, so `bluetooth_config.py --show-code` shows it again for a second
+  app's field. The Pi keeps it, so `bluetooth_config.py --show-code` shows it again for a second
   phone. A typing error almost always fails the check character, and a code that passes with one gives a
   different key, so the app sees the wrong `key_id` rather than a link. 128 bits are as hard to guess as the key
   itself. `p0/bluetooth_frames.py` makes the examples in `shared/parity/ble-frames.json` that both apps check.
 - **What a state carries instead:** `key_id`, the first 8 hex digits of the key's SHA-256. An app checks it
-  against `info` after connecting, so it notices a different car computer.
+  against `info` after connecting, so it notices a different Pi.
 
 On a server of your own that link is plain HTTP (a hosted one uses HTTPS); anyone who can read it already has the link key itself, so
 the Bluetooth key adds no new weakness there.
@@ -158,13 +158,13 @@ So a recording of the link, replayed later, cannot raise an alert.
 |---|---|
 | Setup | `bash ~/Slot17/setup.sh car` asks "Send alerts over Bluetooth too?", yes by default, and for the name (Enter keeps `Slot17`). `--bluetooth`, `--no-bluetooth` and `--bluetooth-name NAME` skip the questions. Skipped where there is no adapter. Without a display server it asks for the app's pairing code, or makes one (1.8.0) |
 | Ready-made image | `bluetooth=yes` or `no`, and `bluetooth_name=`, in `slot17.txt` |
-| App, the car computer | Settings, Bluetooth to the car computer: the switch and Rename. With this phone connected, off and Rename go over Bluetooth at once; otherwise, and for on, through the server like the Pushover switch, where a change made while the car is off waits up to a day |
+| App, the Pi | Settings, Bluetooth to the car computer: the switch and Rename. With this phone connected, off and Rename go over Bluetooth at once; otherwise, and for on, through the server like the Pushover switch, where a change made while the car is off waits up to a day |
 | App, this phone | Set up (the key through the server, then the system's chooser), Use Bluetooth on this phone, Remove; without a server (1.8.0), Make a pairing code or type one in, then Set up |
 | By hand | `python3 -B ~/Slot17/p0/bluetooth_config.py --show`, `--on [--name N]`, `--off`, `--new-key` (every phone sets up again; the link takes it when the publisher restarts); `python3 -B p0/bluetooth_link.py adapter [--name N]` |
 | Doctor | A Bluetooth line: off (a note), on with a working adapter, or what is missing |
 
 **What the app shows:**
-- **From the car computer:** on or off, waiting for a phone or connected, frames and matches sent, the MTU, and
+- **From the Pi:** on or off, waiting for a phone or connected, frames and matches sent, the MTU, and
   the last error.
 - **From the phone:** connected or not, and the last frame so many seconds ago.
 - **Which route was faster:** matches first over Bluetooth and first over the server, how far Bluetooth was
@@ -185,23 +185,23 @@ So a recording of the link, replayed later, cannot raise an alert.
 - **Set-up:** the companion device chooser with the service UUID (Location must be on while it looks). Android 12
   and later ask once for Nearby devices (`BLUETOOTH_CONNECT`); the chooser does the scanning.
 - **Connecting:** `connectGatt(autoConnect = true, TRANSPORT_LE)`, one GATT operation at a time. Android
-  connects again by itself whenever the car computer is in range.
+  connects again by itself whenever the Pi is in range.
 - **Background:** the foreground service adds the `connectedDevice` type once the permission is granted.
-- **Not yet:** starting the app from scratch when the car computer appears (companion presence).
+- **Not yet:** starting the app from scratch when the Pi appears (companion presence).
 
 ## Not in this version
 
-- Support packages are made on the car computer and go to the server; over Bluetooth only the request goes.
+- Support packages are made on the Pi and go to the server; over Bluetooth only the request goes.
 - The web page: Safari has no Web Bluetooth.
 
 ## Everything over Bluetooth (1.6.0)
 
-**Why.** On 23 November the operator drove with 1.5.1, an iPhone and a car computer without internet.
-- **The app said "Live over Bluetooth" with Pi and Detector red.** The lights, the actions and the car computer's
+**Why.** On 23 November the operator drove with 1.5.1, an iPhone and a Pi without internet.
+- **The app said "Live over Bluetooth" with Pi and Detector red.** The lights, the actions and the Pi's
   Bluetooth row read only the server.
 - **"Not set up on this phone" while frames came in.** Forgetting Slot17 under iOS Settings removes the
   AccessorySetupKit accessory, but the app kept its connection request, so iOS still connected.
-- **Two set-ups pressed in the car waited on the server** until the car computer was home on a cable.
+- **Two set-ups pressed in the car waited on the server** until the Pi was home on a cable.
 - **The detector stopped by itself after 80 s** (undervoltage, the Airspy off USB at 60 s). The publisher ended
   30 s later and took Bluetooth with it, so the phone heard nothing more.
 
@@ -213,7 +213,7 @@ So a recording of the link, replayed later, cannot raise an alert.
 - **Packing:** compact JSON, raw DEFLATE (RFC 1951), in pieces: message number (2 bytes), index (2), count (2), then
   up to 156 bytes. Each piece is a signed, numbered frame like any other, so it cannot be changed, swapped or played
   back. A lost piece costs only its own message; the next comes 2 s later.
-- **Size:** 2669 bytes, 961 packed, measured on our car computer: about six frames. The publisher's pipe to the link
+- **Size:** 2669 bytes, 961 packed, measured on our Pi: about six frames. The publisher's pipe to the link
   takes 4 KB at once, so a state too long leaves out the drives list first, then the doctor's verdicts; the app keeps
   the last ones it had.
 - **Its own rhythm:** a push that hangs on a server that does not answer cannot hold it up.
@@ -238,10 +238,10 @@ So a recording of the link, replayed later, cannot raise an alert.
   file, and a status sent in between cannot make the next piece look like a replay.
 
 **What the link can do** is in its info characteristic: `"can": ["state", "ops", "files"]`. An app uses only what is
-listed, so it still works with a car computer before 1.6.0. An app before 1.6.0 refuses the new frames and works
+listed, so it still works with a Pi before 1.6.0. An app before 1.6.0 refuses the new frames and works
 as before.
 
-**On the car computer:** the publisher no longer ends 30 s after a detector that stopped by itself. It reports
+**On the Pi:** the publisher no longer ends 30 s after a detector that stopped by itself. It reports
 "stopped" with the reason from the session's `summary.json` (`failure_reason`, for example `StreamStall`), over
 Bluetooth and to the server. `systemctl stop` still ends both.
 
@@ -250,7 +250,7 @@ Bluetooth and to the server. `systemctl stop` still ends both.
   "Over Bluetooth", and a detector that stopped by itself is red: "Stopped by itself".
 - **Warnings:** the link-lost tone and the receiver warning count Bluetooth. The tone plays when the detector stopped
   by itself.
-- **Actions** go over Bluetooth whenever it is connected, and work on a car computer whose detector stopped.
+- **Actions** go over Bluetooth whenever it is connected, and work on a Pi whose detector stopped.
   Only a sighting needs a running detector.
 - **Setting up again** with the key on the phone needs no server: on the iPhone the picker, on Android the chooser.
 - **iPhone:** a removed accessory's connection is cancelled, and a connection without an accessory is dropped.
@@ -279,17 +279,17 @@ the foreground" when setting up.
 **Why.** BlueZ acts as a GATT client towards every device that connects, in this case the phone. It found the
 phone's own services (an iPhone with iOS 18: Device Information and the LE Audio Media Control, Telephone Bearer
 and Telephony and Media Audio services, cached in `/var/lib/bluetooth/<adapter>/cache/`). The phone protects them
-with encryption, so BlueZ raised the link's security and the phone asked to pair. The car computer had no agent to
+with encryption, so BlueZ raised the link's security and the phone asked to pair. The Pi had no agent to
 keep a pairing (`bluetoothctl devices Paired` was empty), so the next connection asked again. Tests with a PC never
 showed it: a PC exposes none of these services.
 
 **The fix.** Slot17 needs BlueZ only as a server, so `setup.sh car` writes `Client = false` under `[GATT]` in
 `/etc/bluetooth/main.conf` (`p0/bluetooth_config.py --gatt-client-off`, with a dated copy of the old file) and
-restarts Bluetooth. Signed updates cannot change system files, so a car computer that updates itself needs the
+restarts Bluetooth. Signed updates cannot change system files, so a Pi that updates itself needs the
 setup once more: the doctor says so, and the app's Bluetooth card shows it (`phones_pair` in the state). After
-that, forget the car computer once in the phone's Bluetooth settings.
+that, forget the Pi once in the phone's Bluetooth settings.
 
 **The apps, too.** The iPhone app opens the picker only when the app is on screen (it waits for it, instead of
-failing), and "Set up again" with a car computer already chosen only refreshes the key and reconnects. Both apps
+failing), and "Set up again" with a Pi already chosen only refreshes the key and reconnects. Both apps
 connect again a few seconds after a failed read, a missing service or refused notifications, instead of staying
-connected and silent; Android no longer takes a failed read for a different car computer.
+connected and silent; Android no longer takes a failed read for a different Pi.

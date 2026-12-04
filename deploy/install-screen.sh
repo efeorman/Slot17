@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The car computer's own screen: the display page full screen at every power-up, on a screen attached to
-# the car computer (an HDMI touchscreen in a Pi case, for example), served by the car computer itself with
-# no server or internet in between. Run on the car computer:
+# The Pi's own screen: the display page full screen at every power-up, on a screen attached to
+# the Pi (an HDMI touchscreen in a Pi case, for example), served by the Pi itself with
+# no server or internet in between. Run on the Pi:
 #
 #     bash deploy/install-screen.sh --dry-run        # show the plan, change nothing
 #     sudo bash deploy/install-screen.sh             # install and switch the screen on

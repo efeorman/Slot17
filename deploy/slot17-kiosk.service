@@ -1,9 +1,9 @@
-# The display page full screen on the car computer's own screen: cage (a Wayland compositor that shows one
+# The display page full screen on the Pi's own screen: cage (a Wayland compositor that shows one
 # program, full screen) with Chromium in kiosk mode, on the first console. Installed by
 # deploy/install-screen.sh; the unit follows cage's own example for starting at boot with systemd.
 # Low priority on purpose: the detector comes first.
 [Unit]
-Description=Slot17: show the display page on the car computer's own screen
+Description=Slot17: show the display page on the Pi's own screen
 After=slot17-screen.service systemd-user-sessions.service plymouth-quit-wait.service getty@tty1.service
 Wants=slot17-screen.service
 Conflicts=getty@tty1.service

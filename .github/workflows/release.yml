@@ -28,10 +28,28 @@ jobs:
         run: test "v$(cat VERSION)" = "$GITHUB_REF_NAME"
       - name: Build the release files
         run: bash scripts/make_release.sh "$GITHUB_REF_NAME"
+      # The new release becomes the latest at once, but its image comes an hour later (image.yml). Until then
+      # Raspberry Pi Imager's repository address (releases/latest/download/slot17.rpi-imager-manifest) gets the
+      # previous release's file, which names the previous image, so it never points at an image that isn't there.
+      # image.yml replaces it once the new image is up and checked; if that build fails, the previous one stays.
+      - name: Carry Imager's repository file forward
+        run: |
+          mkdir -p carry
+          if curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/slot17.rpi-imager-manifest" \
+               -o carry/slot17.rpi-imager-manifest \
+             && python3 scripts/imager_manifest.py --validate carry/slot17.rpi-imager-manifest \
+             && curl -fsSIL -o /dev/null "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["os_list"][0]["url"])' carry/slot17.rpi-imager-manifest)"; then
+            echo "carried forward: $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["os_list"][0]["name"])' carry/slot17.rpi-imager-manifest)"
+          else
+            rm -f carry/slot17.rpi-imager-manifest
+            echo "no usable repository file on the previous release; image.yml makes the first"
+          fi
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Slot17 $GITHUB_REF_NAME" --notes-file docs/RELEASE-NOTES.md
+        run: |
+          shopt -s nullglob
+          gh release create "$GITHUB_REF_NAME" dist/* carry/* --title "Slot17 $GITHUB_REF_NAME" --notes-file docs/RELEASE-NOTES.md
 
   image:
     needs: publish

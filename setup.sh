@@ -2,12 +2,12 @@
 # Slot17 setup. Run it from the Slot17 folder as your normal user:
 #
 #     bash setup.sh              asks what this machine is
-#     bash setup.sh car          the computer in the car, with the receiver
+#     bash setup.sh car          the Pi: the computer in the car, with the receiver
 #     bash setup.sh server       the display server the phone connects to
 #     bash setup.sh car --check  only report what is installed; changes nothing
-#     bash setup.sh modem        optional, on the car computer: a ZTE MF833N 4G stick
+#     bash setup.sh modem        optional, on the Pi: a ZTE MF833N 4G stick
 #     bash setup.sh doctor       one plain verdict per part: why does it not work? Changes nothing
-#     bash setup.sh logs         a support package: one zip with what someone needs to review this car computer
+#     bash setup.sh logs         a support package: one zip with what someone needs to review this Pi
 #
 # Add --help after car, server or modem to see every option.
 set -euo pipefail
@@ -28,8 +28,8 @@ case "$role" in
 
 Slot17 setup. What is this machine?
 
-  1) The car computer: a Raspberry Pi (or similar) with its radio receiver
-  2) The display server: a Linux server the phone and the car computer can reach
+  1) The Pi: the computer in the car (a Raspberry Pi), with its radio receiver
+  2) The display server: a Linux server the phone and the Pi can reach
 
 EOF
         read -r -p "Type 1 or 2 and press Enter: " choice

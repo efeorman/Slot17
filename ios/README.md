@@ -26,19 +26,19 @@ Open the app once before driving, then lock the phone. iOS won't let an app star
 | Sightings | Everything you marked and whether the Pi saved it, plus adding one with a note |
 | Pi | The setup check, the connection, health, a support package, Save a recording, Collect the Pi's logs, Stop the detector and Power off |
 | Logs | Every alert with why it sounded or not and which recognition rule matched, diagnostics, and logs kept on the server |
-| Settings | Private link, sound, levels, warnings, fault messages, the car computer's Pushover switch, Bluetooth to the car computer and demo mode |
+| Settings | Private link, sound, levels, warnings, fault messages, the Pi's Pushover switch, Bluetooth to the car computer and demo mode |
 
-**Fault messages (1.6.0).** Settings, Fault messages: the app can show the faults Pushover sends (detector degraded, receiver hears nothing, detector stopped, and once when all is well again) as its own notifications, and can switch the car computer's Pushover messages off and on. The app's notifications work only while the app runs, as it does with sound armed; Pushover has no such limit. Switching Pushover needs car computer software 1.2.9.
+**Fault messages (1.6.0).** Settings, Fault messages: the app can show the faults Pushover sends (detector degraded, receiver hears nothing, detector stopped, and once when all is well again) as its own notifications, and can switch the Pi's Pushover messages off and on. The app's notifications work only while the app runs, as it does with sound armed; Pushover has no such limit. Switching Pushover needs Pi software 1.2.9.
 
 **Without opening the app (1.6.0, iOS 18).** Besides the Home Screen and CarPlay widget, Slot17 offers two controls, *Slot17: saw police* and *Slot17: saw nothing*, for Control Center, the Lock Screen's buttons or the Action button, and Lock Screen widgets with the same taps.
 
-**Bluetooth to the car computer (1.7.0, iOS 18).** Settings, Bluetooth to the car computer: Set up gets the car computer's key through the server and shows iOS's accessory picker (AccessorySetupKit), so there is no Bluetooth permission prompt. Alerts then also come straight from the car computer, and a match that comes both ways plays once. See [BLUETOOTH.md](../docs/design/BLUETOOTH.md).
+**Bluetooth to the car computer (1.7.0, iOS 18).** Settings, Bluetooth to the car computer: Set up gets the Pi's key through the server and shows iOS's accessory picker (AccessorySetupKit), so there is no Bluetooth permission prompt. Alerts then also come straight from the Pi, and a match that comes both ways plays once. See [BLUETOOTH.md](../docs/design/BLUETOOTH.md).
 
-**Everything over Bluetooth (1.9.0, car computer 1.6.0).** The whole state comes over Bluetooth too: the Pi screen, its health and its setup check. Sightings, stop, power off, the Pushover switch, the setup check, the Pi log and the request for a support package go over it first, and through the server when there is no answer within 8 s. The lights and the link warning follow Bluetooth when the server has nothing fresh, so the app works where neither the phone nor the car computer has internet. Set up again needs no server once the phone has the key.
+**Everything over Bluetooth (1.9.0, Pi 1.6.0).** The whole state comes over Bluetooth too: the Pi screen, its health and its setup check. Sightings, stop, power off, the Pushover switch, the setup check, the Pi log and the request for a support package go over it first, and through the server when there is no answer within 8 s. The lights and the link warning follow Bluetooth when the server has nothing fresh, so the app works where neither the phone nor the Pi has internet. Set up again needs no server once the phone has the key.
 
 ## Limits
 
-- **Reaching the Pi:** after Stop from the app, the publisher ends with the detector, so Power off is no longer available from the app. A detector that stops by itself (car computer 1.6.0) leaves the publisher running, so the app can still read the Pi, get its log or power it off.
+- **Reaching the Pi:** after Stop from the app, the publisher ends with the detector, so Power off is no longer available from the app. A detector that stops by itself (Pi 1.6.0) leaves the publisher running, so the app can still read the Pi, get its log or power it off.
 - **Power off:** coming back needs the power to go off and on. There's no start or reboot button, because cycling this Airspy can wedge it.
 - **Recordings:** a sighting saves a recording only if it reaches the detector within about 5 seconds, and at most one per 10 seconds. Recordings stay on the Pi.
 - **Security:** a hosted server uses HTTPS. A server of your own uses plain HTTP, so there the private link and everything sent with it, including Stop and Power off, isn't encrypted.

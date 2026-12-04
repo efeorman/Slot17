@@ -2,7 +2,7 @@
 """`bash setup.sh doctor`: runs the setup check, which is p0/doctor.py.
 
 The check itself lives in p0/ since 1.8.0, so signed updates keep it current: they replace p0/, tests/ and the
-publisher, never deploy/. The apps' setup check runs it through the publisher, and a car computer set up before
+publisher, never deploy/. The apps' setup check runs it through the publisher, and a Pi set up before
 1.3.1 kept a deploy/doctor.py without `--json`, so the apps' check never answered there.
 """
 from pathlib import Path

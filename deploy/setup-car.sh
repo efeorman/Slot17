@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Set up the car computer: packages, checks, the detector service and, if you want,
+# Set up the Pi: packages, checks, the detector service and, if you want,
 # the link to the display server and phone notifications.
 #
 #     bash setup.sh car                  asks a few questions
@@ -8,14 +8,15 @@
 # Options, mainly for automatic installs:
 #     --yes                 accept the default answer to every question
 #     --server ADDRESS      display server, for example 203.0.113.5 or http://203.0.113.5:5732
-#     --pi-key KEY          the car computer's key, printed by the server setup
+#     --pi-key KEY          the Pi's key, printed by the server setup; or in SLOT17_PI_KEY,
+#                           which keeps it out of the process list
 #     --hotspot NAME        your phone's hotspot; the password is asked, or read from
 #                           SLOT17_HOTSPOT_PASSWORD (never put it on the command line)
 #     --no-hotspot          don't ask about the phone's hotspot
 #     --updates / --no-updates      install the Slot17 team's signed updates by themselves, or not
 #     --no-display          don't connect to a display server
 #     --bluetooth / --no-bluetooth  send alerts to the app over Bluetooth too, or not
-#     --bluetooth-name NAME         the name phones show for this car computer (default Slot17)
+#     --bluetooth-name NAME         the name phones show for this Pi (default Slot17)
 #     --bluetooth-code CODE         the pairing code the app shows (Bluetooth without a server); or in
 #                                   SLOT17_BLUETOOTH_CODE, which keeps it out of the process list
 #     --notify / --no-notify        set up phone notifications through Pushover, or not
@@ -34,7 +35,7 @@ PROJECT="$(cd "$HERE/.." && pwd)"
 # shellcheck source=deploy/common.sh
 . "$HERE/common.sh"
 
-SERVER=""; PI_KEY=""; HOTSPOT=""; HOTSPOT_STEP=ask; UPDATES=ask; DISPLAY_LINK=ask; NOTIFY=ask; CALIBRATE=ask; START=ask
+SERVER=""; PI_KEY="${SLOT17_PI_KEY:-}"; HOTSPOT=""; HOTSPOT_STEP=ask; UPDATES=ask; DISPLAY_LINK=ask; NOTIFY=ask; CALIBRATE=ask; START=ask
 BLUETOOTH=ask; BT_NAME=""; SCREEN=keep; BT_CODE="${SLOT17_BLUETOOTH_CODE:-}"
 [ -z "$BT_CODE" ] || BLUETOOTH=yes
 RECEIVER=""; ACCEPT_SDRPLAY=0
@@ -125,7 +126,7 @@ fi
 
 cat <<EOF
 
-${BOLD}Setting up the Slot17 car computer${RESET} in $PROJECT, for user $RUN_USER.
+${BOLD}Setting up the Slot17 Pi${RESET} in $PROJECT, for user $RUN_USER.
 This takes a few minutes. Nothing here opens the receiver unless you agree to calibrate it.
 EOF
 
@@ -275,13 +276,13 @@ step "Updates by themselves"
 KEY_FILE="$HOME/.config/slot17-release-key.pub"
 TEAM_KEY="$(tr -d '[:space:]' <"$HERE/slot17-release-key.pub")"
 if [ -f "$KEY_FILE" ] && [ "$(tr -d '[:space:]' <"$KEY_FILE")" != "$TEAM_KEY" ]; then
-    ok "this car computer trusts its own release key; leaving it as it is"
+    ok "this Pi trusts its own release key; leaving it as it is"
 elif [ "$UPDATES" = no ]; then
     rm -f "$KEY_FILE"
     note "off. Update by running the install line again when the app says there's a new version."
 else
     if [ "$UPDATES" = ask ] && [ ! -f "$KEY_FILE" ]; then
-        echo "  The car computer can install new Slot17 versions by itself, at a start: from your server, or"
+        echo "  The Pi can install new Slot17 versions by itself, at a start: from your server, or"
         echo "  from Slot17's GitHub releases without one, whenever it has internet."
         echo "  It only takes a version signed by the Slot17 team, and tests it before it replaces anything."
         ask_yes "Install updates by themselves (recommended)?" y && UPDATES=yes || UPDATES=no
@@ -295,7 +296,7 @@ else
     fi
 fi
 
-# The publisher feeds the server, Bluetooth and the car computer's own screen; any of them installs it, once.
+# The publisher feeds the server, Bluetooth and the Pi's own screen; any of them installs it, once.
 PUBLISHER_DONE=0
 install_publisher() {
     [ "$PUBLISHER_DONE" = 0 ] || return 0
@@ -312,10 +313,10 @@ if [ "$DISPLAY_LINK" = ask ]; then
     elif [ "$YES" = 1 ]; then
         DISPLAY_LINK=no
     else
-        echo "  A display server lets the app and the web page reach this car computer over the internet, from"
+        echo "  A display server lets the app and the web page reach this Pi over the internet, from"
         echo "  anywhere. Without one, the app talks to it over Bluetooth in the car (set up with a pairing code)."
         echo "  A server comes from /server create in the Discord, or bash setup.sh server on your own."
-        ask_yes "Connect this car computer to a display server now?" y && DISPLAY_LINK=yes || DISPLAY_LINK=no
+        ask_yes "Connect this Pi to a display server now?" y && DISPLAY_LINK=yes || DISPLAY_LINK=no
     fi
 fi
 if [ "$DISPLAY_LINK" = yes ]; then
@@ -323,27 +324,39 @@ if [ "$DISPLAY_LINK" = yes ]; then
         ok "already connected; keeping $DISPLAY_CONFIG"
     else
         [ -n "$SERVER" ] || SERVER="$(ask_text "Server address (for example 203.0.113.5):")"
-        [ -n "$PI_KEY" ] || PI_KEY="$(ask_text "Car computer key (pi_token):")"
+        [ -n "$PI_KEY" ] || PI_KEY="$(ask_text "Pi key (pi_token):")"
         [ -n "$SERVER" ] && [ -n "$PI_KEY" ] || die "both the server address and the key are needed. Run the setup again when you have them."
         # A hosted server (name.slot17.cloud) is HTTPS on the normal port; your own server is
-        # plain HTTP on 5732 unless you give a scheme or a port.
-        case "$SERVER" in http://*|https://*) ;; *.slot17.cloud|*.slot17.cloud/) SERVER="https://$SERVER" ;; *) SERVER="http://$SERVER" ;; esac
+        # plain HTTP on 5732 unless you give a scheme or a port. The slash goes first: "1.2.3.4/" got no port and
+        # went to port 80 (found in review, 4 December 2026).
+        SERVER="${SERVER%/}"
+        case "$SERVER" in http://*|https://*) ;; *.slot17.cloud) SERVER="https://$SERVER" ;; *) SERVER="http://$SERVER" ;; esac
+        # A hosted server answers on HTTPS only: the key never goes to it as plain HTTP.
+        case "$SERVER" in http://*.slot17.cloud) SERVER="https://${SERVER#http://}" ;; esac
         case "$SERVER" in
             https://*) ;;
             *) case "${SERVER#*://}" in *:*) ;; *) SERVER="$SERVER:5732" ;; esac ;;
         esac
-        SERVER="${SERVER%/}"
         [ "${#PI_KEY}" -ge 32 ] || die "that key is too short. Copy the whole pi_token the server setup printed."
         mkdir -p "$(dirname "$DISPLAY_CONFIG")"
+        # Written to a new private file, then put in place: an older file's permissions (a restored home) don't
+        # carry over, and a failed write leaves the old settings whole (found in review, 4 December 2026).
         ( umask 077; SLOT17_URL="$SERVER" SLOT17_TOKEN="$PI_KEY" python3 -c '
 import json, os, sys
-json.dump({"url": os.environ["SLOT17_URL"], "token": os.environ["SLOT17_TOKEN"]}, open(sys.argv[1], "w"))
-' "$DISPLAY_CONFIG" )
+path = sys.argv[1]
+tmp = path + ".new"
+with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
+    json.dump({"url": os.environ["SLOT17_URL"], "token": os.environ["SLOT17_TOKEN"]}, fh)
+    fh.flush()
+    os.fsync(fh.fileno())
+os.chmod(tmp, 0o600)
+os.replace(tmp, path)
+' "$DISPLAY_CONFIG" ) || die "couldn't save $DISPLAY_CONFIG"
         ok "saved $DISPLAY_CONFIG (only you can read it)"
         if command -v curl >/dev/null && curl -s -m 5 -o /dev/null "$SERVER/healthz"; then
             ok "the server answers at $SERVER"
         else
-            note "the server didn't answer at $SERVER right now. Check the address and its firewall; the car computer keeps trying while it runs."
+            note "the server didn't answer at $SERVER right now. Check the address and its firewall; the Pi keeps trying while it runs."
         fi
     fi
     install_publisher
@@ -372,10 +385,10 @@ if [ "$BLUETOOTH" = yes ] && [ "$DISPLAY_LINK" != yes ] && [ -z "$BT_CODE" ] && 
 fi
 if [ "$BLUETOOTH" = ask ]; then
     if [ "$DISPLAY_LINK" = yes ]; then
-        echo "  Besides the display server, the car computer can talk to the Slot17 app straight over"
+        echo "  Besides the display server, the Pi can talk to the Slot17 app straight over"
         echo "  Bluetooth: faster, and the app then works in the car without internet."
     else
-        echo "  Without a display server, Bluetooth is how the Slot17 app gets everything from this car computer,"
+        echo "  Without a display server, Bluetooth is how the Slot17 app gets everything from this Pi,"
         echo "  in the car, without internet."
     fi
     echo "  It is visible to Bluetooth scanners nearby, and a phone nearby can read what it sends (signed, not"
@@ -385,7 +398,7 @@ fi
 if [ "$BLUETOOTH" = yes ]; then
     current="$(python3 -B "$BT_SETTINGS" --show | python3 -c 'import json, sys; print(json.load(sys.stdin)["name"])')"
     if [ -z "$BT_NAME" ]; then
-        echo "  Phones show this car computer under a name: up to 20 letters, digits, spaces, '.', '-' or '_'."
+        echo "  Phones show this Pi under a name: up to 20 letters, digits, spaces, '.', '-' or '_'."
         BT_NAME="$(ask_text "Name (Enter for $current):")"
         BT_NAME="${BT_NAME:-$current}"
     fi
@@ -396,7 +409,7 @@ if [ "$BLUETOOTH" = yes ]; then
     MADE_CODE=""
     USED_CODE=no
     if [ "$DISPLAY_LINK" != yes ] && [ -z "$BT_CODE" ] && [ "$YES" != 1 ]; then
-        echo "  The app and this car computer share a key, made from a pairing code. In the app: Settings,"
+        echo "  The app and this Pi share a key, made from a pairing code. In the app: Settings,"
         echo "  Bluetooth to the car computer, Without a server, Make a pairing code: it shows a code to type here."
         if [ "$HAS_KEY" = yes ]; then
             BT_CODE="$(ask_text "Pairing code from the app (Enter keeps the key the phones already use):")"
@@ -430,7 +443,7 @@ if [ "$BLUETOOTH" = yes ]; then
         || note "the adapter keeps its old name until the detector starts; then it takes \"$BT_NAME\"."
     if [ -n "$MADE_CODE" ]; then
         ok "on, shown as \"$BT_NAME\". In the app: Settings, Bluetooth to the car computer, Without a server,"
-        echo "  type this pairing code under Code from the car computer, then Use the code. It is shown again with:"
+        echo "  type this pairing code under Code from the Pi, then Use the code. It is shown again with:"
         echo "  python3 ~/Slot17/p0/bluetooth_config.py --show-code"
         echo
         echo "      ${BOLD}$MADE_CODE${RESET}"
@@ -467,15 +480,15 @@ else
     note "skipped"
 fi
 
-# --- 10b. the car computer's own screen (only when asked) ----------------------
+# --- 10b. the Pi's own screen (only when asked) ----------------------
 if [ "$SCREEN" = yes ]; then
-    step "The car computer's own screen"
+    step "The Pi's own screen"
     # The screen's data comes from the publisher; since 27 November 2026 it runs without a display server too
     # (until then a screen set up without one showed no data).
     install_publisher
     sudo bash "$HERE/install-screen.sh" --user "$RUN_USER"
 elif [ "$SCREEN" = no ] && [ -f /etc/systemd/system/slot17-kiosk.service ]; then
-    step "The car computer's own screen"
+    step "The Pi's own screen"
     sudo bash "$HERE/install-screen.sh" --off
 fi
 

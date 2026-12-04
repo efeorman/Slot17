@@ -2,6 +2,62 @@
 
 What changed, why, and what was tried and left out. Newest first. Figures come from our own car, receiver and drives; yours will differ.
 
+## 1.9.0: the ready-made image sets itself up, Raspberry Pi Imager lists Slot17, and a setup page makes slot17.txt (4 December 2026)
+
+Why: the ready-made image could wait forever without a word. Raspberry Pi Imager 2 offers its settings (username,
+Wi-Fi) only for an image from a list, never for a file chosen with **Use custom**, so a card written that way had no
+user. Raspberry Pi OS then asks for one on a screen and keyboard (its `userconfig` dialog, on the eighth console),
+and Slot17's first start was ordered after that dialog, so it never ran and wrote nothing to `slot17-setup.log`. Its
+wait for "the user with uid 1000" could not have helped: Raspberry Pi OS's placeholder account is uid 1000 itself.
+The phone's hotspot was also asked for twice, in Imager and in `slot17.txt`, and the Wi-Fi was set up only by the
+installer, minutes in. The README's Imager note of 3 December (make a local list with Raspberry Pi's helper rather
+than downgrade to Imager 1.9.6, and look for the wait for uid 1000 in the log) is replaced: none of it is needed now,
+the helper does not handle this image's file, and that wait is gone.
+
+- **The first start in two stages.** A new early stage (`slot17-provision.service`, `deploy/image/provision.py`) runs
+  after Raspberry Pi OS has applied Imager's settings and before the network starts. From `slot17.txt` it makes the
+  account the way Raspberry Pi OS does for Imager (its own `userconf` and `chpasswd`), saves each Wi-Fi network as a
+  NetworkManager profile, and sets the name and the Wi-Fi country. Then Slot17 installs as before, only once a real
+  account exists. SSH and the Wi-Fi networks therefore work even when the install stops.
+- **The account.** Made by Imager, or from `username` and `password` (or a SHA-512 hash of it) in `slot17.txt`, with
+  optional `ssh_key` lines. An account that exists is never changed, and a password for it in `slot17.txt` is ignored
+  and removed. A username one of the system's own users or groups has (such as sudo or audio) is refused. No default
+  password, no automatic login, and the installer's sudo rights without a password last only
+  while it runs, as before. A power cut in the middle of making the account is finished at the next start.
+- **Wi-Fi, entered once.** `wifi_name`/`wifi_password` (home) and `hotspot_name`/`hotspot_password` (the phone) are
+  saved before NetworkManager starts, the hotspot first in line. A network name takes any character, letters with
+  accents included, and a password any character on a US keyboard (spaces, quotes, `;`, `\`), as WPA allows;
+  NetworkManager's own reader checks that each profile reads back exactly
+  (`scripts/test_provision.py`, in a Debian container on GitHub). A network Imager already saved, with the same
+  password, is not saved a second time. A Wi-Fi password written later is saved again at the next start, to correct a
+  wrong one; one that can't be saved stays in `slot17.txt` until it is corrected. Passwords stay off the command line and out of the log.
+- **Raspberry Pi Imager's list.** Each release now has `slot17.rpi-imager-manifest`, Imager's own format for a list of
+  images, with the image's address and its sizes and SHA-256 sums (Imager checks the unpacked image against its sum),
+  made only after the image is uploaded and its upload matches the build. A new one goes up under another name first
+  and then takes the old one's place, and a release whose file already names its image is never built over. In Imager, **App Options**, **Content Repository**:
+  `https://github.com/efeorman/Slot17/releases/latest/download/slot17.rpi-imager-manifest`. A release whose image
+  comes later keeps the previous list until its own image is there.
+- **The setup page**, [slot17.cloud/setup/](https://slot17.cloud/setup/), in the site's eight languages: receiver,
+  how to write the card, login and Wi-Fi when Imager doesn't set them, server or Bluetooth pairing code, then
+  `slot17.txt` to save or copy. It runs in the browser only: it makes no request at all (its security policy forbids
+  any), stores nothing, and puts the Linux password in the file only as a SHA-512 hash. The page and the Pi
+  check every value the same way (`scripts/test_setup_page.py` runs both).
+- **A screen on the Pi** shows a line under Raspberry Pi OS's **My IP address is ...**: 127.0.1.1 there
+  means no network yet (it is the Pi's own name), and where the setup log is. A user with a TV asked what that meant.
+- **The image build** now checks the base image's own first-start parts, records the unpacked image's size and
+  SHA-256, and runs the first start in a throwaway copy of the image (an overlay, under ARM emulation) for five cases:
+  a card without Imager's settings, one with them, a power cut while the account is made, no account given, and the
+  template itself. A failure stops the image from being published.
+- `setup.sh car` takes the Pi key also from `SLOT17_PI_KEY`, which keeps it out of the process list. A server
+  address ending in `/` now gets port 5732 as it should (it went to port 80), a slot17.cloud address always gets
+  HTTPS, and the display settings file is written anew, readable only by the user, even where an older one was not.
+- **The guides call it the Pi.** The README, the other guides, the website, the setup and the first start's messages
+  said "car computer" for the Raspberry Pi in the car; they now say "the Pi". The README's old headings keep their
+  links. The apps' own labels, such as **Bluetooth to the car computer**, are quoted as the apps show them.
+- **Can the server run on the Pi itself?** No: the FAQ, the README and the setup page now say why (it is off with the
+  car, and your phone can't reach it over the internet) and what to use instead: Bluetooth with a pairing code.
+- Detection, the receivers, the apps and updates are unchanged.
+
 ## 1.8.2: the car computer's screen opens the new page after an update, a pen's drag scrolls, and a full card no longer stops the status (28 November 2026)
 
 From the same user's 3.5-inch screen after the update to 1.8.1: the cockpit said 1.8.1, but the screen still showed the

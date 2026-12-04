@@ -61,10 +61,10 @@ Yes. An antenna on the outside, like a magnetic roof antenna, hears more than on
 We use the UGREEN Nexode 60 W car charger (EC602). It gives 3 A at 5 V, which was enough for our Pi with the receiver, an SSD and a 4G stick. Bigger car chargers don't give the Pi more: their extra watts are at higher voltages. If Slot17 reports undervoltage, your setup needs more: use a 12 V to 5 V converter rated for 5 A, as the [README](https://github.com/efeorman/Slot17#what-you-need) explains. Where to buy the parts in your country, with prices and a total: [slot17.cloud/parts/](https://slot17.cloud/parts/).
 
 ### Do I need internet in the car?
-Not with Bluetooth on (since 1.6.0). The car computer then sends everything straight to the app, and the app's buttons work over it too. Since 1.8.0 you don't even need a server or internet to set it up: a pairing code from the app does it. Without internet in the car you miss the web page, the car computer's part of the drive report and support packages; updates come when the car computer starts on your home Wi-Fi. Without Bluetooth, yes: the car computer reaches the server over your phone's hotspot, or a 4G USB stick with its own SIM, which saves your phone's battery (we use a ZTE MF833N). The [README](https://github.com/efeorman/Slot17#bluetooth-or-the-server) compares the two.
+Not with Bluetooth on (since 1.6.0). The Pi then sends everything straight to the app, and the app's buttons work over it too. Since 1.8.0 you don't even need a server or internet to set it up: a pairing code from the app does it. Without internet in the car you miss the web page, the Pi's part of the drive report and support packages; updates come when the Pi starts on your home Wi-Fi. Without Bluetooth, yes: the Pi reaches the server over your phone's hotspot, or a 4G USB stick with its own SIM, which saves your phone's battery (we use a ZTE MF833N). The [README](https://github.com/efeorman/Slot17#bluetooth-or-the-server) compares the two.
 
 ### What happens when I switch the car off?
-It just loses power, and that's fine. It starts again by itself the next time the car computer gets power. [POWER-LOSS.md](https://github.com/efeorman/Slot17/blob/main/docs/operations/POWER-LOSS.md) explains what that keeps.
+It just loses power, and that's fine. It starts again by itself the next time the Pi gets power. [POWER-LOSS.md](https://github.com/efeorman/Slot17/blob/main/docs/operations/POWER-LOSS.md) explains what that keeps.
 
 ## Countries and the law
 
@@ -81,22 +81,25 @@ It only receives, and it never decodes, decrypts or transmits anything. The rule
 ## Setting it up
 
 ### Do I need to know Linux?
-No. Use the ready-made image: flash it with Raspberry Pi Imager, fill in one text file on the card, and start the Pi. [BUILD.md](https://github.com/efeorman/Slot17/blob/main/docs/BUILD.md) walks through it. Doing it by hand is one install line, and the [README](https://github.com/efeorman/Slot17#readme) goes step by step. Not used to it? [SETUP-WITH-AI.md](https://github.com/efeorman/Slot17/blob/main/docs/SETUP-WITH-AI.md) has a prompt that lets any AI chat assistant walk you through it.
+No. Use the ready-made image: write it with Raspberry Pi Imager (Slot17 is in its list once you add it) or any other program, put one text file on the card, which [slot17.cloud/setup](https://slot17.cloud/setup/) makes for you, and start the Pi. [BUILD.md](https://github.com/efeorman/Slot17/blob/main/docs/BUILD.md) walks through it. Doing it by hand is one install line, and the [README](https://github.com/efeorman/Slot17#readme) goes step by step. Not used to it? [SETUP-WITH-AI.md](https://github.com/efeorman/Slot17/blob/main/docs/SETUP-WITH-AI.md) has a prompt that lets any AI chat assistant walk you through it.
 
 ### Does it need a server?
-Not since 1.8.0, if you use Bluetooth: the app makes a pairing code, you give it to the car computer once, and the phone then gets everything straight from it in the car ([README: Without a server](https://github.com/efeorman/Slot17#without-a-server)). A server is for the rest. The Pi sits behind your phone's hotspot, so your phone can't reach it over the internet, but both can reach a small server: that gives you the web page on any phone or computer, also from home, drive reports, support packages and the apps' notice of a new version. Updates for the car computer come without a server too, straight from GitHub, when it starts with internet.
+Not since 1.8.0, if you use Bluetooth: the app makes a pairing code, you give it to the Pi once, and the phone then gets everything straight from it in the car ([README: Without a server](https://github.com/efeorman/Slot17#without-a-server)). A server is for the rest. The Pi sits behind your phone's hotspot, so your phone can't reach it over the internet, but both can reach a small server: that gives you the web page on any phone or computer, also from home, drive reports, support packages and the apps' notice of a new version. Updates for the Pi come without a server too, straight from GitHub, when it starts with internet.
 
 ### Your server or my own?
 Ours is the easy way: type `/server create` in the Discord and you get your own address on slot17.cloud with HTTPS and your own keys, linked to your Discord account. Want to keep everything yourself? Rent a cheap Linux VPS and run one command. Both work the same in the app. [Step 2 of the README](https://github.com/efeorman/Slot17#step-2-set-up-the-display-server) has both.
 
+### Can the server run on the Pi itself?
+No, and it doesn't need to. A server is there so your phone and the web page can reach the Pi's data from anywhere. The Pi switches off with the car and sits behind your phone's hotspot or a 4G stick, where nothing on the internet can reach it, so a server on it would be gone just when you look from home. For the Pi alone, use Bluetooth with a pairing code: the app then gets everything straight from the Pi in the car, with no server at all ([README: Without a server](https://github.com/efeorman/Slot17#without-a-server)). A computer at home that is always on can be your server, with a port forwarded on your router.
+
 ### What does a hosted server store, and who can see it?
-What your car computer and app send it: the latest state of the detector, and the drive data and logs you send after a drive. Only you have the keys. `/server info` shows how it's doing, `/server delete` removes everything straight away. The details are on [slot17.cloud/privacy.html](https://slot17.cloud/privacy.html).
+What your Pi and app send it: the latest state of the detector, and the drive data and logs you send after a drive. Only you have the keys. `/server info` shows how it's doing, `/server delete` removes everything straight away. The details are on [slot17.cloud/privacy.html](https://slot17.cloud/privacy.html).
 
 ### I lost my keys or shared them by accident
-On a hosted server, type `/server new-keys` in the Discord. The old link and car computer key stop working, so put the new ones in the app and on the car computer. On your own server, `bash ~/Slot17/setup.sh server --show` prints lost keys again. Shared them? Running the installer again keeps the old keys; [SECURITY.md](https://github.com/efeorman/Slot17/blob/main/SECURITY.md#running-a-server) says how to make new ones.
+On a hosted server, type `/server new-keys` in the Discord. The old link and Pi key stop working, so put the new ones in the app and on the Pi. On your own server, `bash ~/Slot17/setup.sh server --show` prints lost keys again. Shared them? Running the installer again keeps the old keys; [SECURITY.md](https://github.com/efeorman/Slot17/blob/main/SECURITY.md#running-a-server) says how to make new ones.
 
 ### How do I update?
-From 1.3.1 the car computer installs new versions by itself, if you said yes to that in its setup (the default). Otherwise run the same install line again; it keeps your keys, settings, calibration and recordings. The Android app updates itself from Settings, About; the iPhone app you install again the same way. See [Updating](https://github.com/efeorman/Slot17#updating).
+From 1.3.1 the Pi installs new versions by itself, if you said yes to that in its setup (the default). Otherwise run the same install line again; it keeps your keys, settings, calibration and recordings. The Android app updates itself from Settings, About; the iPhone app you install again the same way. See [Updating](https://github.com/efeorman/Slot17#updating).
 
 ## The apps
 
@@ -118,7 +121,7 @@ iOS doesn't let an app start sound from the background. Open it once, then lock 
 ## Help and helping out
 
 ### Something doesn't work
-Open the app's Pi screen: the **Setup check** shows every link from your phone to the receiver, and the car computer's own check, with what to do about each problem. Or run `bash ~/Slot17/setup.sh doctor` on the car computer. It gives a plain verdict per part, and the first problem is usually the cause of the rest. Paste the output in the Discord or in a [GitHub issue](https://github.com/efeorman/Slot17/issues).
+Open the app's Pi screen: the **Setup check** shows every link from your phone to the receiver, and the Pi's own check, with what to do about each problem. Or run `bash ~/Slot17/setup.sh doctor` on the Pi. It gives a plain verdict per part, and the first problem is usually the cause of the rest. Paste the output in the Discord or in a [GitHub issue](https://github.com/efeorman/Slot17/issues).
 
 ### How can I help?
 Test it in your country, report bugs, and post your setup and clips in the Discord. If you drive with a passenger, mark what you see with **I SAW** in the app, including vehicles that gave no beep. That's the only way to learn what Slot17 misses.

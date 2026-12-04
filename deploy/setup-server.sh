@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Set up the display server: the web page and API the phone and the car computer use.
+# Set up the display server: the web page and API the phone and the Pi use.
 #
 #     bash setup.sh server            install, or update while keeping the keys
 #     bash setup.sh server --show     print the links and keys again
@@ -54,14 +54,14 @@ cfg = json.load(open(sys.argv[1]))
 base = f"http://{sys.argv[2]}:{sys.argv[3]}"
 print(f"""
   1. Your private link, for the phone app and the web page. Treat it like a password:
-     anyone with it can see the data, stop the detector and power off the car computer.
+     anyone with it can see the data, stop the detector and power off the Pi.
 
        {base}/?key={cfg['viewer_key']}
 
-  2. For the car computer's setup (bash setup.sh car):
+  2. For the Pi's setup (bash setup.sh car):
 
        Server address:      {sys.argv[2]}:{sys.argv[3]}
-       Car computer key:    {cfg['pi_token']}
+       Pi key:    {cfg['pi_token']}
 
   3. Optional, for a phone shortcut that answers "on" or "off":
 

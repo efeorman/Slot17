@@ -1,6 +1,6 @@
-# The car computer's own screen
+# The Pi's own screen
 
-A screen attached to the car computer, for example a Raspberry Pi 5 case with an HDMI touchscreen, can
+A screen attached to the Pi, for example a Raspberry Pi 5 case with an HDMI touchscreen, can
 show the display page full screen from the moment the car powers it, with the phone used only for its
 hotspot, or not at all. This page explains how it works, what was chosen and why, and what to watch for
 in the hardware.
@@ -17,11 +17,11 @@ flowchart LR
     P -. "as before" .-> Server[Display server] --> App[Apps and web page]
 ```
 
-- **Local, no internet.** The page and its data come from the car computer itself: no server, no network
-  and no phone in between. Setting it up needs the car computer connected to a display server once, as for
+- **Local, no internet.** The page and its data come from the Pi itself: no server, no network
+  and no phone in between. Setting it up needs the Pi connected to a display server once, as for
   Bluetooth: the publisher that feeds the screen is installed with that connection. A recognised burst is on the screen within the publisher's 50 ms loop, faster
   than on a phone, and it keeps working where there is no signal.
-- **The same page as a phone** (`display/page.html`): the cockpit (Live, Sightings, Car computer, Logs,
+- **The same page as a phone** (`display/page.html`): the cockpit (Live, Sightings, Pi, Logs,
   Settings) and drive mode. One page to maintain, not a second program.
 - **Sound levels:** the screen doesn't read the server's `app-config.json`, so it uses the page's own levels, the
   ones that file ships with: a chime from 35 dB, the urgent beep from 50 dB. A server with other levels doesn't
@@ -33,7 +33,7 @@ flowchart LR
 - **Drive mode at every power-up**, whatever the screen was left on. Leave drive mode with **Cockpit**, and
   come back with **Drive mode**. Drive mode shows **one bar** (the strongest channel, the default) **or three**
   (the three strongest, each with its own bar); the button for it is at the foot of the left side. That choice
-  is kept on the car computer (`~/.config/slot17-screen.json`, written so a power cut keeps it).
+  is kept on the Pi (`~/.config/slot17-screen.json`, written so a power cut keeps it).
 - **No Start tap and no pointer:** the kiosk browser may play sound without one, and the cursor is hidden
   for a touchscreen.
 - **When the detector isn't running**, the screen says why (from systemd) instead of showing nothing. The
@@ -80,14 +80,14 @@ is not documented well enough to rely on yet.
 
 - **The Airspy inside the case.** Possible in a large enough case, but test it first. On 15 November 2026 a
   4G stick beside the Airspy put its LTE uplink straight into the receiver. A screen and its cable can do the
-  same. Measure the noise floor (Car computer, Health) with the screen on and off before closing the case,
+  same. Measure the noise floor (Pi, Health) with the screen on and off before closing the case,
   keep the Airspy and its antenna cable away from the screen's cable and electronics, and use a short USB
   extension so the receiver doesn't sit against the Pi.
 - **Power.** The screen takes its current from the Pi or from the same supply. Check for undervoltage
   (`bash ~/Slot17/setup.sh doctor`, or the app's Pi screen) with the screen and everything else connected. If
   it appears, use a 12 V to 5 V converter rated for 5 A (README, What you need).
 - **Heat.** A closed case in a car in summer gets hot. Keep the Pi's cooler, and watch the temperature in
-  Car computer, Health.
+  Pi, Health.
 - **Sound.** Most small HDMI screens have no speaker and a Pi 5 has no headphone socket. The screen shows;
   the phone (app or web page) or a USB or Bluetooth speaker beeps.
 - **Distraction and the law.** In many places a screen in the driver's view must not distract, and some
@@ -99,9 +99,9 @@ is not documented well enough to rely on yet.
 It shows that a TETRA radio transmitted and how strong it was. It does not identify a vehicle or measure
 distance, on a phone or on this screen.
 
-## The first look on the car computer, and what changed (26 November 2026)
+## The first look on the Pi, and what changed (26 November 2026)
 
-The first version passed its tests and looked wrong on the car computer's own screen. Its fonts came from nowhere
+The first version passed its tests and looked wrong on the Pi's own screen. Its fonts came from nowhere
 (the design's Inter and Bricolage Grotesque were not on the Pi, and the screen has no internet), its channel cards and
 drive mode were drawn from memory rather than from the design files, and drive mode was only looked at on phone-sized
 screens. The page now carries both fonts, follows the design files' measurements, and draws drive mode at 844 x 390
@@ -109,7 +109,7 @@ and scales it as a whole. Lesson kept: look at the page at the target screen's o
 the design, before calling it done.
 
 **Later the same day:** looked at with the Pi's own data, the empty Live page showed dashed placeholder cards (now one
-panel that says why), the icon rail cut "Car computer" (now "Car"), and drive mode showed an empty bar. Then, at the
+panel that says why), the icon rail cut "Pi" (now "Car"), and drive mode showed an empty bar. Then, at the
 operator's request: the screen opens in drive mode at every start instead of the last mode, and drive mode can show
 three bars. Drawing that found the alert line cut at its longest ("Urgent beep · 10 s ago" ended in "ag", and standing
 up in "2 s ag"), because the design's top line has only Mute and this one also has Cockpit. Where it must, the line

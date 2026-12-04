@@ -1,0 +1,4 @@
+Slot17: 127.0.1.1 above means no network address yet when this was shown.
+What the first start did, or why not: less /boot/firmware/slot17-setup.log
+(on a computer: slot17-setup.log on the card's bootfs drive).
+
