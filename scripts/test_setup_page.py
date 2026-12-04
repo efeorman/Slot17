@@ -5,6 +5,7 @@ page's own code in Node (23.6 or later runs TypeScript as it is). Skipped where 
 public repository has no website/)."""
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -52,6 +53,10 @@ for (const job of jobs) {
     out.push(await m.sha512crypt(job.password, job.salt));
   } else if (job.kind === "code") {
     out.push(await m.pairingCode(job.code));
+  } else if (job.kind === "format") {
+    out.push(await m.formatCode(Uint8Array.from(job.hex.match(/../g), (h) => parseInt(h, 16))));
+  } else if (job.kind === "newcode") {
+    out.push(await m.newPairingCode());
   } else if (job.kind === "check") {
     out.push({ wpa: m.wpaOk(job.value), username: m.usernameOk(job.value), hostname: m.hostnameOk(job.value),
                server: m.serverOk(job.value), ssh: m.sshKeyOk(job.value) });
@@ -162,6 +167,41 @@ class SetupPage(unittest.TestCase):
             self.assertTrue(fc.bluetooth_code_ok(c))
         for c in bad:
             self.assertFalse(fc.bluetooth_code_ok(c))
+
+    def test_a_code_the_page_makes_is_the_one_the_pi_makes_from_the_same_bytes(self):
+        # The page makes the pairing code itself since 1.9.1: the same text as format_code, and so as the apps
+        # (shared/parity/ble-frames.json, which their tests check too), for any 16 bytes, the edges included.
+        sys.path.insert(0, str(ROOT / "p0"))
+        import bluetooth_frames
+        raws = [bytes(16), b"\xff" * 16, bytes(range(16)), bytes(range(16, 0, -1))] + [os.urandom(16) for _ in range(40)]
+        got = self.page([{"kind": "format", "hex": r.hex()} for r in raws])
+        self.assertEqual(got, [bluetooth_frames.format_code(r) for r in raws])
+        parity = json.loads((ROOT / "shared" / "parity" / "ble-frames.json").read_text(encoding="utf-8"))
+        made = self.page([{"kind": "format", "hex": c["bytes"]} for c in parity["pairing_codes"]])
+        self.assertEqual(made, [c["code"] for c in parity["pairing_codes"]])
+
+    def test_new_codes_are_random_and_taken_by_the_pi_and_the_file(self):
+        sys.path.insert(0, str(ROOT / "p0"))
+        import bluetooth_frames
+        codes = self.page([{"kind": "newcode"}] * 30)
+        self.assertEqual(len(set(codes)), 30)
+        for c in codes:
+            self.assertRegex(c, r"^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){5}-[0-9A-HJKMNP-TV-Z]{3}$")
+            self.assertEqual(bluetooth_frames.format_code(bluetooth_frames.code_bytes(c)), c)
+            self.assertTrue(fc.bluetooth_code_ok(c))
+        # Over 30 codes, each of the 128 bits takes both values: nothing fixed (a chance of 1 in 4 million to fail).
+        every = (1 << 128) - 1
+        ones = zeros = 0
+        for value in (int.from_bytes(bluetooth_frames.code_bytes(c), "big") for c in codes):
+            ones |= value
+            zeros |= ~value & every
+        self.assertEqual((ones, zeros), (every, every))
+        # A made code goes into the file as it is, and the Pi reads it back.
+        done = self.page([{"kind": "file", "settings": {"connection": "bluetooth", "bluetoothCode": codes[0], "codeMade": True}}])[0]
+        self.assertEqual(done["problems"], {})
+        self.assertIn(f"\nbluetooth_code={codes[0]}\n", done["text"])
+        self.assertEqual(fc.parse(done["text"]).get("bluetooth_code"), codes[0])
+        self.assertEqual(fc.problems(fc.parse(done["text"])), [])
 
     def test_the_password_hash_is_glibcs_sha512_crypt(self):
         # Made with OpenSSL 3.5.5 (openssl passwd -6); the first is the example in Ulrich Drepper's specification.

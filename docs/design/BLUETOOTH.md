@@ -130,7 +130,8 @@ The key is 32 random bytes, made on the Pi the first time Bluetooth is switched 
 server (1.8.0), made from a pairing code.
 - **How it reaches the app:** over the display server, only in answer to the app's pairing request (the
   operation `bluetooth` with `pair`). It is never sent over Bluetooth, and never in a state.
-- **Or from a pairing code (1.8.0):** 16 random bytes, made by the app (or by the Pi's setup), written
+- **Or from a pairing code (1.8.0):** 16 random bytes, made by the app (or by the Pi's setup, or since 1.9.1 by the setup page on slot17.cloud,
+  in the browser with its own random source, `crypto.getRandomValues`), written
   as 26 characters of Crockford's base32 (no I, L, O or U; typed O counts as 0, I and L as 1) and one check
   character, `SHA-256("slot17-bluetooth-code-check-v1" + bytes)[0] >> 3`, in groups of four. The key is
   `SHA-256("slot17-bluetooth-code-v1" + bytes)`. The person carries the code over: `slot17.txt` on the image

@@ -29,8 +29,10 @@ NAME = "slot17.rpi-imager-manifest"
 ICON = "https://slot17.cloud/img/icon-192.png"
 WEBSITE = "https://slot17.cloud"
 INIT_FORMATS = ("", "none", "systemd", "cloudinit", "cloudinit-rpi", "rpi-preseed")
-# Raspberry Pi's own entry for the Pi 5 in Imager's list (os_list_imagingutility_v4.json, December 2026), so
-# Imager's first step offers it; Slot17's Pi is a Raspberry Pi 5.
+# Raspberry Pi's own entries for the Pi 5 and the Pi 4 in Imager's list (os_list_imagingutility_v4.json, December
+# 2026), so Imager's first step offers them. Slot17's Pi is a Raspberry Pi 5; a Pi 4 runs the same 64-bit image
+# (Raspberry Pi OS Lite boots on both) and is slower, so its first start's full checks, the real-time ones among them,
+# decide on the Pi itself whether it keeps up (deploy/setup-car.sh; since 1.9.1).
 PI5 = {
     "name": "Raspberry Pi 5",
     "tags": ["pi5-64bit", "pi5-32bit"],
@@ -40,6 +42,16 @@ PI5 = {
     "capabilities": [],
     "default": True,
 }
+PI4 = {
+    "name": "Raspberry Pi 4",
+    "tags": ["pi4-64bit", "pi4-32bit"],
+    "default": False,
+    "icon": "https://downloads.raspberrypi.com/imager/icons/RPi_4.png",
+    "description": "Raspberry Pi 4 Model B, 400, and Compute Module 4 / 4S",
+    "matching_type": "inclusive",
+    "capabilities": [],
+}
+DEVICES = ["pi5-64bit", "pi4-64bit"]
 
 
 def sha256_of(path: Path) -> str:
@@ -78,11 +90,11 @@ def build(image: Path, url: str, date: str | None = None) -> dict:
     if not url.endswith("/" + image.name):
         raise SystemExit(f"the address must end with the image's own name, {image.name}")
     manifest = {
-        "imager": {"devices": [PI5]},
+        "imager": {"devices": [PI5, PI4]},
         "os_list": [{
             "name": f"Slot17 {version}",
             "description": "Raspberry Pi OS Lite (64-bit) with Slot17 ready to set up at its first start. "
-                           "For the Pi, a Raspberry Pi 5.",
+                           "For a Raspberry Pi 5 or 4.",
             "icon": ICON,
             "url": url,
             "extract_size": int(notes["image extract size"]),
@@ -91,7 +103,7 @@ def build(image: Path, url: str, date: str | None = None) -> dict:
             "image_download_sha256": download_sha,
             "release_date": date or dt.date.today().isoformat(),
             "init_format": "cloudinit-rpi",
-            "devices": ["pi5-64bit"],
+            "devices": list(DEVICES),
             "website": WEBSITE,
         }],
     }

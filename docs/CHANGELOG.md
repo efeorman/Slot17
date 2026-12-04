@@ -2,6 +2,30 @@
 
 What changed, why, and what was tried and left out. Newest first. Figures come from our own car, receiver and drives; yours will differ.
 
+## 1.9.1: the setup page makes the pairing code, and the image is for a Raspberry Pi 4 too (4 December 2026)
+
+Why: without a server, the setup page asked for a pairing code from the app, so the app had to be installed and
+opened before the card could be written. And Raspberry Pi Imager listed Slot17 for a Raspberry Pi 5 only, while a
+user asked for a Pi 4: the guides and the parts page already allowed one, and `setup.sh car` already ran on it.
+
+- **The setup page makes the pairing code.** With **Bluetooth only, no server**, it makes the code at once in the
+  browser, from 16 bytes of the browser's own random source (`crypto.getRandomValues`), exactly as the apps and the
+  Pi's setup make one: the same 27 characters with a check character, in groups of four. It goes into
+  `slot17.txt`, and the page shows it, with **Copy**, where it is made and again on the last step, with where it goes
+  in the app: **Code from the car computer**, then **Use the code**. A code from the app can still be typed in
+  instead. Like everything on that page, the code is never sent or stored. `scripts/test_setup_page.py` checks that
+  the page writes the same code as `p0/bluetooth_frames.py` for the same bytes (the shared examples the apps' tests
+  use included), and that each new code is one the Pi accepts.
+- **A Raspberry Pi 4 in Imager's list.** The image is Raspberry Pi OS Lite (64-bit), which starts on a Pi 4 as on
+  a Pi 5, and nothing in it is particular to the Pi 5. `slot17.rpi-imager-manifest` now names the Raspberry Pi 4
+  too, with Raspberry Pi's own entry for it, so Imager offers Slot17 when you choose a Pi 4. The Pi 4 is slower:
+  its first start runs the full checks on the Pi itself, the real-time ones included, before it opens the receiver,
+  and installs Slot17 only if they pass. The setup page, the README, BUILD and the FAQ say Pi 5 or 4.
+- **Quoted as the apps show it.** 1.9.0's rename had also changed two of the apps' own words in the README: the
+  field **Code from the car computer** and the message **A different car computer answered**. Both are back as the
+  apps show them.
+- Detection, the receivers, the apps and updates are unchanged.
+
 ## 1.9.0: the ready-made image sets itself up, Raspberry Pi Imager lists Slot17, and a setup page makes slot17.txt (4 December 2026)
 
 Why: the ready-made image could wait forever without a word. Raspberry Pi Imager 2 offers its settings (username,

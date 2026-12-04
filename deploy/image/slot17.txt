@@ -37,8 +37,9 @@ car_key=
 # yes or no, and the name phones show (up to 20 letters, digits, spaces, . - _).
 bluetooth=yes
 bluetooth_name=Slot17
-# Without a server: the pairing code the app makes under Settings, Bluetooth to the car computer, Without a
-# server, Make a pairing code (27 characters, like ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-234). It is removed from this card once
+# Without a server: a pairing code from https://slot17.cloud/setup/ (which then shows it to type into the app),
+# or the one the app makes under Settings, Bluetooth to the car computer, Without a server, Make a pairing code
+# (27 characters, like ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-234). It is removed from this card once
 # it is saved on the Pi. With a server, leave it empty.
 bluetooth_code=
 #

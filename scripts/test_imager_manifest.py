@@ -44,8 +44,20 @@ class Manifest(unittest.TestCase):
         self.assertEqual(e["image_download_size"], self.image.stat().st_size)
         self.assertEqual(e["image_download_sha256"], hashlib.sha256(self.image.read_bytes()).hexdigest())
         self.assertEqual(e["init_format"], "cloudinit-rpi", "Imager offers its settings, applied by cloud-init")
-        self.assertEqual(e["devices"], ["pi5-64bit"])
-        self.assertEqual(m["imager"]["devices"][0]["name"], "Raspberry Pi 5")
+        self.assertEqual(e["devices"], ["pi5-64bit", "pi4-64bit"])
+        self.assertEqual([d["name"] for d in m["imager"]["devices"]], ["Raspberry Pi 5", "Raspberry Pi 4"])
+        self.assertEqual([d["name"] for d in m["imager"]["devices"] if d.get("default")], ["Raspberry Pi 5"])
+
+    def test_imager_offers_it_for_a_pi_5_and_a_pi_4_only(self):
+        # Imager shows an image for a board when one of the board's tags is in the image's devices
+        # (exclusive boards: only then). Not for a Pi 3 or a Zero 2 W, which are too slow for the detector.
+        m = im.build(self.image, URL, "2026-12-03")
+        boards = {d["name"]: d["tags"] for d in m["imager"]["devices"]}
+        listed = set(m["os_list"][0]["devices"])
+        self.assertTrue(listed & set(boards["Raspberry Pi 5"]))
+        self.assertTrue(listed & set(boards["Raspberry Pi 4"]))
+        self.assertFalse(listed & {"pi3-64bit", "pi3-32bit", "pi2-32bit", "pi1-32bit", "pi0-64bit", "pi0-32bit"})
+        self.assertTrue(all(t.endswith("-64bit") for t in listed), "the image is 64-bit only")
 
     def test_imagers_own_schema_accepts_it(self):
         try:
@@ -86,7 +98,7 @@ class Manifest(unittest.TestCase):
         good = im.build(self.image, URL, "2026-12-03")
         for change in ({"extract_sha256": "abc"}, {"image_download_size": "12"}, {"url": "http://x/y.img.xz"},
                        {"init_format": "firstrun"}, {"release_date": "3 Dec"}, {"devices": []},
-                       {"devices": ["pi4-64bit"]}, {"extract_size": 1}):
+                       {"devices": ["pi3-64bit"]}, {"extract_size": 1}):
             with self.subTest(change=change):
                 bad = json.loads(json.dumps(good))
                 bad["os_list"][0].update(change)
