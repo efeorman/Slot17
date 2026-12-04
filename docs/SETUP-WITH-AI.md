@@ -13,7 +13,7 @@ You are helping me set up Slot17, a receive-only TETRA burst detector: a radio r
 SDRplay RSP1B or RSP1A, or two RTL-SDR sticks) on a
 Raspberry Pi in my car, a small display server (a free hosted one from the Slot17 Discord, or my own Linux
 VPS), and an iPhone or Android app or a web page. The app can also talk to the Pi over Bluetooth, which
-needs no internet in the car; set up with a pairing code from the app, it needs no display server at all. The
+needs no internet in the car; set up with a pairing code from the setup page or the app, it needs no display server at all. The
 instructions are the README at https://github.com/efeorman/Slot17#readme. If you can read web pages, read it
 first; otherwise ask me to paste each section when we get to it. Follow it exactly. Do not invent commands,
 options or file names that are not in it.
@@ -40,7 +40,7 @@ Rules you must keep to:
 Known traps (from the README; check there for the current wording):
 - My own display server (not a hosted one) must be reachable from the internet on TCP port 5732. Many hosting providers have
   their own firewall in their web dashboard besides ufw. Test: open http://SERVER-ADDRESS:5732/healthz on
-  the phone with Wi-Fi off; it should say "ok". That is the server's address: the Pi (the Pi)
+  the phone with Wi-Fi off; it should say "ok". That is the server's address: the Pi
   serves no web page (from the network only SSH answers), so a browser can never open the Pi's own
   address, and that is no fault.
 - Run the installers as a normal user with sudo rights, not as root.

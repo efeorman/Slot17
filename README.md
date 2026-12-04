@@ -114,7 +114,17 @@ Not used to Linux? [SETUP-WITH-AI.md](docs/SETUP-WITH-AI.md) has a prompt for an
 
 **Who makes your login.** Imager, if you set a username and password there; otherwise the Pi, from `username` and `password` in `slot17.txt`. Either way it is the account you log in with over SSH, and an account that already exists is never changed: a password in `slot17.txt` is then ignored and removed. There is no default password. With neither, the card installs nothing and says so in `slot17-setup.log`; add the two lines, then cut the power and plug it back in.
 
-Then go on to [step 4](#step-4-install-the-app). [BUILD.md](docs/BUILD.md) walks through the whole build, hardware included.
+**What the first start sets up.** Everything on the Pi that the setup in step 3 does with its recommended answers: the detector, which from then on starts by itself at every power-up (at once, if the receiver is plugged in); the link to your server, if `slot17.txt` has one; Bluetooth to the app (on, unless `bluetooth=no`); updates by themselves; the receiver's driver (an SDRplay's only with `sdrplay_licence=accepted`); and logs that survive power cuts. The display server is not on the Pi: that is [step 2](#step-2-set-up-the-display-server), or none with Bluetooth. Left for later, each with one command on the Pi: [a 4G stick](#optional-a-4g-stick-instead-of-the-hotspot), [a screen on the Pi](#optional-a-screen-on-the-pi), Pushover notifications (`bash ~/Slot17/setup.sh car` asks), and calibrating the receiver.
+
+<a id="calibrating-the-receiver"></a>
+**Calibrating the receiver.** The first start doesn't calibrate. Slot17 runs without it, with no frequency correction (0 ppm); calibrating once, with the antenna connected, measures how far your receiver's frequency is off. The detector has already opened the receiver in this power-up, and a second opening can make it stop responding, so stop the detector, calibrate, then cut the power and plug it back in; the detector starts with the correction. If the receiver stopped answering, that power cut fixes it too.
+
+```bash
+sudo systemctl stop tetra-detector.service
+bash ~/Slot17/setup.sh car --calibrate --no-start
+```
+
+Then go on to [step 4](#step-4-install-the-app); the optional parts of [step 3](#step-3-set-up-the-pi) apply to the image too. [BUILD.md](docs/BUILD.md) walks through the whole build, hardware included.
 
 **Writing to an NVMe SSD or a card:** Imager writes to storage connected to your computer. Connect an NVMe SSD with a USB enclosure for NVMe drives before it goes into the Pi's case, and a microSD card with a card reader. Writing erases the drive, so check its name and size in Imager.
 
@@ -377,7 +387,7 @@ The app's **Pi** screen can stop the detector, power off the Pi, run its setup c
 
 ## Updating
 
-Run the same line as in step 2 or 3 again. It downloads the latest release and keeps your keys, settings, calibration and recordings. A hosted server from us is updated by us; you don't have to do anything for it.
+With the ready-made image, or if you said yes to it in the setup, the Pi updates itself: see [Updates by themselves](#updates-by-themselves). By hand: run the same line as in step 2 or 3 again. It downloads the latest release and keeps your keys, settings, calibration and recordings. A hosted server from us is updated by us; you don't have to do anything for it.
 
 On the Pi, stop the detector first:
 
@@ -398,7 +408,7 @@ To update the iPhone app, download the new **Slot17.ipa** and install it the sam
 From 1.3.1 the Pi can install new versions by itself, at its next start, so you don't have to connect to it. The setup asks (say yes, the default) and then puts the Slot17 team's public key on the Pi (`deploy/slot17-release-key.pub` becomes `~/.config/slot17-release-key.pub`). The Pi then takes only software signed with the team's key.
 
 - **Where it comes from:** each release on GitHub carries the signed update (`slot17-update.json` and `slot17-update.tar.gz`). A server set up with 1.3.1 or later copies it into its `release/` folder (`"release_updates": true` in its `config.json`; set it to `false` to stop that), and so does a hosted server. An older server you set up yourself needs that line added.
-- **How it works:** the Pi asks the server for it at each start (if it already has a network) and a few times during a drive. It checks the signature, tests the complete new software in a copy, and only then replaces the files, before the receiver is opened.
+- **How it works:** the Pi asks the server for it (without a server, the newest release on GitHub) at each start (if it already has a network) and a few times during a drive. It checks the signature, tests the complete new software in a copy, and only then replaces the files, before the receiver is opened.
 - **What it protects against:** the server holds no signing key, so neither the server nor anyone on the network can supply software. An older release is refused. A release that fails its tests is rejected and the installed software stays. A power cut during the replacement is finished at the next start.
 - **What it replaces:** `p0/`, `tests/` and `display/display_publisher.py`. Never your calibration or channel files, and never the service files.
 - **Where you see it:** the app's Pi screen shows the installed version, and the Live Activity says "Updated to …" for a few minutes after an update, or that one failed.
@@ -449,19 +459,19 @@ Environment=SLOT17_CHECK_THREADS=2
 | The app says **No data from the car** | Is the hotspot on, and did the Pi join it? With your own server: is port 5732 open? With a hosted one, `/server info` in the Discord says when the Pi last sent something. On the Pi, `bash ~/Slot17/setup.sh car --check` shows what is set up. With Bluetooth set up and the phone in the car, the app shows the Pi **Over Bluetooth** even then |
 | The phone can't open the private link | A hosted server: check `/server info` in the Discord. Your own server: its port 5732 isn't reachable from the internet. Open it in your hosting provider's firewall, and check the address with `bash ~/Slot17/setup.sh server --show` |
 | **Receiver input very low** | The receiver hears almost nothing. Check that the antenna is screwed in. A quiet place can also cause it, and indoors this message is normal |
-| The detector didn't start | Read why with `journalctl -u tetra-detector.service -n 40 --no-pager`. **Don't keep restarting it**: if the Airspy stopped responding, unplug it, plug it back in, and power-cycle the computer |
+| The detector didn't start | Read why with `journalctl -u tetra-detector.service -n 40 --no-pager`. **Don't keep restarting it**: if the Airspy stopped responding, unplug it, plug it back in, and cut the Pi's power and plug it back in |
 | The 4G stick's light is red, or the app has no data while the stick is in | The stick has no mobile connection. Slot17 asks it to reconnect every 30 seconds and says what the stick reported: `journalctl -u slot17-modem.service -b \| grep modem:`. If the light stays red for minutes with good coverage, pull the stick out and put it back; with a hotspot switched on, the Pi uses that meanwhile |
 | The app feels slow, or you want to know which network the Pi is on | Open the app's **Pi** screen, card **Connection**: the phone's round trip to the server, the network the Pi uses (4G stick, hotspot or cable) and its upload times over the last minute, and for the stick its signal (RSRP; from -90 dBm is good, under -105 weak), quality, its own ping to the server and whether data roaming is on. Needs Pi software 1.2.1 and app 1.4.9 or later |
 | **Undervoltage** or **throttling** warnings | The power supply or cooling is too weak. Check on the Pi, with the engine running: `vcgencmd get_throttled` (`0x0` is fine; `0x1` is undervoltage now, `0x4` throttled now, `0x8` too hot now; the same with `0x10000`, `0x40000`, `0x80000` means since power-up), `vcgencmd measure_temp`, and on a Pi 5 `vcgencmd pmic_read_adc EXT5V_V` (about 5.1 V is good, under 4.8 V is too low). Put the Pi on the charger's main port with nothing else on that charger; if it still says undervoltage, use a 12 V to 5 V 5 A converter (see [What you need](#what-you-need)). For heat: a case with a fan, out of the sun |
 | No sound on the iPhone | Open the app again, because iOS needs that to start the sound. Check the volume and **Settings > Sound** in the app. The app's Logs screen says why each alert did or didn't make a sound |
-| Calibration found no carriers | Your country may not use 390–395 MHz for the base stations, or the antenna isn't connected. Slot17 still runs, without a frequency correction (0 ppm). Connect the antenna and calibrate again: `bash ~/Slot17/setup.sh car --calibrate --no-start` with the detector stopped, at the start of a power-up |
+| Calibration found no carriers | Your country may not use 390–395 MHz for the base stations, or the antenna isn't connected. Slot17 still runs, without a frequency correction (0 ppm). Connect the antenna and calibrate again, as in [Calibrating the receiver](#calibrating-the-receiver) |
 | The storage is full | Old recordings are never deleted automatically. Below 5 GB free the Pi stops recording and writes much less to its log (from 1.8.2), so it keeps detecting, but delete old folders in `~/Slot17/captures/` |
 | Bluetooth: **A different car computer answered**, or it never connects | Settings, Bluetooth to the car computer, **Set up again**, with the Pi on and nearby. On the Pi, `bash ~/Slot17/setup.sh doctor` has a Bluetooth line. On Android, allow **Nearby devices** for Slot17, and switch Location on while setting up |
 | Bluetooth: the phone asks to **pair**, or to confirm a code, at every connection | On the Pi, with the detector stopped (`sudo systemctl stop tetra-detector.service`), run `bash ~/Slot17/setup.sh car --bluetooth --no-calibrate --no-start` once (since 1.5.1 it stops the Pi from asking phones to pair), then forget the Pi in the phone's own Bluetooth settings. The app's Bluetooth card says when this is still needed |
 
 ## Reading a session
 
-Each detector run gets a folder in `~/Slot17/captures/`. **The folder name uses the clock from before the Pi had internet, so it's often wrong.** The Pi has no battery-backed clock, so use `corrected_start_utc` in `session-time.json` instead. That file is written once the clock was set from the network during the drive. Without it, for example on a drive with no internet, the exact start isn't known: order events by their seconds since the start.
+Each detector run gets a folder in `~/Slot17/captures/`. **The folder name uses the clock from before the Pi had internet, so it's often wrong.** A Raspberry Pi keeps no time without power (unless a Pi 5 has its clock battery), so use `corrected_start_utc` in `session-time.json` instead. That file is written once the clock was set from the network during the drive. Without it, for example on a drive with no internet, the exact start isn't known: order events by their seconds since the start.
 
 | File | What it holds |
 |---|---|
