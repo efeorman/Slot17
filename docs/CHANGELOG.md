@@ -2,6 +2,49 @@
 
 What changed, why, and what was tried and left out. Newest first. Figures come from our own car, receiver and drives; yours will differ.
 
+## 1.9.3: a Raspberry Pi 4 installs, starts and updates; Android app 1.12.1 (4 December 2026)
+
+Why: a user wrote the 1.9.1 image for a Raspberry Pi 4 (4 GB). Its first start stopped five times with "regression
+tests failed". The suite took 243 s the first time (77 s on the development PC) and 597 s after that, and one to
+four tests failed each time. All of them send samples through the live pipeline against the clock:
+`test_bursts_across_both_halves_are_recognised` (an RTL-SDR pair, which this user doesn't have),
+`test_a_stream_and_a_clean_end`, `test_every_burst_is_recognised_exactly_once_at_its_time` and
+`test_a_real_burst_beside_a_broadband_spike_is_inspected_first_and_matched`. The detector gives each window's
+candidates at most 90 % of the window and leaves what it can't finish, so on a slower computer these fail with the
+code right. The image build already left the same eight out under emulation, for that reason.
+
+Two more problems for a slower computer, found while looking:
+- **Every 20th start ran the full suite before the receiver opened.** On a Pi 4 that is 4 to 10 minutes, past
+  the service's 200 s start limit. The killed run recorded nothing, so the next start tried again: from the 20th
+  start on, the detector would never have started.
+- **The updater tests a release in a copy within 70 s.** The copy runs 0.36 of the suite's time (28.1 of 77.1 s
+  here), so about 90 s on that Pi 4. After three starts that ran out of time, a release is refused for good.
+
+What changed:
+- **Real-time checks that are the only failures are a note on the Pi, not an error** (`REALTIME_TESTS` in
+  `p0/preflight.py`). The setup shows it, and the test record is written as for a pass. The code has passed
+  them before its release; `--strict`, used by CI and `audit/publish_release.py`, still counts them. Any other
+  failure stops the install as before. Tried end to end on a copy: a failing real-time test passes with the note
+  and writes the record, the same with `--strict` fails, an ordinary failure fails.
+- **The record says how long the suite took.** A computer that needs over 2 minutes keeps to the smoke test at
+  starts while its code is unchanged; a change still means the full suite.
+- **The updater's copy gets one and a half times what this computer's own last check suggests**, from 70 s up
+  to 300 s, within the service's start limit less 60 s. That limit is now 600 s for new installs (200 s until
+  now); a normal start still takes seconds.
+- **The setup says when the Pi lacked power or ran hot** since power-up (`vcgencmd get_throttled`): a Pi slows
+  itself down then, which would explain the 597 s runs above, two and a half times the first. The doctor's power line names
+  the right supply for a Pi 4 (5.1 V 3 A) and a Pi 5 (5 V 5 A).
+- **Not changed:** the detector, its thresholds and the tests themselves.
+- **Figures:** from the user's log and this PC.
+
+Android app 1.12.1, from the same user's Samsung:
+- **A long value squeezed its label.** In Settings, Bluetooth to the car computer, "On the car computer" stood
+  one letter wide, drawn through "The car computer has not reported its Bluetooth yet". `LabelledRow` was a
+  `Row` that measured the value first at the full width. Now the label gets what it needs, up to 45 % of the row
+  when the value is long, and the value the rest, on the right.
+- **The system's navigation bar stays hidden** under the app's own tabs; a swipe up from the bottom edge shows it
+  for a moment.
+
 ## 1.9.2: the detector learns the receiver's frequency by itself (4 December 2026)
 
 Why: every receiver's frequency is a little off, and a TETRA channel is 25 kHz wide. Until now the error was

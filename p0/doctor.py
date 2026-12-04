@@ -407,7 +407,8 @@ def check_power(p):
     except ValueError:
         return []
     if bits & 0x1:
-        return [("Power", PROBLEM, "undervoltage right now: use a 5 V 5 A charger and a short, thick cable")]
+        supply = "5 V 5 A" if "Raspberry Pi 5" in (p.read(PI_MODEL) or "") else "5.1 V 3 A"
+        return [("Power", PROBLEM, f"undervoltage right now: use a {supply} charger and a short, thick cable")]
     if bits & 0x4:
         return [("Power", PROBLEM, "throttled right now: too hot or too little power")]
     if bits & 0x50000:

@@ -62,9 +62,42 @@ TEST_LIMIT_S = 70.0
 START_LIMIT_S = 80.0        # of the whole `start`, which runs before the detector does
 FETCH_AT_START_S = 6.0      # the phone's hotspot is rarely up this early; the publisher fetches later
 TRIES = 3                   # starts at which checks that ran out of time are tried again
+# A slower computer gets longer for the copy, from how long its own last check took (a Raspberry Pi 4 took 243 s for
+# the suite on 4 December 2026, so about 90 s for the copy: with 70 s it would have refused every release),
+# up to this, and never more than the detector service's start limit leaves.
+MAX_TEST_LIMIT_S = 300.0
+START_RESERVE_S = 60.0      # of that limit, for the fetch, the install, the smoke test and the first window
+SERVICE_FILE = Path("/etc/systemd/system/tetra-detector.service")
 # Problems that say nothing against the release itself: a slow card or a busy start. Until 24 November 2026
 # they rejected the release for good, like a failing test (found in review).
 NOT_ITS_FAULT = ("checks took longer than", "could not test:")
+
+
+def start_budget(path=SERVICE_FILE):
+    """The detector service's TimeoutStartSec, in which this start, the checks and the first window must all fit:
+    200 s in a service installed before 1.9.3, 600 s since. 200 when it can't be read."""
+    try:
+        found = re.search(r"^TimeoutStartSec=(\d+)\s*$", Path(path).read_text(encoding="utf-8"), re.M)
+    except OSError:
+        return 200.0
+    return float(found.group(1)) if found else 200.0
+
+
+def test_limit(record=None, budget=None):
+    """TEST_LIMIT_S, or one and a half times what this computer's own last check suggests the copy takes."""
+    if record is None:
+        try:
+            from preflight import read_record
+            record = read_record()
+        except Exception:                # noqa: BLE001 - no record: the usual limit
+            record = {}
+    try:
+        from preflight import UPDATE_SHARE, full_seconds
+        expected = full_seconds(record) * UPDATE_SHARE
+    except Exception:                    # noqa: BLE001
+        expected = 0.0
+    budget = start_budget() if budget is None else budget
+    return max(TEST_LIMIT_S, min(1.5 * expected, budget - START_RESERVE_S, MAX_TEST_LIMIT_S))
 SOFTWARE_LINE = re.compile(rb'^SOFTWARE\s*=\s*"(\d+)\.(\d+)\.(\d+)"', re.M)
 
 
@@ -516,8 +549,9 @@ class Updater:
             has_route = _default_route()
         if has_route and not self.staged():
             print("update: fetch:", self.fetch(timeout=FETCH_AT_START_S), flush=True)
-        left = START_LIMIT_S - (time.monotonic() - began)
-        result = self.apply(limit=min(TEST_LIMIT_S, max(5.0, left - 5.0)))
+        limit = test_limit()
+        left = limit + (START_LIMIT_S - TEST_LIMIT_S) - (time.monotonic() - began)
+        result = self.apply(limit=min(limit, max(5.0, left - 5.0)))
         if result == "nothing waiting" and self._read("status.json", {}).get("state") not in ("rejected", "error"):
             self.note("checked")
         print("update:", result, flush=True)

@@ -32,7 +32,9 @@ Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
 UMask=0077
 TimeoutStopSec=45
-TimeoutStartSec=200
+# Room for the full suite on a slower computer when its code changed (a Raspberry Pi 4: about 4 minutes) and the
+# updater's longer copy check there; a normal start takes seconds. 200 s until 1.9.3.
+TimeoutStartSec=600
 
 # Uplink RF activity does not identify a vehicle or measure its distance.
 # Tests use saved/synthetic samples and fake receiver/notification transports.

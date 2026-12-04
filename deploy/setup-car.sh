@@ -202,13 +202,29 @@ case "$model" in
 esac
 [ "$mem_mb" -ge 1800 ] || note "under 2 GB of memory. The detector itself uses about 0.6 GB, so this may be tight."
 [ "$free_gb" -ge 32 ] || note "only ${free_gb} GB free. Recordings grow by several GB per hour of driving, and recording pauses below 5 GB."
+# A Pi short of power or too hot slows itself down, and the checks below then take two to three times as long
+# (a Pi 4 on 4 December 2026: 243 s, then 597 s).
+throttled="$(vcgencmd get_throttled 2>/dev/null | sed -n 's/^throttled=\(0x[0-9a-fA-F]*\)$/\1/p' || true)"
+if [ -n "$throttled" ]; then
+    case "$model" in *"Raspberry Pi 5"*) supply="5 V 5 A" ;; *) supply="5.1 V 3 A" ;; esac
+    if (( throttled & 0x10001 )); then
+        note "the Pi has had too little power since power-up (under-voltage), so it runs slower: use a $supply supply and a short, thick cable."
+    elif (( throttled & 0xE000E )); then
+        note "the Pi has run too hot since power-up and slowed itself down: a heatsink or a fan helps."
+    fi
+fi
 
 # --- 3. offline checks --------------------------------------------------------
 step "Running the offline checks"
 echo "  About a minute. These never open the receiver."
 log="$(mktemp)"
 if python3 -B "$PROJECT/p0/preflight.py" --offline --tests >"$log" 2>&1; then
-    ok "$(grep -E '^Ran [0-9]+ tests' "$log" | head -1), all passed"
+    if grep -q '^FAILED' "$log"; then
+        ok "$(grep -E '^Ran [0-9]+ tests' "$log" | head -1), passed apart from real-time checks:"
+    else
+        ok "$(grep -E '^Ran [0-9]+ tests' "$log" | head -1), all passed"
+    fi
+    python3 "$HERE/show_failures.py" --notes "$log" 2>/dev/null | while IFS= read -r line; do note "$line"; done || true
 else
     echo "  What failed:"
     grep -E '^(ERROR|FAIL):|^FAILED|^Ran [0-9]' "$log" | head -20 | sed 's/^/    /' || true

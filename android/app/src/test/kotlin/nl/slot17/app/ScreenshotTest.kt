@@ -1,13 +1,23 @@
 package nl.slot17.app
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.captureToImage
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
 import java.io.File
 import java.time.Duration
+import nl.slot17.app.ui.C
+import nl.slot17.app.ui.Card
+import nl.slot17.app.ui.LabelledRow
 import nl.slot17.app.ui.MainScreen
 import nl.slot17.app.ui.Slot17Theme
 import nl.slot17.core.Sighting
@@ -66,6 +76,27 @@ class ScreenshotTest {
         }
         val files = out.listFiles { f -> f.name.startsWith("android-") }?.size ?: 0
         assertTrue("a picture of every screen", files >= Tab.entries.size)
+    }
+
+    /** 1.12.1: on a user's Samsung "On the car computer" stood one letter wide, drawn through its long value. */
+    @Test
+    fun longValuesBesideTheirLabels() {
+        compose.setContent {
+            Slot17Theme {
+                Column(Modifier.fillMaxSize().background(C.background).padding(16.dp)) {
+                    Card("Bluetooth to the car computer") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            LabelledRow("On the car computer", "The car computer has not reported its Bluetooth yet")
+                            LabelledRow("Name phones show", "Slot17")
+                            LabelledRow("This phone", "Not set up on this phone")
+                            LabelledRow("A label longer than its share of the row, for a short value", "On")
+                            LabelledRow("Server", "https://example.slot17.cloud/v/a-long-private-link-that-wraps-onto-more-lines")
+                        }
+                    }
+                }
+            }
+        }
+        save("long-values")
     }
 
     @Test

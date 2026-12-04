@@ -239,7 +239,7 @@ The C stand-in's checks on the Pi:
 - The whole detector recognised bursts on channels 1, 49, 99, 100, 150 and 198 (both ends of the band, both
   sides of each DC spike, and both sides of the handover) and on no other channel.
 
-**The updater's time.** A signed release is tested in a copy within 70 s on the Pi (`p0/update.py`).
+**The updater's time.** A signed release is tested in a copy within 70 s on the Pi (`p0/update.py`); since 1.9.3 a slower computer gets one and a half times what its own last check suggests, up to 300 s.
 The tests that run the whole detector on stand-in receivers, and the pair's calibration on synthetic captures,
 take seconds each. With them, that copy took 138 s on the development PC, so every release of this branch would
 have run out of time. They run in the full checks only (`FULL_ONLY`). The branch then costs about 1.23 times

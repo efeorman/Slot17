@@ -6,7 +6,7 @@ From a box of parts to a Pi that beeps on the first drive. It takes an evening. 
 
 ## 1. What you need on the table
 
-- Raspberry Pi 5 (we use 8 GB), in a case with cooling. A Raspberry Pi 4 runs the same image; it is slower, and its first start installs Slot17 only if the checks show it keeps up. We use an Argon case with an NVMe slot.
+- Raspberry Pi 5 (we use 8 GB), in a case with cooling. A Raspberry Pi 4 runs the same image; it is slower (its checks take a few minutes, and in busy moments it checks fewer candidates), and wants its own 5.1 V 3 A supply. We use an Argon case with an NVMe slot.
 - Storage: an NVMe SSD in that case, or a good microSD card of 128 GB or more.
 - A receiver and its USB cable: we use an Airspy Mini. An SDRplay RSP1B or RSP1A, or two RTL-SDR sticks, work too.
 - An antenna for 380 to 400 MHz, plus an adapter to SMA (the receiver's screw-on socket) if its plug is different.

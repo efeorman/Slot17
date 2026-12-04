@@ -12,6 +12,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import nl.slot17.app.ui.MainScreen
 import nl.slot17.app.ui.Slot17Theme
 
@@ -52,6 +55,22 @@ class MainActivity : ComponentActivity() {
             if (model.settings.recordLocation) add(Manifest.permission.ACCESS_FINE_LOCATION)
         }.filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
         if (wanted.isNotEmpty() && savedInstanceState == null) ask.launch(wanted.toTypedArray())
+        hideNavigationBar()
+    }
+
+    /** The system's navigation bar (its buttons, or the gesture line) stays out of sight under the app's own tabs; a
+     *  swipe up from the bottom edge shows it for a moment (1.12.1, the operator's wish for a user's Samsung). The
+     *  status bar stays. Android shows the bar again after a dialog or the keyboard, so this runs at every focus. */
+    private fun hideNavigationBar() {
+        WindowCompat.getInsetsController(window, window.decorView).run {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.navigationBars())
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideNavigationBar()
     }
 
     override fun onResume() {

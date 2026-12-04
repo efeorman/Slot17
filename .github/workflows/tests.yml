@@ -34,7 +34,7 @@ jobs:
           # Without the cryptography package the updater's tests would only be skipped.
           SLOT17_REQUIRE_CRYPTOGRAPHY: "1"
         run: |
-          python -B p0/preflight.py --offline --tests 2>&1 | tee preflight.out
+          python -B p0/preflight.py --offline --tests --strict 2>&1 | tee preflight.out
           grep -q '"offline_preflight_pass": true' preflight.out
       - name: Code style and common mistakes
         run: ruff check p0 display deploy tests scripts

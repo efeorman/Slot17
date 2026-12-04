@@ -46,3 +46,6 @@ and the Settings card. Not yet: starting the app when the Pi appears.
 silent. 1.11.0 (Pi 1.6.0): everything over Bluetooth, so the app works where neither the phone nor the
 Pi has internet: the whole state, the Pi screen's actions and the Pi log; an action with no answer over
 Bluetooth within 8 s also goes through the server, and setting up again needs no server once the phone has the key.
+1.12.0: Bluetooth without a server, with a pairing code. 1.12.1: a long value beside a label no longer squeezes the
+label (a user's Samsung showed "On the car computer" one letter wide, drawn through its value), and the system's
+navigation bar stays hidden until a swipe up from the bottom edge.

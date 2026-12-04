@@ -8,7 +8,9 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import subprocess
 import sys
+import time
 import unittest
 
 
@@ -35,6 +37,33 @@ SMOKE_TESTS = (
     "test_health.HealthTests.test_atomic_summary_preserves_previous_on_failed_replace",
 )
 FULL_EVERY = 20
+# A computer whose full suite takes longer than this keeps to the smoke test at the start of a drive while its
+# tree is unchanged. The 20th-start re-run would hold the start for minutes (a Raspberry Pi 4: 4 to 10 minutes,
+# found 4 December 2026), and with a service from before 1.9.3 it ran past the 200 s start limit, so the detector
+# never started again: the killed run recorded nothing, and the next start tried the same. Any change in the tree
+# still means the full suite.
+FULL_AT_START_MAX_S = 120
+# The updater's copy leaves the slowest tests out (SLOT17_UPDATE_TEST): 0.36 of the full suite's time on the
+# development PC (28.1 of 77.1 s, 4 December 2026).
+UPDATE_SHARE = 0.4
+
+# Tests that send samples through the live pipeline against the clock: besides the code, they check that this
+# computer keeps up in real time. The detector gives each window's candidates at most 90 % of the window and leaves
+# what it can't finish (pipeline.py), so on a slower computer these fail with the code right. A Raspberry Pi 4
+# failed one to four of them on 4 December 2026 (243 s for the suite, against 77 s on the development PC), and
+# its install stopped. On the Pi the code has passed every check before its release, so a failure among these
+# only says the computer is slow: a note, not an error. --strict (the release checks and CI) keeps them errors.
+# scripts/build_image.sh leaves the same tests out under emulation (tests/test_preflight_start.py compares).
+REALTIME_TESTS = (
+    "test_own_burst.GeneratedSignal.test_a_real_burst_beside_a_broadband_spike_is_inspected_first_and_matched",
+    "test_overlap.OverlappingWindows.test_every_burst_is_recognised_exactly_once_at_its_time",
+    "test_overlap.OverlappingWindows.test_the_old_windows_lost_the_burst_on_their_edge",
+    "test_update.RealChecks.test_the_real_offline_checks_refuse_a_release_that_breaks_the_detector",
+    "test_update.RealChecks.test_every_test_module_loads_in_the_copy_the_updater_tests",
+    "test_receivers.WholeDetectorOnAnRsp1b.test_bursts_through_the_rsp1b_path_are_recognised",
+    "test_rtlsdr.Threads.test_a_stream_and_a_clean_end",
+    "test_rtlsdr.WholeDetectorOnAnRtlPair.test_bursts_across_both_halves_are_recognised",
+)
 
 
 def state_file():
@@ -91,11 +120,53 @@ def skipped(result):
     return counts
 
 
+def full_seconds(record):
+    """How long the full suite took on this computer, from the last pass's record (an updater copy's run scaled up),
+    or 0 when the record doesn't say (before 1.9.3)."""
+    try:
+        seconds = float(record.get("seconds") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return seconds / UPDATE_SHARE if record.get("update_mode") else seconds
+
+
 def choose_run(record, tree):
-    """'smoke' when this exact tree passed the full suite and fewer than FULL_EVERY - 1 smoke starts followed."""
-    if record.get("fingerprint") == tree and int(record.get("smoke_starts", 0)) < FULL_EVERY - 1:
+    """'smoke' when this exact tree passed the full suite and fewer than FULL_EVERY - 1 smoke starts followed, or
+    always for that tree on a computer whose full suite takes longer than FULL_AT_START_MAX_S."""
+    if record.get("fingerprint") == tree and (int(record.get("smoke_starts", 0)) < FULL_EVERY - 1
+                                               or full_seconds(record) > FULL_AT_START_MAX_S):
         return "smoke"
     return "full"
+
+
+def only_slow(failed, strict=False):
+    """The failed tests to take as this computer being slow: all of them when every one is a real-time check,
+    else none (and none with --strict)."""
+    if strict or not failed or any(t not in REALTIME_TESTS for t in failed):
+        return []
+    return list(failed)
+
+
+def slowed_down():
+    """Why this Raspberry Pi ran slower than it can since power-up (vcgencmd get_throttled), or ''."""
+    try:
+        out = subprocess.run(["vcgencmd", "get_throttled"], capture_output=True, text=True, timeout=2).stdout
+        bits = int(out.strip().split("=")[1], 16)
+    except Exception:                    # noqa: BLE001 - not a Raspberry Pi, or no answer
+        return ""
+    if bits & 0x10001:
+        return "and it had too little power since power-up (under-voltage), which slows it down: give it its own supply"
+    if bits & 0xE000E:
+        return "and it ran too hot since power-up and slowed itself down: a heatsink or a fan helps"
+    return ""
+
+
+def slow_note(failed, why=""):
+    names = ", ".join(t.rsplit(".", 1)[-1] for t in failed)
+    return (f"{len(failed)} real-time check(s) didn't keep up on this computer ({names}). Every other check passed. "
+            f"These need the computer to keep up with the receiver, and they are set for a Raspberry Pi 5; this one is "
+            f"slower{', ' + why if why else ''}. The detector runs, but in busy moments it may check fewer candidates "
+            f"in time.")
 
 
 def main():
@@ -106,6 +177,9 @@ def main():
                     help="run the full suite only if this tree has not passed it (else a short smoke test); "
                          "used at every start of the detector")
     ap.add_argument('--require-idle', action='store_true', help='reject an active receiver before checks; automatic with --tests')
+    ap.add_argument("--strict", action="store_true",
+                    help="real-time checks that fail are errors (the release checks and CI); otherwise a note that "
+                         "this computer is slow, when they are the only failures")
     args = ap.parse_args()
     testing = args.tests or args.tests_if_changed
     root = Path(__file__).resolve().parents[1]
@@ -149,6 +223,7 @@ def main():
         version = None
     run = None
     skips = {}
+    slow = []
     if testing:
         tree = None
         record = {}
@@ -174,14 +249,23 @@ def main():
             if missing or suite.countTestCases() < MIN_TESTS:
                 errors.append(f"regression suite is incomplete: {suite.countTestCases()} tests; missing {missing or 'none'}")
             else:
+                began = time.monotonic()
                 result = unittest.TextTestRunner(verbosity=2).run(suite)
+                seconds = time.monotonic() - began
                 skips = skipped(result)
-                if not result.wasSuccessful():
+                failed = [test.id() for test, _ in result.failures + result.errors]
+                slow = only_slow(failed, args.strict)
+                if slow:
+                    notes.append(slow_note(slow, slowed_down()))
+                if failed and not slow:
                     errors.append("regression tests failed")
                 elif not errors and tree is not None:
-                    write_record({"fingerprint": tree, "smoke_starts": 0, "tests": suite.countTestCases()})
+                    # How long it took tells the next starts and the updater how slow this computer is.
+                    write_record({"fingerprint": tree, "smoke_starts": 0, "tests": suite.countTestCases(),
+                                  "seconds": round(seconds, 1), "update_mode": bool(os.environ.get("SLOT17_UPDATE_TEST")),
+                                  **({"realtime_failed": slow} if slow else {})})
     print(json.dumps({"offline_preflight_pass": not errors, "errors": errors, "notes": notes, "tests_run": run,
-                      "tests_skipped": skips, "software": version, "hardware_tested": False,
+                      "tests_skipped": skips, "realtime_failed": slow, "software": version, "hardware_tested": False,
                       "field_range_tested": False}, indent=2))
     if owner:
         owner.close()

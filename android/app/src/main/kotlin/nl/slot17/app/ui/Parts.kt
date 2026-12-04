@@ -37,7 +37,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import nl.slot17.app.ActionState
@@ -110,9 +113,26 @@ fun Rule() = HorizontalDivider(color = C.line)
 
 @Composable
 fun LabelledRow(name: String, value: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(name, color = C.dim, fontSize = 15.sp, modifier = Modifier.weight(1f, fill = false).padding(end = 12.dp))
-        Text(value, color = C.text, fontSize = 15.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+    // The name gets what it needs, up to 45 % of the row when the value is long; the value gets the rest, on the
+    // right. Until 1.12.1 a Row measured the value first, at the full width, so a long one ("The car computer has
+    // not reported its Bluetooth yet") left the name one letter wide, drawn through the value (a user's
+    // Samsung, 4 December 2026).
+    Layout(content = {
+        Text(name, color = C.dim, fontSize = 15.sp)
+        Text(value, color = C.text, fontSize = 15.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
+    }, modifier = Modifier.fillMaxWidth()) { parts, constraints ->
+        val gap = 12.dp.roundToPx()
+        val nameWants = parts[0].maxIntrinsicWidth(Constraints.Infinity)
+        val valueWants = parts[1].maxIntrinsicWidth(Constraints.Infinity)
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else nameWants + gap + valueWants
+        val room = (width - gap).coerceAtLeast(0)
+        val nameWidth = minOf(nameWants, maxOf((room * 0.45f).toInt(), room - valueWants))
+        val label = parts[0].measure(Constraints(maxWidth = nameWidth))
+        val text = parts[1].measure(Constraints(maxWidth = (room - label.width).coerceAtLeast(0)))
+        layout(width, maxOf(label.height, text.height)) {
+            label.placeRelative(0, 0)
+            text.placeRelative(width - text.width, 0)
+        }
     }
 }
 

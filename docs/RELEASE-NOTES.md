@@ -13,6 +13,8 @@
 
 **First installation:** follow the [README](https://github.com/efeorman/Slot17#readme): the server and the Pi (steps 1 to 3), then the [iPhone](https://github.com/efeorman/Slot17#iphone) or [Android](https://github.com/efeorman/Slot17#android) app. No server? See [Without a server](https://github.com/efeorman/Slot17#without-a-server). The one-line installer always installs the latest release.
 
+**New in 1.9.3:** a Raspberry Pi 4 installs, starts and updates. Its first start stopped when some real-time checks didn't keep up, although nothing was wrong; now the setup says so and installs anyway. A Pi short of power or too hot is named in the setup, since it slows itself down. Android app 1.12.1: the Bluetooth card's texts no longer run through each other, and the navigation bar stays hidden until you swipe up. On a Pi 4 that is stuck at the first start, run the install line over SSH (see the README's troubleshooting).
+
 **New in 1.9.2:** the detector learns your receiver's frequency by itself, from the strong bursts it recognises during a drive, and uses it from the next start, so there is nothing to calibrate anymore. It needs no base stations nearby and no extra step, and the ready-made image gets it too. `bash ~/Slot17/setup.sh doctor` shows what it learned. It comes with the Pi's own update.
 
 **New in 1.9.1:** without a server, the [setup page](https://slot17.cloud/setup/) now makes the pairing code itself, in your browser: it goes into `slot17.txt`, and the page shows it to type into the app under **Code from the car computer**, so you no longer need the app first. Raspberry Pi Imager now offers Slot17 for a Raspberry Pi 4 as well as a Pi 5; a Pi 4 is slower, and its first start installs Slot17 once its checks show it keeps up.

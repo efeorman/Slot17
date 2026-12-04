@@ -446,6 +446,29 @@ class AfterReview(Base):
 
 # Not inside the updater's own test run: that run includes this file, and would start itself again.
 @unittest.skipUnless(Ed25519PrivateKey and not os.environ.get("SLOT17_UPDATE_TEST"), "needs the cryptography package")
+class SlowerComputers(unittest.TestCase):
+    """1.9.3: the copy's time limit follows this computer's own last check (a Raspberry Pi 4: 243 s for the suite)."""
+
+    def test_the_limit(self):
+        self.assertEqual(update.test_limit({}, 200), update.TEST_LIMIT_S)
+        self.assertEqual(update.test_limit({"seconds": 80.0}, 200), update.TEST_LIMIT_S)      # a Pi 5
+        pi4 = {"seconds": 243.0}
+        self.assertAlmostEqual(update.test_limit(pi4, 600), 1.5 * 243.0 * 0.4)
+        self.assertEqual(update.test_limit(pi4, 200), 140.0, "within an older service's 200 s")
+        self.assertEqual(update.test_limit({"seconds": 597.0}, 600), update.MAX_TEST_LIMIT_S)
+        self.assertAlmostEqual(update.test_limit({"seconds": 100.0, "update_mode": True}, 600), 150.0)
+
+    def test_the_service_budget(self):
+        with tempfile.TemporaryDirectory() as d:
+            unit = Path(d) / "tetra-detector.service"
+            self.assertEqual(update.start_budget(unit), 200.0)
+            unit.write_text("[Service]\nTimeoutStopSec=45\nTimeoutStartSec=600\n")
+            self.assertEqual(update.start_budget(unit), 600.0)
+        shipped = Path(__file__).resolve().parents[1] / "deploy" / "tetra-detector.service"
+        if shipped.exists():                # not in the updater's copy
+            self.assertEqual(update.start_budget(shipped), 600.0)
+
+
 class RealChecks(unittest.TestCase):
     def test_the_real_offline_checks_refuse_a_release_that_breaks_the_detector(self):
         repo = Path(__file__).resolve().parents[1]
