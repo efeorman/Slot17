@@ -122,9 +122,7 @@ fi
 
 need_debian
 need_normal_user
-if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then
-    die "the detector is running. Stop it first with: sudo systemctl stop $SERVICE"
-fi
+refuse_if_busy
 
 cat <<EOF
 
@@ -133,7 +131,9 @@ This takes a few minutes. Nothing here opens the receiver unless you ask for --c
 EOF
 
 # --- 1. packages ------------------------------------------------------------
-packages=(python3 python3-numpy python3-scipy python3-psutil python3-cryptography usbutils)
+# python3-dbus and python3-gi are for Bluetooth. Raspberry Pi OS with a desktop has them, Lite (the ready-made
+# image's base) doesn't, and until 1.9.4 nothing installed them: there Bluetooth was skipped as "no adapter found".
+packages=(python3 python3-numpy python3-scipy python3-psutil python3-cryptography python3-dbus python3-gi usbutils)
 apt_install "${packages[@]}"
 # Lets you type "python" instead of "python3". Optional: not every system has it.
 sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python-is-python3 >/dev/null 2>&1 \
@@ -225,6 +225,8 @@ if python3 -B "$PROJECT/p0/preflight.py" --offline --tests >"$log" 2>&1; then
         ok "$(grep -E '^Ran [0-9]+ tests' "$log" | head -1), all passed"
     fi
     python3 "$HERE/show_failures.py" --notes "$log" 2>/dev/null | while IFS= read -r line; do note "$line"; done || true
+elif grep -q -E 'already owns this runtime lock|receiver/supervisor is already running' "$log"; then
+    die "the checks couldn't start: another Slot17 program holds the receiver (the detector starting or running, or the Pi's first start still installing). Stop the detector with: sudo systemctl stop $SERVICE, wait until the first start has finished, then run this again."
 else
     echo "  What failed:"
     grep -E '^(ERROR|FAIL):|^FAILED|^Ran [0-9]' "$log" | head -20 | sed 's/^/    /' || true
@@ -384,9 +386,14 @@ fi
 
 # --- 9. Bluetooth -------------------------------------------------------------
 step "Bluetooth to your phone"
-if [ "$BLUETOOTH" != no ] && ! python3 -B "$PROJECT/p0/bluetooth_link.py" adapter 2>/dev/null | grep -q '"present": true'; then
-    note "no Bluetooth adapter found (or BlueZ isn't running), so this is skipped."
-    BLUETOOTH=none
+if [ "$BLUETOOTH" != no ]; then
+    adapter="$(python3 -B "$PROJECT/p0/bluetooth_link.py" adapter 2>/dev/null || true)"
+    if ! printf '%s' "$adapter" | grep -q '"present": true'; then
+        # Why, when the check itself couldn't look: a missing package, or BlueZ refusing.
+        why="$(printf '%s' "$adapter" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("error") or "")' 2>/dev/null || true)"
+        note "no Bluetooth adapter found (or BlueZ isn't running)${why:+: $why}, so this is skipped."
+        BLUETOOTH=none
+    fi
 fi
 # Without a display server, the app gets the link's key as a pairing code the person carries over (since 27
 # November 2026; before, Bluetooth needed a server to set up). Unattended with neither, there is no way to set a

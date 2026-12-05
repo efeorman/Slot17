@@ -42,7 +42,7 @@ Phones came next: the operator's iPhone with 1.4.0 and 1.5.0, which found the pa
 |---|---|---|
 | Pi | `p0/bluetooth_frames.py` | The wire format: frames, their signature, the match key |
 | | `p0/bluetooth_config.py` | On or off, the name phones show, and the key (`~/.config/slot17-bluetooth.json`, only its owner can read it) |
-| | `p0/bluetooth_bluez.py` | A BLE peripheral through BlueZ's D-Bus API (Linux only; `python3-dbus`, `python3-gi`) |
+| | `p0/bluetooth_bluez.py` | A BLE peripheral through BlueZ's D-Bus API (Linux only; `python3-dbus`, `python3-gi`, which the setup installs since 1.9.4: Raspberry Pi OS Lite lacks them) |
 | | `p0/bluetooth_link.py` | The link's own process: commands from the publisher in, frames out, its state back |
 | | `display/display_publisher.py` | `BluetoothLink` runs that process while Bluetooth is on and feeds it; `run_bluetooth` carries out the app's switch, rename and pairing request |
 | Server | `display/server.py` | Lets the `bluetooth` operation through and keeps the Pi's `bluetooth` block, both checked field by field |

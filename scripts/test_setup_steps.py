@@ -59,7 +59,9 @@ python3() {
         *SLOT17_URL*)                                                     # the display settings writer
             echo "url $SLOT17_URL" >> "$LOG"
             if [ -n "${REAL_PYTHON:-}" ]; then "$REAL_PYTHON" "$@"; fi; return ;;
-        *"bluetooth_link.py adapter"*) [ "${ADAPTER:-1}" = 1 ] && echo '{"present": true}' ;;
+        *"bluetooth_link.py adapter"*)
+            if [ "${ADAPTER:-1}" = 1 ]; then echo '{"present": true}'; elif [ -n "${ADAPTER_JSON:-}" ]; then echo "$ADAPTER_JSON"; fi ;;
+        *'get("error")'*) if [ -n "${REAL_PYTHON:-}" ]; then "$REAL_PYTHON" "$@"; fi; return ;;   # the reason, read from that
         *key_id*) [ "${KEY_HERE:-0}" = 1 ]; return ;;                    # a key already on this Pi?
         *--new-code*) echo "0000-0000-0000-0000-0000-0000-00W" ;;
         *"--code -"*) cat > /dev/null ;;                                  # the code, on stdin
@@ -274,6 +276,78 @@ class BluetoothWithoutAServer(Steps):
         rc, calls, out = self.bluetooth(ADAPTER="0")
         self.assertEqual(rc, 0, out)
         self.assertIn("no Bluetooth adapter", out)
+
+    def test_why_it_couldnt_look_is_said(self):
+        """1.9.4: on Raspberry Pi OS Lite python3-dbus was missing, and the note said only "no adapter found"."""
+        rc, calls, out = self.bluetooth(ADAPTER="0", ADAPTER_JSON='{"present": null, "error": "missing dbus"}',
+                                        REAL_PYTHON=Path(sys.executable).as_posix())
+        self.assertEqual(rc, 0, out)
+        self.assertIn("isn't running): missing dbus, so this is skipped", out)
+
+
+class Packages(unittest.TestCase):
+    def test_bluetooths_python_packages_are_installed_by_the_setup_and_in_the_image(self):
+        """Raspberry Pi OS Lite, the image's base, has neither (its package list of 4 December 2026)."""
+        setup = SETUP.read_text(encoding="utf-8")
+        packages = re.search(r"^packages=\((.*)\)$", setup, re.M).group(1).split()
+        image = (ROOT / "scripts" / "build_image.sh").read_text(encoding="utf-8")
+        line = next(ln for ln in image.splitlines() if ln.startswith("apt-get install"))
+        for name in ("python3-dbus", "python3-gi"):
+            self.assertIn(name, packages)
+            self.assertIn(f" {name} ", line)
+
+
+BUSY_STAND_INS = r'''
+systemctl() {
+    case "$2" in
+        tetra-detector.service) echo "${DETECTOR:-inactive}" ;;
+        slot17-firstboot.service) echo "${FIRSTBOOT:-inactive}" ;;
+    esac
+    return 3                                     # what is-active returns for anything but active
+}
+id() { echo 1000; }
+apt-get() { :; }
+tar() { :; }
+'''
+
+
+@unittest.skipUnless(BASH, "needs bash")
+class NotBesideTheDetector(unittest.TestCase):
+    """A Raspberry Pi 4, 5 December 2026: the install line ran while the detector was starting (`systemctl is-active`
+    says "activating", and `is-active --quiet` is false then), and the setup's checks stopped with "another detector
+    already owns this runtime lock". install.sh's guard and common.sh's refuse_if_busy, run in bash."""
+    def scripts(self):
+        common = (ROOT / "deploy" / "common.sh").read_text(encoding="utf-8")
+        install = (ROOT / "install.sh").read_text(encoding="utf-8")
+        head = install[:install.index('say "Downloading Slot17"')]
+        head = head.replace("set -euo pipefail\n", "set -euo pipefail\n" + BUSY_STAND_INS, 1)
+        return {"common.sh": "set -euo pipefail\n" + common + BUSY_STAND_INS + "refuse_if_busy\necho passed\n",
+                "install.sh": head + "echo passed\n"}
+
+    def run_all(self, **env):
+        out = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in self.scripts().items():
+                script = Path(tmp) / name
+                script.write_text(text, encoding="utf-8", newline="\n")
+                full = {k: v for k, v in os.environ.items() if k != "SLOT17_FIRST_START"}
+                full.update(env)
+                done = subprocess.run([BASH, script.as_posix()], env=full, capture_output=True, text=True, timeout=60)
+                out[name] = (done.returncode, done.stdout + done.stderr)
+        return out
+
+    def test_states(self):
+        for env, said in (({}, "passed"),
+                          ({"DETECTOR": "active"}, "the detector is running"),
+                          ({"DETECTOR": "activating"}, "the detector is starting"),
+                          ({"DETECTOR": "deactivating"}, "the detector is stopping"),
+                          ({"DETECTOR": "failed"}, "passed"),
+                          ({"FIRSTBOOT": "activating"}, "still doing its first start"),
+                          ({"FIRSTBOOT": "activating", "SLOT17_FIRST_START": "1"}, "passed")):
+            for name, (rc, out) in self.run_all(**env).items():
+                with self.subTest(name, **env):
+                    self.assertIn(said, out)
+                    self.assertEqual(rc, 0 if said == "passed" else 1, out)
 
 
 class CalibrationOfItsOwnCapture(Steps):

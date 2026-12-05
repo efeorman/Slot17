@@ -2,12 +2,39 @@
 
 What changed, why, and what was tried and left out. Newest first. Figures come from our own car, receiver and drives; yours will differ.
 
+## 1.9.4: Bluetooth from the ready-made image; no install beside a starting detector (5 December 2026)
+
+Why: the same user's Raspberry Pi 4, now on the 1.9.3 image. Its first start finished "except Bluetooth": "the install
+found no Bluetooth adapter (or BlueZ wasn't running)". The install line, run afterwards, stopped at the checks with
+"another detector already owns this runtime lock", and the doctor said the detector's last start had failed.
+
+- **Bluetooth never came up from the image.** Slot17's Bluetooth needs `python3-dbus` and `python3-gi`. Raspberry Pi
+  OS with a desktop has them; Lite, the image's base, doesn't (its package list of 4 December 2026), and nothing
+  installed them. The adapter check then stopped at the missing module and said "no adapter found". The same on any
+  Lite system set up with the install line. The Pi we develop on had them already, so it never showed. Now the setup
+  installs both, the image has them, and the image build checks that they import. When the adapter check can't look,
+  the setup's note says why (for example "missing dbus").
+- **The setup and the install line ran beside a starting detector.** They asked `systemctl is-active --quiet`, which
+  is true only once the detector runs. While it starts, the state is "activating": the updater's check and the
+  detector's own checks run then, before the receiver opens, and on a slower Pi they take minutes. The setup's checks
+  and the detector's then collide on the receiver lock, and whichever comes second stops. Now "activating" and
+  "deactivating" count too, and so does the image's first start while it installs (its own install excepted, which it
+  marks with `SLOT17_FIRST_START`). If the setup's checks still meet the lock, it says what holds it.
+- **The first start could install beside the detector.** An install that stops after the detector service is in
+  place is tried again at the next power-up, where the detector also starts by itself; one of the two then fails on
+  the lock, which would explain the doctor's failed start. The first start now stops the detector before it installs.
+  If the detector had opened the receiver already, the install doesn't start it again in that power-up (one opening
+  per power-up); it starts by itself at the next.
+- **Not changed:** the detector, its thresholds and its tests. Signed updates never replace `deploy/`, so a Pi set up
+  before gets the new setup by running the install line again. For Bluetooth alone, `sudo apt install python3-dbus
+  python3-gi` is enough, then the Bluetooth setup (README, troubleshooting).
+
 ## 1.9.3: a Raspberry Pi 4 installs, starts and updates; Android app 1.12.1 (4 December 2026)
 
 Why: a user wrote the 1.9.1 image for a Raspberry Pi 4 (4 GB). Its first start stopped five times with "regression
 tests failed". The suite took 243 s the first time (77 s on the development PC) and 597 s after that, and one to
 four tests failed each time. All of them send samples through the live pipeline against the clock:
-`test_bursts_across_both_halves_are_recognised` (an RTL-SDR pair, which this user doesn't have),
+`test_bursts_across_both_halves_are_recognised` (the RTL-SDR pair, through a stand-in),
 `test_a_stream_and_a_clean_end`, `test_every_burst_is_recognised_exactly_once_at_its_time` and
 `test_a_real_burst_beside_a_broadband_spike_is_inspected_first_and_matched`. The detector gives each window's
 candidates at most 90 % of the window and leaves what it can't finish, so on a slower computer these fail with the

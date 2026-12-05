@@ -1,7 +1,7 @@
 """A Bluetooth Low Energy peripheral through BlueZ's D-Bus API: one GATT service and its advertisement.
 
-Linux only. Needs python3-dbus and python3-gi, which Raspberry Pi OS and Debian 13 install by default,
-and no group membership: BlueZ's D-Bus policy lets any user register an application. Only
+Linux only. Needs python3-dbus and python3-gi (Raspberry Pi OS with a desktop has them, Lite doesn't, so the
+setup installs them since 1.9.4), and no group membership: BlueZ's D-Bus policy lets any user register an application. Only
 p0/bluetooth_link.py imports this module; nothing else in Slot17 needs D-Bus.
 
 The API is BlueZ's doc/org.bluez.GattManager.rst, org.bluez.GattCharacteristic.rst and

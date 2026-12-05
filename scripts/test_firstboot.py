@@ -168,9 +168,16 @@ runuser() {
     echo "runuser $*" >> "$T_CALLS"
     case "$*" in *bluetooth_config.py*) echo "{\"key_id\": ${T_BT_KEY_ID:-\"k1\"}}"; return 0 ;; esac
     env | grep -E '^SLOT17_(PI_KEY|BLUETOOTH_CODE|HOTSPOT_PASSWORD)=' | sed 's/^/env /' >> "$T_CALLS"; return "${T_INSTALL_RC:-0}"; }
-lsusb() { return 1; }
+lsusb() { [ -n "${T_LSUSB:-}" ] || return 1; echo "$T_LSUSB"; }
 hostname() { if [ "${1:-}" = -I ]; then echo "${T_IP:-}"; else echo carpi; fi; }
-systemctl() { return 0; }
+systemctl() {
+    case "$1" in
+        is-active) echo "${T_DETECTOR:-inactive}"; [ "${T_DETECTOR:-inactive}" = active ] ;;
+        show) echo "${T_MAINPID:-0}" ;;
+        stop) echo "systemctl $*" >> "$T_CALLS" ;;
+        *) return 0 ;;
+    esac
+}
 sync() { return 0; }
 touch() { if [ "${T_TOUCH_FAILS:-0}" = 1 ]; then return 1; fi; command touch "$@"; }
 python3() {
@@ -317,6 +324,33 @@ class FirstStart(unittest.TestCase):
         self.assertEqual(calls.count("install.sh"), 1)
         self.assertIn("SECRETKEY", (self.t / "boot" / "slot17.txt").read_text())
         self.assertFalse((self.t / "var" / "firstboot-done").exists())
+
+    def test_a_detector_that_started_beside_the_install_is_stopped_first(self):
+        """A Raspberry Pi 4, 5 December 2026: an install run again at a later start, beside the detector the earlier
+        run had already set to start at power-up; the two collided on the receiver lock."""
+        stick = "Bus 001 Device 004: ID 0bda:2838 Realtek Semiconductor Corp. RTL2838 DVB-T"
+        rc, calls = self.run_it(T_LSUSB=stick)
+        self.assertEqual(rc, 0)
+        self.assertNotIn("systemctl stop", calls)
+        install = [ln for ln in calls.splitlines() if "install.sh" in ln][0]
+        self.assertIn("SLOT17_FIRST_START=1", install)
+        self.assertIn("--start", install.split())
+        for state, pid, start in (("activating", "0", "--start"), ("activating", "812", "--no-start"),
+                                  ("active", "812", "--no-start")):
+            with self.subTest(state=state, pid=pid):
+                (self.t / "calls.log").write_text("")
+                for done in ("firstboot-done", "firstboot-installed"):
+                    (self.t / "var" / done).unlink(missing_ok=True)
+                (self.t / "boot" / "slot17.txt").write_text(
+                    "server=https://x.slot17.cloud\ncar_key=SECRETKEY-0123456789abcdefghijklmnop\n", encoding="utf-8")
+                rc, calls = self.run_it(T_LSUSB=stick, T_DETECTOR=state, T_MAINPID=pid)
+                self.assertEqual(rc, 0)
+                lines = calls.splitlines()
+                stop = lines.index("systemctl stop tetra-detector.service")
+                install = next(i for i, ln in enumerate(lines) if "install.sh" in ln)
+                self.assertLess(stop, install)
+                self.assertIn(start, lines[install].split())
+                self.assertIn("stopping it for the install", (self.t / "boot" / "slot17-setup.log").read_text())
 
     def test_a_setup_that_stops_leaves_no_grant_and_no_done(self):
         rc, _ = self.run_it(T_INSTALL_RC="3")

@@ -93,8 +93,26 @@ else
     case "$(printf '%s' "$S17_SDRPLAY_LICENCE" | tr '[:upper:]' '[:lower:]')" in
         accepted|accept|yes) args+=(--accept-sdrplay-licence) ;;
     esac
+    # An earlier start that stopped after the detector service was installed left it on for power-up, so it starts
+    # beside this install, and the two collide on the receiver lock (a Raspberry Pi 4, 5 December 2026). Stop it for
+    # the install. If it had opened the receiver already, the install doesn't start it again (one opening per
+    # power-up); it starts by itself at the next one.
+    opened=no
+    case "$(systemctl is-active tetra-detector.service 2>/dev/null || true)" in
+        active|activating|deactivating|reloading)
+            case "$(systemctl show -p ExecMainPID --value tetra-detector.service 2>/dev/null || true)" in
+                ""|0) ;;
+                *) opened=yes ;;
+            esac
+            echo "the detector started by itself at this power-up; stopping it for the install"
+            systemctl stop tetra-detector.service || true ;;
+    esac
     # Start the detector now only if a receiver is plugged in; it starts at every power-up anyway.
-    if lsusb 2>/dev/null | grep -q -i -E "ID (1d50:60a1|1df7:3050|1df7:3000|0bda:2838|0bda:2832)"; then args+=(--start); else args+=(--no-start); fi
+    if [ "$opened" = no ] && lsusb 2>/dev/null | grep -q -i -E "ID (1d50:60a1|1df7:3050|1df7:3000|0bda:2838|0bda:2832)"; then
+        args+=(--start)
+    else
+        args+=(--no-start)
+    fi
 
     echo "installing Slot17 (about 5 minutes; no internet needed, except for SDRplay's driver)"
     # The installer runs as the normal user and uses sudo for a few steps: allow that for this run only.
@@ -104,7 +122,8 @@ else
     # process list would show them for the whole install (the pairing code: found in review, 27 November 2026;
     # the key went on install.sh's command line until December 2026).
     export SLOT17_PI_KEY="$S17_CAR_KEY" SLOT17_BLUETOOTH_CODE="$S17_BLUETOOTH_CODE"
-    runuser -u "$user" -- env HOME="$home" SLOT17_TARBALL="$OPT/slot17.tar.gz" bash "$OPT/install.sh" "${args[@]}"
+    # SLOT17_FIRST_START: the installer refuses to run beside this first start, except as this first start.
+    runuser -u "$user" -- env HOME="$home" SLOT17_FIRST_START=1 SLOT17_TARBALL="$OPT/slot17.tar.gz" bash "$OPT/install.sh" "${args[@]}"
     rc=$?
     rm -f "$SUDOERS"
     unset S17_CAR_KEY S17_HOTSPOT_PASSWORD S17_BLUETOOTH_CODE SLOT17_PI_KEY SLOT17_BLUETOOTH_CODE
@@ -150,8 +169,8 @@ if ! { mkdir -p "$(dirname "$DONE")" && touch "$DONE"; }; then
     echo "note: the Pi couldn't note that the first start is finished; it checks again at the next start."
 fi
 if [ "$bt_pending" = yes ]; then
-    echo "note: Bluetooth isn't set up: the install found no Bluetooth adapter (or BlueZ wasn't running), so the"
-    echo "      pairing code stays in slot17.txt. To finish it over SSH: sudo systemctl stop tetra-detector.service,"
+    echo "note: Bluetooth isn't set up (the install's Bluetooth step above says why), so the pairing code stays"
+    echo "      in slot17.txt. To finish it over SSH: sudo systemctl stop tetra-detector.service,"
     echo "      then bash ~/Slot17/setup.sh car --bluetooth --no-calibrate --no-start and type the code. Then delete"
     echo "      the bluetooth_code line from slot17.txt."
     echo "== done, except Bluetooth. What the install used is saved on the Pi, and the car key is removed"

@@ -28,9 +28,22 @@ die() { printf '\n\033[31mStopped: %s\033[0m\n' "$*" >&2; exit 1; }
 [ "$(id -u)" != 0 ] || die "run this as your normal user, not as root or with sudo. It asks for your password when it needs it."
 command -v apt-get >/dev/null || die "this installer needs a Debian-based system (Raspberry Pi OS, Debian or Ubuntu)."
 command -v tar >/dev/null || die "the 'tar' command is missing."
-if systemctl is-active --quiet tetra-detector.service 2>/dev/null; then
-    die "the detector is running. Stop it first with: sudo systemctl stop tetra-detector.service"
-fi
+# Nothing installs or runs the checks beside the detector, or beside the image's first start, which installs Slot17
+# by itself: both hold the receiver lock. "activating" counts too: `systemctl is-active --quiet` is true only once the
+# detector runs, and its checks before the receiver opens take minutes on a slower Pi (a Raspberry Pi 4,
+# 5 December 2026: the setup stopped with "another detector already owns this runtime lock").
+# The same as refuse_if_busy in deploy/common.sh, which isn't here yet.
+refuse_if_busy() {
+    case "$(systemctl is-active tetra-detector.service 2>/dev/null || true)" in
+        active|reloading) die "the detector is running. Stop it first with: sudo systemctl stop tetra-detector.service" ;;
+        activating) die "the detector is starting. Stop it first with: sudo systemctl stop tetra-detector.service" ;;
+        deactivating) die "the detector is stopping. Wait a moment, then run this again." ;;
+    esac
+    if [ -z "${SLOT17_FIRST_START:-}" ] && [ "$(systemctl is-active slot17-firstboot.service 2>/dev/null || true)" = activating ]; then
+        die "the Pi is still doing its first start, which installs Slot17 from slot17.txt by itself. Wait until it has finished (tail -f /boot/firmware/slot17-setup.log shows how far it is), then run this again if you still need to."
+    fi
+}
+refuse_if_busy
 
 say "Downloading Slot17"
 work="$(mktemp -d)"
