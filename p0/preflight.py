@@ -45,7 +45,9 @@ FULL_EVERY = 20
 # still means the full suite.
 FULL_AT_START_MAX_S = 120
 # The updater's copy leaves the slowest tests out (SLOT17_UPDATE_TEST): 0.36 of the full suite's time on the
-# development PC (28.1 of 77.1 s, 4 December 2026).
+# development PC (28.1 of 77.1 s, 4 December 2026). By 1.9.11 it had grown to 0.63 (50 of 80 s), because one test
+# ran a whole copy check inside the copy; a Raspberry Pi 5 then ran past the 70 s limit. 1.9.12 leaves that test out
+# of the copy, and audit/publish_release.py refuses a release whose copy takes more than half the full time.
 UPDATE_SHARE = 0.4
 
 # Tests that send samples through the live pipeline against the clock: besides the code, they check that this

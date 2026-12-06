@@ -13,7 +13,9 @@
 
 **First installation:** follow the [README](https://github.com/efeorman/Slot17#readme): the server and the Pi (steps 1 to 3), then the [iPhone](https://github.com/efeorman/Slot17#iphone) or [Android](https://github.com/efeorman/Slot17#android) app. No server? See [Without a server](https://github.com/efeorman/Slot17#without-a-server). The one-line installer always installs the latest release.
 
-**New in 1.9.11:** The Raspberry Pi 4 mode also works on computers with an older numpy, such as Ubuntu 22.04 (1.9.10 was not released for that reason). The rest is as in 1.9.10 below.
+**New in 1.9.12:** A Pi checks each update in a copy before installing it, and 1.9.10 and 1.9.11 made that check twice as long as it should be, so a Raspberry Pi could put the update off at every start. 1.9.12 takes the usual time again; 1.9.10 and 1.9.11 were not released for that reason.
+
+**New in 1.9.11:** The Raspberry Pi 4 mode also works on computers with an older numpy, such as Ubuntu 22.04.
 
 **New in 1.9.10:** When the Pi's check at the start of a drive fails, the app now says so (**Detector stopped by itself: start check failed** and the test), as soon as the Pi has internet. `bash ~/Slot17/setup.sh doctor` names the failed test and why, and support packages include it.
 

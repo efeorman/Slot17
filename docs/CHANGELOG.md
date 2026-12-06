@@ -2,6 +2,20 @@
 
 What changed, why, and what was tried and left out. Newest first. Figures come from our own car, receiver and drives; yours will differ.
 
+## 1.9.12: updates install within their time again (6 December 2026)
+
+Why: our Raspberry Pi 5 put release 1.9.11 off at its start: "checks took longer than 70 s; tried again at the
+next start (1 of 3)". A Pi tests each release in a copy before installing it, and the updater that is installed
+sets the time: 70 s, or one and a half times 0.4 of the last full check. The copy's share had grown from 0.36
+(4 December) to 0.63: one test (`test_update.RealChecks`, the release that breaks the detector) runs a whole copy
+check inside the copy, so the copy did its work about twice, and the Pi 4 mode's tests made that work longer. After
+three starts like that a Pi rejects the release for good, so 1.9.10 and 1.9.11 went to no Pi but ours.
+
+- That test is left out of the updater's copy. The release checks, CI and the Pi's full check at the first start
+  after an install still run it. On the development PC the copy takes 0.37 of the full time again.
+- Before publishing, the release script times the copy against the full checks on the same export and refuses a
+  release whose copy takes more than half.
+
 ## 1.9.11: the Raspberry Pi 4 mode on older numpy (6 December 2026)
 
 Why: the release check of v1.9.10 failed on Ubuntu 22.04. Its numpy (1.21) refuses a float32 view of a slice that

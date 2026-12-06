@@ -607,6 +607,10 @@ class SlowerComputers(unittest.TestCase):
 
 
 class RealChecks(unittest.TestCase):
+    # Not in the updater's own copy (1.9.12): it runs a second whole copy check inside the first, so the copy took
+    # about twice its tests' time, and as the suite grew our Raspberry Pi 5 ran past the 70 s limit at the start of
+    # 6 December 2026 and put release 63 off. The release checks, CI and the full start check still run it.
+    @unittest.skipIf(os.environ.get("SLOT17_UPDATE_TEST"), "a whole copy check inside the copy: in the full checks only")
     def test_the_real_offline_checks_refuse_a_release_that_breaks_the_detector(self):
         repo = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as tmp:
