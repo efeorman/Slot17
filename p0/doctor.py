@@ -24,7 +24,27 @@ import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-HOME = Path.home()
+
+
+def user_home(env=None, euid=None, lookup=None):
+    """The home of whoever ran the check, also under sudo (1.9.13). As root through sudo, Path.home() is /root,
+    and the doctor said that the server, Bluetooth, Pushover, the updates and the receiver were not set up (a
+    Raspberry Pi 4 user, 6 December 2026: "no Airspy" for an RTL-SDR pair). The settings are the sudo user's."""
+    env = os.environ if env is None else env
+    euid = getattr(os, "geteuid", lambda: -1)() if euid is None else euid
+    user = env.get("SUDO_USER")
+    if euid == 0 and user and user != "root":
+        try:
+            if lookup is None:
+                import pwd
+                lookup = pwd.getpwnam
+            return Path(lookup(user).pw_dir)
+        except (ImportError, KeyError, OSError):
+            pass
+    return Path.home()
+
+
+HOME = user_home()
 HEARTBEAT = Path("/run/tetra/watch.heartbeat")
 BLUEZ_MAIN_CONF = Path("/etc/bluetooth/main.conf")
 DISPLAY_CONFIG = HOME / ".config/slot17-display.json"

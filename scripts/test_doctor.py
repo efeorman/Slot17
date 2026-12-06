@@ -354,6 +354,15 @@ class ClosedFolders(unittest.TestCase):
         with mock.patch.object(doctor.Path, "exists", side_effect=OSError(5, "Input/output error")):
             self.assertFalse(doctor.Probe().exists("/somewhere"))
 
+    def test_under_sudo_the_settings_are_the_users_own(self):
+        """1.9.13: under sudo the doctor looked in /root/.config and called a set-up Pi unconfigured."""
+        from types import SimpleNamespace
+        users = {"afterburner27": SimpleNamespace(pw_dir="/home/afterburner27")}.__getitem__
+        self.assertEqual(doctor.user_home({"SUDO_USER": "afterburner27"}, 0, users), Path("/home/afterburner27"))
+        self.assertEqual(doctor.user_home({"SUDO_USER": "afterburner27"}, 1000, users), Path.home(), "not root")
+        self.assertEqual(doctor.user_home({}, 0, users), Path.home(), "root itself")
+        self.assertEqual(doctor.user_home({"SUDO_USER": "gone"}, 0, users), Path.home(), "an unknown user")
+
     def test_that_pi_is_still_taken_for_a_car(self):
         from unittest import mock
 

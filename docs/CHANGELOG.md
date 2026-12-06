@@ -11,6 +11,9 @@ answering. The apps' setup check names the role (`car`) and was not affected.
 
 - A folder on the way that the user may not enter now counts as there, and other errors as not there; the check
   goes on. On that Pi the doctor takes it for a car, as the detector's folder is there.
+- Under sudo the doctor reads the settings of the user who ran sudo. Before, it looked in `/root/.config` and said
+  that the server, Bluetooth, Pushover, signed updates and the receiver were not set up (on that Pi: "no Airspy"
+  for an RTL-SDR pair).
 
 ## 1.9.12: updates install within their time again (6 December 2026)
 
