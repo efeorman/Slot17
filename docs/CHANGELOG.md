@@ -2,6 +2,16 @@
 
 What changed, why, and what was tried and left out. Newest first. Figures come from our own car, receiver and drives; yours will differ.
 
+## 1.9.13: the doctor on a Pi with a folder closed to its user (6 December 2026)
+
+Why: on a Raspberry Pi 4 user's Pi, `bash ~/Slot17/setup.sh doctor` stopped with `PermissionError` on
+`/opt/slot17-display/config.json`. To tell a car from a display server, the doctor looks whether that file is there;
+the folder exists on that Pi and its user may not enter it, and Python's `Path.exists` raises then instead of
+answering. The apps' setup check names the role (`car`) and was not affected.
+
+- A folder on the way that the user may not enter now counts as there, and other errors as not there; the check
+  goes on. On that Pi the doctor takes it for a car, as the detector's folder is there.
+
 ## 1.9.12: updates install within their time again (6 December 2026)
 
 Why: our Raspberry Pi 5 put release 1.9.11 off at its start: "checks took longer than 70 s; tried again at the

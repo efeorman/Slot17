@@ -343,6 +343,28 @@ class DoctorTests(unittest.TestCase):
         self.assertNotIn("x" * 40, out.getvalue(), "no key in what goes to the apps")
 
 
+class ClosedFolders(unittest.TestCase):
+    """1.9.13: a Raspberry Pi 4 user's /opt/slot17-display was closed to their user, Path.exists raised
+    PermissionError, and `setup.sh doctor` stopped with a traceback before saying anything."""
+
+    def test_a_folder_this_user_may_not_enter_counts_as_there(self):
+        from unittest import mock
+        with mock.patch.object(doctor.Path, "exists", side_effect=PermissionError(13, "Permission denied")):
+            self.assertTrue(doctor.Probe().exists(doctor.SERVER_CONFIG))
+        with mock.patch.object(doctor.Path, "exists", side_effect=OSError(5, "Input/output error")):
+            self.assertFalse(doctor.Probe().exists("/somewhere"))
+
+    def test_that_pi_is_still_taken_for_a_car(self):
+        from unittest import mock
+
+        def exists(path, *args, **kw):
+            if str(path) == str(doctor.SERVER_CONFIG):
+                raise PermissionError(13, "Permission denied")
+            return str(path) == str(doctor.HEARTBEAT.parent)
+        with mock.patch.object(doctor.Path, "exists", exists):
+            self.assertEqual(doctor.guess_role(doctor.Probe()), "car")
+
+
 class ReceiverKinds(unittest.TestCase):
     """The receiver line follows the receiver setup chose (p0/receiver.py); the Airspy's is unchanged."""
 

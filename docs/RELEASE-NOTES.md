@@ -13,6 +13,8 @@
 
 **First installation:** follow the [README](https://github.com/efeorman/Slot17#readme): the server and the Pi (steps 1 to 3), then the [iPhone](https://github.com/efeorman/Slot17#iphone) or [Android](https://github.com/efeorman/Slot17#android) app. No server? See [Without a server](https://github.com/efeorman/Slot17#without-a-server). The one-line installer always installs the latest release.
 
+**New in 1.9.13:** `bash ~/Slot17/setup.sh doctor` no longer stops with a `PermissionError` on a Pi where a folder such as `/opt/slot17-display` is closed to your user.
+
 **New in 1.9.12:** A Pi checks each update in a copy before installing it, and 1.9.10 and 1.9.11 made that check twice as long as it should be, so a Raspberry Pi could put the update off at every start. 1.9.12 takes the usual time again; 1.9.10 and 1.9.11 were not released for that reason.
 
 **New in 1.9.11:** The Raspberry Pi 4 mode also works on computers with an older numpy, such as Ubuntu 22.04.

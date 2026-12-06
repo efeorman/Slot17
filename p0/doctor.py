@@ -75,7 +75,15 @@ class Probe:
             return None
 
     def exists(self, path):
-        return Path(path).exists()
+        """Whether it is there. A folder on the way that this user may not enter means yes: the folder is there,
+        and so, as far as can be seen, is what is in it (1.9.13). Before, Path.exists raised there and the whole
+        check stopped: a Raspberry Pi 4 user's /opt/slot17-display, 6 December 2026. Other errors mean no."""
+        try:
+            return Path(path).exists()
+        except PermissionError:
+            return True
+        except OSError:
+            return False
 
     def listdir(self, path):
         try:
