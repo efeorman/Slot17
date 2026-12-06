@@ -89,6 +89,21 @@ final class LiveTileBuilderTests: XCTestCase {
         XCTAssertFalse(LiveTilePolicy.isUrgent(louder, weak))
     }
 
+    func testSoftwareNewsIsShownOnceAlsoAcrossLaunches() {
+        let suite = "slot17.tests.softwareNoteSeen"
+        let store = UserDefaults(suiteName: suite)!
+        store.removePersistentDomain(forName: suite)
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertEqual(SoftwareNoteSeen(store: store).shownAgo("installed 54 ", now: start), 0)
+        XCTAssertEqual(SoftwareNoteSeen(store: store).shownAgo("installed 54 ", now: start.addingTimeInterval(400)), 400,
+                       "a new launch knows it was shown 400 s ago, past its 300 s")
+        XCTAssertEqual(SoftwareNoteSeen(store: store).shownAgo("installed 56 ", now: start.addingTimeInterval(500)), 0,
+                       "the next update is news again")
+        XCTAssertEqual(SoftwareNoteSeen(store: store).shownAgo("installed 56 ", now: start.addingTimeInterval(450)), 0,
+                       "a clock set back never makes it negative")
+        store.removePersistentDomain(forName: suite)
+    }
+
     func testSoftwareNewsIsShownBrieflyAndNeverInsteadOfAFreshBeep() {
         let installed = SoftwareNote.make(UpdateState(state: "installed", commit: "a46b01c9d8e7", seq: 4, detail: ""))
         XCTAssertEqual(installed?.software, .init(text: "Updated to a46b01c", problem: false))

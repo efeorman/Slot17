@@ -31,6 +31,7 @@ import receiver as receivers
 import recording
 import autocal
 import channelize
+import slowmode
 from version import provenance
 from detect import load_downlink_channels, BurstHistory
 
@@ -333,6 +334,17 @@ class Sink:
     def push(self, iq):
         self.ring.push(iq)
 
+    def skip(self, count):
+        """Samples passed over on purpose because this computer fell behind (slowmode.py, the Raspberry Pi 4 mode):
+        a gap like any drop, so no window spans it and every time stays right, but counted apart and not a fault."""
+        stats = self.stats
+        stats.speed_skipped = getattr(stats, "speed_skipped", 0) + count
+        stats.dropped += count
+        gaps = stats.discontinuities
+        if len(gaps) == gaps.maxlen:
+            stats.dropped_retired = max(stats.dropped_retired, gaps[0][1])
+        gaps.append((self.ring.write, int(stats.dropped)))
+
     def lost(self, count):
         """These samples are gone: mark the gap, like any other drop, so no window is treated as continuous
         across it. `count` may be a function, read here, so a block that can't be read can't escape either."""
@@ -484,8 +496,10 @@ def host_faults(host):
 
 
 def faulty_drops(st):
-    """Dropped samples that count as a fault: all of them except those of the start-up grace."""
-    return max(0, int(getattr(st, "dropped", 0) or 0) - int(getattr(st, "startup_dropped", 0) or 0))
+    """Dropped samples that count as a fault: all of them except those of the start-up grace, and those the
+    Raspberry Pi 4 mode passed over on purpose (slowmode.py; none on any other computer)."""
+    return max(0, int(getattr(st, "dropped", 0) or 0) - int(getattr(st, "startup_dropped", 0) or 0)
+               - int(getattr(st, "speed_skipped", 0) or 0))
 
 
 def degraded_reasons(st, recorder, host=None):
@@ -541,6 +555,9 @@ def _recorded_faults(st, recorder, host=None):
     if QUIET_INPUT_WINDOWS and getattr(st, "quiet_windows", 0) >= QUIET_INPUT_WINDOWS:
         reasons.append({"fault": "receiver input very low - antenna connection unverified",
                         "total": int(st.quiet_windows), "steady": True})
+    # The Raspberry Pi 4 mode, once a session analyses less than slowmode.REPORT_BELOW of the time (slowmode.py).
+    if getattr(st, "slow_share", None) is not None:
+        reasons.append({"fault": slowmode.FAULT, "total": int(st.slow_share), "steady": True})
     reasons.extend(host_faults(host))
     return reasons
 
@@ -607,7 +624,33 @@ def build_summary(final, *, stats, ring, ctx, recorder, started_mono,
             "notifications": ctx.notifier.snapshot() if getattr(ctx, "notifier", None) else None,
             "receiver": receiver, "software": provenance(),
             "frequency_correction": frequency_correction(ctx),
-            "host_at_end": diagnostics.host_health() if final else None}
+            "host_at_end": diagnostics.host_health() if final else None,
+            **({"slow_computer": slow_record(ctx, stats)} if getattr(ctx, "slow", None) else {})}
+
+
+def start_slow_mode(ctx, rx, why):
+    """The Raspberry Pi 4 mode's settings for this session (slowmode.py). Never called on any other computer."""
+    print(f"  Raspberry Pi 4 mode ({why}): when this computer falls behind, the detector passes over a "
+          f"stretch and analyses the rest; it says how much of the time it analyses", flush=True)
+    if hasattr(rx, "catch_up_s"):
+        rx.catch_up_s = slowmode.CATCH_UP_S
+    if hasattr(rx, "join_blocks"):
+        rx.join_blocks = slowmode.JOIN_BLOCKS
+    if getattr(ctx, "save_power", False):
+        # 1.9.7: a research record nothing reads, about 1 GB an hour to the card (slowmode.py).
+        ctx.save_power = False
+        print("  Raspberry Pi 4 mode: --save-power is left out; detection doesn't use it", flush=True)
+
+
+def slow_record(ctx, stats):
+    """The Raspberry Pi 4 mode's share of the time analysed (slowmode.py), for the heartbeat and the summary."""
+    status = None
+    if getattr(ctx, "receiver_status", None) is not None:
+        try:
+            status = ctx.receiver_status()
+        except Exception:                     # noqa: BLE001, S110 - a counter must not stop the write
+            status = None
+    return ctx.slow.record(time.monotonic(), stats.windows, stats, status)
 
 
 def write_heartbeat(path, ctx, ring, now_t):
@@ -661,6 +704,8 @@ def write_heartbeat(path, ctx, ring, now_t):
     data['host_health'] = ctx.host_sampler.latest if getattr(ctx, 'host_sampler', None) else None
     data['sample_rate_hz'] = getattr(ctx, 'fs', None)
     data['frequency_correction'] = frequency_correction(ctx)
+    if getattr(ctx, "slow", None):
+        data["slow_computer"] = slow_record(ctx, st)
     data['gain_indices'] = getattr(ctx, 'gain', None)
     # The receiver's own counters (an RSP's overloads, gaps, ...); the Airspy has none, so its heartbeat is unchanged.
     receiver_status = getattr(ctx, "receiver_status", None)
@@ -764,6 +809,8 @@ def _analysis_worker(ring, ctx):
     prior_dropped = 0
     last_report = 0
     max_lag = ring.cap - 2 * want           # stay this far from the write head
+    slow = getattr(ctx, "slow", None)       # the Raspberry Pi 4 mode (slowmode.py); None on any other computer
+    to_iq = slowmode.iq_from_int16 if slow else _iq_from_int16
     while not _stop.is_set():
         w = ring.write
         avail = w - read
@@ -773,7 +820,10 @@ def _analysis_worker(ring, ctx):
         if avail > max_lag:                 # analysis fell behind - skip stale
             skip = avail - max_lag
             read += skip
-            ctx.stats.overflow += 1
+            if slow:
+                slow.overflow += 1
+            else:
+                ctx.stats.overflow += 1
             if getattr(ctx, "history", None):
                 ctx.history = BurstHistory()
         gaps = list(ctx.stats.discontinuities)
@@ -782,7 +832,10 @@ def _analysis_worker(ring, ctx):
         try:
             seg16 = ring.extract(read - lead, want + lead)
         except BufferError:
-            ctx.stats.overflow += 1
+            if slow:
+                slow.overflow += 1
+            else:
+                ctx.stats.overflow += 1
             read = max(read, ring.write - want)
             ctx.history = BurstHistory()
             first = True
@@ -806,7 +859,7 @@ def _analysis_worker(ring, ctx):
             continue
         # ENTRY 47a: one bad window must cost one window, not the whole run.
         try:
-            process_window(_iq_from_int16(seg16), ring, read, ring.write, ctx,
+            process_window(to_iq(seg16), ring, read, ring.write, ctx,
                            t_abs_s=t_abs)
         except Exception as e:                      # noqa: BLE001
             ctx.stats.window_errors += 1
@@ -816,7 +869,7 @@ def _analysis_worker(ring, ctx):
 
         st = ctx.stats
         el = _elapsed(ctx, time.time())
-        if st.dropped and not st._drop_warned:
+        if st.dropped > getattr(st, "speed_skipped", 0) and not st._drop_warned:
             st._drop_warned = True
             if ctx.verbose:
                 print(f"  {dt.datetime.now().strftime('%H:%M:%S')}  WARN host began "
@@ -966,6 +1019,11 @@ def main():
               events=deque(maxlen=256), verbose=True, confirm=not args.no_confirm,
               t_start=time.time(), t_start_mono=time.monotonic(), notifier=None,
               confirm_workers=args.check_threads)
+    # The Raspberry Pi 4 mode (slowmode.py): off on a Raspberry Pi 5 and any other computer unless set.
+    slow_why = slowmode.wanted()
+    ctx.slow = slowmode.Session(slow_why, WINDOW_S) if slow_why else None
+    if ctx.slow:
+        start_slow_mode(ctx, rx, slow_why)
     import pipeline as _pipeline
     print(f"  checking candidates on {_pipeline.confirm_workers(ctx)} thread(s); this computer offers "
           f"{_pipeline.cores()} core(s)" + ("" if args.check_threads else " (chosen automatically)"), flush=True)
@@ -976,7 +1034,10 @@ def main():
                "settings": vars(args), "centre_hz": centre * 1e6, "sample_rate_hz": fs,
                "threshold_db": threshold, "gain": rx.gain_record(), **rx.session_fields(),
                "receiver": {"kind": kind, "name": receivers.name(kind)},
-               "classification": "TETRA physical layer; vehicle identity and distance unknown"}
+               "classification": "TETRA physical layer; vehicle identity and distance unknown",
+               **({"slow_computer": {"why": slow_why, "join_blocks": getattr(rx, "join_blocks", None),
+                                     "grid_frames": slowmode.GRID_FRAMES, "save_power": False}}
+                  if ctx.slow else {})}
     recording.atomic_json(os.path.join(outdir, 'session.json'), session)
 
     def write_summary(final, recorder_drained=None):
@@ -1059,6 +1120,12 @@ def main():
             if now - last_hb >= 1:
                 last_hb = now
                 check_clock_step(ctx)
+                if ctx.slow:
+                    was = getattr(stats, "slow_share", None)
+                    ctx.slow.update(now, stats.windows, stats)
+                    if was is None and getattr(stats, "slow_share", None) is not None:
+                        print(f"  {dt.datetime.now().strftime('%H:%M:%S')}  this computer analyses "
+                              f"{stats.slow_share} % of the time (Raspberry Pi 4 mode)", flush=True)
                 if ctx.notifier:
                     stats.notify_problem = ctx.notifier.problem()
                 try:

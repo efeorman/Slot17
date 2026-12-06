@@ -31,8 +31,10 @@ DISPLAY_CONFIG = HOME / ".config/slot17-display.json"
 PUSHOVER_CONFIG = HOME / ".config/tetra-pushover.json"
 PUSHOVER_SWITCH = HOME / ".config/slot17-notify.json"
 BLUETOOTH_SETTINGS = HOME / ".config/slot17-bluetooth.json"
+PUBLISHER_SERVICE = "tetra-display-publisher.service"     # runs the Bluetooth link, and starts with the detector
 RELEASE_KEY = HOME / ".config/slot17-release-key.pub"
 SERVICE_FILE = Path("/etc/systemd/system/tetra-detector.service")
+BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 SERVER_CONFIG = Path("/opt/slot17-display/config.json")
 KIOSK_UNIT = Path("/etc/systemd/system/slot17-kiosk.service")       # the car computer's own screen
 AIRSPY_USB = "1d50:60a1"
@@ -217,6 +219,34 @@ def check_rtl_pair(p):
     return out
 
 
+# What update.fetch_after_failed_check answered, in words (1.9.10).
+FIX_WORDS = {"staged": "fetched, it installs at the next start",
+             "a release is already waiting": "one is waiting, it installs at the next start",
+             "nothing newer": "none yet: nothing newer than this software",
+             "no network": "not fetched: no network in time",
+             "off": "none: signed updates are off on this Pi"}
+
+
+def start_check_file():
+    """preflight's record of the check at each start (1.9.10)."""
+    return Path(os.environ.get("SLOT17_STATE_DIR") or HOME / ".local" / "state" / "slot17") / "start-check.json"
+
+
+def failed_start_check(p):
+    """Why the detector didn't start at this power-up, when its start check says so (1.9.10), else None. Until then
+    the doctor said only "its last start failed, read the journal"."""
+    rec = _json(p.read(start_check_file()))
+    if not rec or rec.get("passed") is not False or rec.get("boot") != (p.read(BOOT_ID) or "unknown").strip():
+        return None
+    failed = [f for f in (rec.get("failed") or []) if isinstance(f, dict)]
+    what = "; ".join(f"{str(f.get('test', '')).rsplit('.', 1)[-1]}: {f.get('why', '')}" for f in failed[:2]) \
+        or "; ".join(str(e) for e in (rec.get("errors") or [])[:2]) or "no reason recorded"
+    words = f"its start check failed at this power-up: {what}. Until it passes, neither the detector nor the app's link runs"
+    if rec.get("fix"):
+        words += ". A fix: " + FIX_WORDS.get(str(rec["fix"]), str(rec["fix"]))
+    return words
+
+
 def check_service(p):
     _, enabled = p.run("systemctl", "is-enabled", "tetra-detector.service")
     _, active = p.run("systemctl", "is-active", "tetra-detector.service")
@@ -230,9 +260,14 @@ def check_service(p):
     if active == "active":
         out.append(("Detector service", OK, "running"))
     elif active == "activating":
-        out.append(("Detector service", NOTE, "starting: its checks take up to a minute"))
+        why = failed_start_check(p)
+        out.append(("Detector service", PROBLEM, why + "; it is now looking for a network to fetch one") if why else
+                   ("Detector service", NOTE, "starting: its checks take up to a minute, several minutes on a "
+                                              "Raspberry Pi 4 after an update"))
     elif active == "failed":
-        out.append(("Detector service", PROBLEM, "its last start failed. Read why: journalctl -u tetra-detector -n 40 "
+        why = failed_start_check(p)
+        out.append(("Detector service", PROBLEM, why) if why else
+                   ("Detector service", PROBLEM, "its last start failed. Read why: journalctl -u tetra-detector -n 40 "
                                                  "--no-pager. Don't keep restarting it: if the Airspy hangs, remove "
                                                  "power"))
     else:
@@ -334,6 +369,16 @@ def check_bluetooth(p):
     if phones_asked_to_pair(p):
         return [("Bluetooth", NOTE, f"on, shown as {name}, but phones are asked to pair at every connection: "
                                     "run bash setup.sh car --bluetooth once (it switches BlueZ's GATT client off)")]
+    # The link runs in the publisher, which starts with the detector (Requisite=tetra-detector.service) and stays if
+    # the detector stops by itself later. Before that phones find nothing: a Raspberry Pi 4 user on 5 December 2026
+    # paired through bluetoothctl while the detector was still in its start-up checks.
+    _, publisher = p.run("systemctl", "is-active", PUBLISHER_SERVICE)
+    if publisher != "active":
+        _, detector = p.run("systemctl", "is-active", "tetra-detector.service")
+        when = ("once the detector's start-up checks are done" if detector == "activating"
+                else "only while the detector runs: it starts with it")
+        return [("Bluetooth", NOTE, f"on, shown as {name}, but not on the air yet: phones find it {when}. Set it up "
+                                    "in the app, not in the phone's Bluetooth settings")]
     return [("Bluetooth", OK, f"on, shown as {name}")]
 
 
@@ -453,12 +498,43 @@ def check_disk(p):
     return [("Storage", OK, f"{free:.0f} GB free{on}")]
 
 
+def receiver_in_use(beat):
+    """The receiver the detector opened last, as the learned calibration keys it (kind, serials, rate): from its
+    heartbeat's frequency correction. None before the detector has opened one since the computer started."""
+    correction = beat.get("frequency_correction") if isinstance(beat, dict) else None
+    key = correction.get("receiver") if isinstance(correction, dict) else None
+    return key if isinstance(key, dict) else None
+
+
+def slow_computer(beat):
+    """The Raspberry Pi 4 mode (slowmode.py, 1.9.6), from the heartbeat: how much of the time the detector analyses.
+    Nothing when the mode is off, as on a Raspberry Pi 5."""
+    slow = beat.get("slow_computer") if isinstance(beat, dict) else None
+    if not isinstance(slow, dict):
+        return []
+    share = slow.get("share")
+    if not isinstance(share, (int, float)):
+        return [("Speed", NOTE, f"Raspberry Pi 4 mode ({slow.get('why')}): the detector says how much of the time "
+                                "it analyses once it has run a minute")]
+    if share >= 0.95:
+        return [("Speed", OK, f"Raspberry Pi 4 mode: the detector keeps up ({share:.0%} of the time analysed)")]
+    return [("Speed", NOTE, f"Raspberry Pi 4 mode: the detector analyses {share:.0%} of the time with this receiver. "
+                            "When it falls behind it passes over a stretch, and a burst in it is missed; a radio in a "
+                            "call sends one every 57 ms and is still heard. A Raspberry Pi 5 analyses all of it")]
+
+
 def check_settings(p):
     out = []
     # Since 1.9.2 the detector learns the receiver's frequency from the bursts it recognises (autocal.py).
     learned = (_json(p.read(ROOT / "p0/calibration.learned.local.json")) or {}).get("receivers")
     entries = [e for e in (learned.values() if isinstance(learned, dict) else [])
                if isinstance(e, dict) and isinstance(e.get("median_ppm"), (int, float))]
+    # The receiver in use, when the detector has said which (1.9.5): until then the newest entry of any receiver
+    # was shown, and on a Pi 4 that was a value the start-up checks' stand-in sticks had written (6 December 2026).
+    beat = _json(p.read(HEARTBEAT))
+    in_use = receiver_in_use(beat)
+    if in_use is not None:
+        entries = [e for e in entries if e.get("receiver") == in_use]
     if entries:
         e = max(entries, key=lambda x: str(x.get("measured_utc", "")))
         out.append(("Calibration", OK, f"learned by the detector: {e['median_ppm']:+.2f} ppm from "
@@ -475,6 +551,7 @@ def check_settings(p):
         said = f"{ppm:+.2f} ppm, measured {when}" if isinstance(ppm, (int, float)) and when else "no measurement in it"
         out.append(("Calibration", NOTE, f"not learned yet: the detector learns the receiver's frequency by itself "
                                          f"from strong matches during a drive. Until then calibration.json ({said})"))
+    out.extend(slow_computer(beat))
     if not p.exists(PUSHOVER_CONFIG):
         out.append(("Pushover", NOTE, "not set up (optional; the app can show faults itself)"))
     else:

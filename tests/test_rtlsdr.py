@@ -692,6 +692,8 @@ class WholeDetectorOnAnRtlPair(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 patch.object(L, "load", return_value=lib), \
                 patch.object(receiver, "SETTINGS", Path(tmp) / "none.json"), \
+                patch.object(watch.autocal, "PATH", Path(tmp) / "learned.json"), \
+                patch.object(watch.slowmode, "wanted", return_value=None), \
                 patch.object(watch.paths, "ROOT", tmp), patch.object(watch.paths, "CAPTURES", str(Path(tmp) / "captures")), \
                 patch.object(watch.diagnostics, "host_health", return_value={}), \
                 patch.object(watch.signal, "signal"), \
@@ -712,7 +714,21 @@ class WholeDetectorOnAnRtlPair(unittest.TestCase):
         a, b = pair_from_band(band)
         # Device 1 is A (the lower serial), device 0 is B.
         lib.sticks[1]["data"], lib.sticks[0]["data"] = a, b
-        code, session, summary, events, beat, out = self.run_watch(0.12, lib, ("--rtl-gain", "380"))
+        learned = watch.autocal.PATH
+        before = learned.read_bytes() if learned.exists() else None
+        # Low enough for this short session to save what it learned, as a drive would.
+        with patch.object(watch.autocal, "MIN_BURSTS", 3), patch.object(watch.autocal, "MIN_CHANNELS", 1):
+            code, session, summary, events, beat, out = self.run_watch(0.12, lib, ("--rtl-gain", "380"))
+        # The stand-in's bursts teach the real receiver nothing (found 6 December 2026): until 1.9.5 this session
+        # saved its "learned" correction in p0/calibration.learned.local.json, under the key of a real pair whose
+        # serials are 00000001 and 00000002, which the setup itself suggests for two sticks with one serial.
+        self.assertEqual(learned.read_bytes() if learned.exists() else None, before)
+        self.assertTrue(beat["frequency_correction"]["learning"]["saved"], beat["frequency_correction"])
+        # The Raspberry Pi 4 mode off (a Pi 5, any other computer): nothing of it in what the session writes.
+        self.assertNotIn("slow_computer", session)
+        self.assertNotIn("slow_computer", beat)
+        self.assertNotIn("slow_computer", summary)
+        self.assertNotIn("catch_ups", beat["receiver"])
         self.assertEqual(code, 0, out[-2000:])
         self.assertEqual(session["receiver"], {"kind": "rtlsdr2", "name": "RTL-SDR pair"})
         self.assertEqual(session["gain"], {"tuner_gain_db10": 380, "agc": False})

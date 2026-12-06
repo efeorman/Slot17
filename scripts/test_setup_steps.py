@@ -296,6 +296,36 @@ class Packages(unittest.TestCase):
             self.assertIn(name, packages)
             self.assertIn(f" {name} ", line)
 
+    def test_pi_bluetooth_is_in_the_image_and_on_a_raspberry_pi(self):
+        """A Raspberry Pi 4 on 1.9.4 had Bluetooth only after `pi-bluetooth` was installed by hand (5 December 2026).
+        It exists only in Raspberry Pi OS's own archive, so the setup adds it only there; the image always has it."""
+        image = (ROOT / "scripts" / "build_image.sh").read_text(encoding="utf-8")
+        line = next(ln for ln in image.splitlines() if ln.startswith("apt-get install"))
+        self.assertIn(" pi-bluetooth ", line)
+        self.assertIn("if wants_pi_bluetooth; then packages+=(pi-bluetooth); fi", SETUP.read_text(encoding="utf-8"))
+
+    @unittest.skipUnless(BASH, "needs bash")
+    def test_wants_pi_bluetooth(self):
+        common = (ROOT / "deploy" / "common.sh").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "pi").write_bytes(b"Raspberry Pi 4 Model B Rev 1.5\0")
+            (tmp / "pc").write_bytes(b"QEMU Virtual Machine\0")
+            for name, line in (("rpios", "URIs: http://archive.raspberrypi.com/debian/"),
+                               ("bullseye", "deb http://archive.raspberrypi.org/debian/ bullseye main"),
+                               ("debian", "URIs: http://deb.debian.org/debian")):
+                (tmp / name / "sources.list.d").mkdir(parents=True)
+                (tmp / name / "sources.list.d" / "a.sources").write_text(line + "\n", encoding="utf-8")
+            script = tmp / "t.sh"
+            script.write_text("set -euo pipefail\n" + common + 'wants_pi_bluetooth "$1" "$2" && echo yes || echo no\n',
+                              encoding="utf-8", newline="\n")
+            for model, apt, want in (("pi", "rpios", "yes"), ("pi", "bullseye", "yes"), ("pi", "debian", "no"),
+                                     ("pc", "rpios", "no"), ("missing", "rpios", "no"), ("pi", "missing", "no")):
+                with self.subTest(model=model, apt=apt):
+                    done = subprocess.run([BASH, script.as_posix(), (tmp / model).as_posix(), (tmp / apt).as_posix()],
+                                          capture_output=True, text=True, timeout=30)
+                    self.assertEqual(done.stdout.strip(), want, done.stderr)
+
 
 BUSY_STAND_INS = r'''
 systemctl() {

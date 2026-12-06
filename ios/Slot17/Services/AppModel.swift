@@ -704,13 +704,14 @@ final class AppModel: ObservableObject {
             carAge: carAge))
     }
 
-    /// The tile's word about the car computer's software, for a few minutes after its state changes.
+    /// The tile's word about the car computer's software, for a few minutes after its state changes: once per
+    /// state, also when iOS starts the app anew meanwhile (SoftwareNoteSeen, 1.10.1).
     private func softwareNote(_ now: Double) -> LiveTileState.Software? {
         guard !demo, let update = carStateNow?.update, let made = SoftwareNote.make(update) else { return nil }
-        let key = "\(update.state) \(update.seq ?? 0)"
+        let key = "\(update.state) \(update.seq ?? 0) \(update.detail ?? "")"
         if key != softwareKey {
             softwareKey = key
-            softwareSince = now
+            softwareSince = now - SoftwareNoteSeen().shownAgo(key, now: Date())
             let detail = update.detail ?? ""
             note("car software: \(made.software.text)\(detail.isEmpty ? "" : " (\(detail))")")
         }

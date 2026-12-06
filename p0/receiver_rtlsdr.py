@@ -141,6 +141,11 @@ class Receiver:
         self._t_start = None
         self.counters = {"realignments": 0, "alignment_ms": None, "joined_s": 0.0, "backlog_ms": 0.0,
                          "backlog_max_ms": 0.0, "joined_lost_samples": 0}
+        # The Raspberry Pi 4 mode (slowmode.py) sets these: the backlog, in seconds, at which the join passes over
+        # what both sticks have waiting, and (1.9.7) how many blocks it joins at a time. None everywhere else, and
+        # then nothing below differs.
+        self.catch_up_s = None
+        self.join_blocks = None
 
     # --- the session ---------------------------------------------------------------------------------
     def bind(self, sink):
@@ -361,6 +366,18 @@ class Receiver:
             if ready < BATCH_BLOCKS * n_in and wait:
                 self._cond.wait(wait)
                 ready = self._ready()
+            caught = 0
+            if self.catch_up_s and self._started and ready >= self.catch_up_s * self.rate:
+                # This computer has fallen catch_up_s behind the sticks. Pass over the backlog of both at once,
+                # keeping one batch: the stream gets one gap, seconds from the next, instead of each waiting room
+                # overflowing one transfer at a time, which left no window without a gap (a Raspberry Pi 4,
+                # 6 December 2026). Both read positions move alike, so the halves stay aligned.
+                caught = (ready - BATCH_BLOCKS * n_in) // n_in * n_in
+                for st in self.sticks:
+                    st.read += 2 * caught
+                ready -= caught
+                self.counters["catch_ups"] = self.counters.get("catch_ups", 0) + 1
+                self.counters["caught_up_s"] = round(self.counters.get("caught_up_s", 0.0) + caught / self.rate, 3)
             raw = None
             if ready >= BATCH_BLOCKS * n_in and not self._stop.is_set():
                 k = min(ready, MAX_BLOCKS * n_in) // n_in * n_in
@@ -372,6 +389,8 @@ class Receiver:
             # The larger one too: one stick's reader running behind shows here, not in the smaller one.
             self.counters["backlog_max_ms"] = round(max(backlogs) / self.rate * 1000, 1)
             lost = self._newly_lost()
+        if caught > 0:
+            self.sink.skip(caught * OUT_FS // self.rate)
         if lost > 0:
             self.sink.drop(lost)
         if raw is not None:
@@ -383,15 +402,20 @@ class Receiver:
             sat = int(np.count_nonzero(r == 0)) + int(np.count_nonzero(r == 255))
             st.saturated += sat
             st.last_share = sat / len(r)
-        y = self.stitcher.process(C.from_u8(raw[0]), C.from_u8(raw[1]))
-        f = y.view(np.float32)                       # already interleaved I, Q
-        np.clip(f, -32768.0, 32767.0, out=f)
-        np.rint(f, out=f)
-        out = f.astype(np.int16)
+        if self.join_blocks:
+            # The Raspberry Pi 4 mode (slowmode.py, 1.9.7): the same numbers, a few blocks at a time.
+            import slowmode
+            out = slowmode.join_int16(self.stitcher, raw[0], raw[1], self.join_blocks)
+        else:
+            y = self.stitcher.process(C.from_u8(raw[0]), C.from_u8(raw[1]))
+            f = y.view(np.float32)                   # already interleaved I, Q
+            np.clip(f, -32768.0, 32767.0, out=f)
+            np.rint(f, out=f)
+            out = f.astype(np.int16)
         if not self._started:
             self._started = True
             # The join's output is DELAY_S behind the sticks: the session's start moves back by as much (F15).
-            self.sink.first(len(y), C.DELAY_S)
+            self.sink.first(len(out) // 2, C.DELAY_S)
         self.sink.push(out)
         self.counters["joined_s"] = round(self.counters["joined_s"] + len(raw[0]) / 2 / self.rate, 3)
 

@@ -776,6 +776,11 @@ class WaitForTheReceiver(unittest.TestCase):
     """watch.wait_for_receiver: at power-up, until every device the receiver needs is on USB (found in review, 26
     November 2026). It only reads the USB list."""
 
+    def setUp(self):
+        # A whole-detector test run before this one leaves watch's stop flag set, and the wait returns at once:
+        # these tests failed whenever test_rtlsdr ran first (found 6 December 2026).
+        watch._stop.clear()
+
     def test_a_late_second_stick_is_waited_for(self):
         ft = FakeTime()
         seen = iter([1, 1, 1, 2])
@@ -902,6 +907,8 @@ class WholeDetectorOnAnRsp1b(unittest.TestCase):
     def run_watch(self, minutes, lib, extra=()):
         with tempfile.TemporaryDirectory() as tmp, \
                 patch.object(S, "load", return_value=lib), \
+                patch.object(watch.autocal, "PATH", Path(tmp) / "learned.json"), \
+                patch.object(watch.slowmode, "wanted", return_value=None), \
                 patch.object(watch.paths, "ROOT", tmp), patch.object(watch.paths, "CAPTURES", str(Path(tmp) / "captures")), \
                 patch.object(watch.diagnostics, "host_health", return_value={}), \
                 patch.object(watch.signal, "signal"), \

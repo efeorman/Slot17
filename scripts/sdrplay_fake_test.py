@@ -158,6 +158,7 @@ def main(argv=None):
                 check("the stand-in reads the synthetic band", False)
                 return 1
             with patch.object(S, "load", return_value=lib), \
+                    patch.object(watch.autocal, "PATH", Path(tmp) / "learned.json"), \
                     patch.object(watch.paths, "ROOT", tmp), patch.object(watch.paths, "CAPTURES", str(Path(tmp) / "c")), \
                     patch.object(watch.diagnostics, "host_health", return_value={}), \
                     patch.object(sys, "argv", ["watch.py", "--minutes", "0.15", "--no-notify", "--receiver", "rsp1b",

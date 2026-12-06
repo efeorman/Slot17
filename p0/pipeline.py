@@ -321,7 +321,12 @@ def process_window(iq, ring, read_end, w_now, ctx, t_abs_s=0.0):
         st.quiet_windows_max = max(getattr(st, "quiet_windows_max", 0), st.quiet_windows)
     elif sig.get("antenna_suspect") is False:
         st.quiet_windows = 0
-    ch = channelise(iq, float(fs), ctx.centre * 1e6)
+    if getattr(ctx, "slow", None):
+        # The Raspberry Pi 4 mode (slowmode.py, 1.9.7): the same grid bit for bit, a few frames at a time.
+        import slowmode
+        ch = slowmode.channelise(iq, float(fs), ctx.centre * 1e6)
+    else:
+        ch = channelise(iq, float(fs), ctx.centre * 1e6)
     # Energy candidates may contain ONE burst. Only physical-layer recognition
     # can promote these to an alert; frame repetition is supporting metadata.
     hits = detect(ch, threshold_db=ctx.threshold_db, downlink_channels=ctx.dl,

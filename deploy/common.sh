@@ -57,6 +57,15 @@ refuse_if_busy() {
     fi
 }
 
+# pi-bluetooth (bthelper) sets up a Raspberry Pi's own Bluetooth. Raspberry Pi OS with a desktop has it, Lite
+# doesn't, and a Raspberry Pi 4 on 1.9.4 had Bluetooth only after it was installed by hand (5 December 2026). It
+# exists only in Raspberry Pi OS's own archive: so on a Raspberry Pi with that archive. Arguments for the tests.
+wants_pi_bluetooth() {
+    local model="${1:-/proc/device-tree/model}" apt="${2:-/etc/apt}"
+    grep -q -a "Raspberry Pi" "$model" 2>/dev/null || return 1
+    grep -r -q -s -E "archive\.raspberrypi\.(com|org)" "$apt/sources.list" "$apt/sources.list.d"
+}
+
 need_normal_user() {
     [ "$(id -u)" != 0 ] || die "run this as your normal user, not as root or with sudo. It asks for your password when it needs it."
     if ! sudo -n true 2>/dev/null; then

@@ -67,6 +67,31 @@ class ParseTests(unittest.TestCase):
             self.assertEqual(t.read(), [])
 
 
+class StartCheckAndDoctorRows(unittest.TestCase):
+    def test_only_this_power_ups_failed_check_is_a_reason(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "start-check.json"
+            self.assertIsNone(pub.start_check_reason(path, boot="b1"), "no file")
+            path.write_text(json.dumps({"boot": "b1", "passed": False, "failed": [
+                {"test": "test_update.SlowerComputers.test_the_service_budget"}, {"test": "test_x.Y.test_z"}]}))
+            self.assertEqual(pub.start_check_reason(path, boot="b1"), "start check failed: test_the_service_budget (+1)")
+            self.assertIsNone(pub.start_check_reason(path, boot="b2"), "an earlier power-up")
+            path.write_text(json.dumps({"boot": "b1", "passed": False, "errors": ["regression tests failed"]}))
+            self.assertEqual(pub.start_check_reason(path, boot="b1"), "start check failed: regression tests failed")
+            path.write_text(json.dumps({"boot": "b1", "passed": True}))
+            self.assertIsNone(pub.start_check_reason(path, boot="b1"))
+            path.write_text(json.dumps({"boot": "b1", "passed": False, "failed": [{"test": "x." + "t" * 80}]}))
+            self.assertLessEqual(len(pub.start_check_reason(path, boot="b1")), 60)
+
+    def test_past_sixteen_rows_the_fine_ones_go_first(self):
+        rows = [[f"ok {i}", "ok", ""] for i in range(15)] + [["Detector service", "PROBLEM", "x"], ["Storage", "note", "y"]]
+        kept = pub.fit_rows(rows)
+        self.assertEqual(len(kept), 16)
+        self.assertIn(["Detector service", "PROBLEM", "x"], kept)
+        self.assertIn(["Storage", "note", "y"], kept)
+        self.assertEqual(pub.fit_rows(rows[:10]), rows[:10])
+
+
 class PublisherTests(unittest.TestCase):
     def test_second_publisher_including_once_cannot_take_over(self):
         with tempfile.TemporaryDirectory() as d:
@@ -340,6 +365,13 @@ class PublisherTests(unittest.TestCase):
         now += pub.KEEPALIVE_S
         p.step(now_mono=now)
         self.assertEqual(len(calls), before + 1)
+
+    def test_a_detector_that_never_started_says_its_start_check_failed(self):
+        """1.9.10: preflight pushes once through --once when the start check fails; the app shows the reason."""
+        with patch.object(pub, "start_check_reason", return_value="start check failed: test_the_service_budget"):
+            self.pub.step(now_mono=0)
+        self.assertEqual(self.sent[-1]["detector"]["state"], "stopped")
+        self.assertEqual(self.sent[-1]["detector"]["reasons"], ["start check failed: test_the_service_budget"])
 
     def test_a_stopped_detector_is_reported_with_its_reason_and_the_publisher_stays(self):
         """1.6.0: on 23 November the publisher ended 30 s after a receiver stall, and the phone, over Bluetooth,

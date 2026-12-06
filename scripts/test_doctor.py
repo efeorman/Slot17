@@ -162,8 +162,9 @@ class DoctorTests(unittest.TestCase):
         m.files[str(doctor.PUSHOVER_SWITCH)] = json.dumps({"pushover": False})
         self.assertIn("switched off in the app", verdicts(m)[2])
 
-    def bluetooth(self, adapter, on=True, main_conf="[General]\n[GATT]\nClient = false\n"):
-        """A Pi with Bluetooth switched on, whose adapter check answers `adapter`."""
+    def bluetooth(self, adapter, on=True, main_conf="[General]\n[GATT]\nClient = false\n", units=None):
+        """A Pi with Bluetooth switched on, whose adapter check answers `adapter`; `units` gives
+        `systemctl is-active` per unit (active otherwise)."""
         m = Machine()
         m.files[str(doctor.BLUETOOTH_SETTINGS)] = json.dumps({"on": on, "name": "Car 2", "key": "ab" * 32})
         m.files[str(doctor.BLUEZ_MAIN_CONF)] = main_conf
@@ -173,6 +174,9 @@ class DoctorTests(unittest.TestCase):
             if any(str(c).endswith("bluetooth_link.py") for c in cmd):
                 m.commands.append(cmd)
                 return (0 if adapter.get("present") else 1), json.dumps(adapter)
+            if cmd[:2] == ("systemctl", "is-active") and units and cmd[2] in units:
+                m.commands.append(cmd)
+                return 3, units[cmd[2]]
             return plain(*cmd, timeout=timeout)
         m.run = run
         return verdicts(m)
@@ -202,6 +206,31 @@ class DoctorTests(unittest.TestCase):
         self.assertIn("bash setup.sh car --bluetooth", text)
         self.assertEqual(self.bluetooth(working)[1]["Bluetooth"], doctor.OK)
         self.assertEqual(self.bluetooth(working, main_conf=None)[1]["Bluetooth"], doctor.OK)   # unreadable: no guess
+
+    def test_not_on_the_air_until_the_detector_runs(self):
+        """A Raspberry Pi 4, 5 December 2026: paired through bluetoothctl while the detector was still in its
+        start-up checks; the link runs in the publisher, which starts with the detector."""
+        working = {"present": True, "powered": True, "alias": "Car 2"}
+        starting = {"tetra-display-publisher.service": "inactive", "tetra-detector.service": "activating"}
+        status, rows, text = self.bluetooth(working, units=starting)
+        self.assertEqual(rows["Bluetooth"], doctor.NOTE)
+        self.assertIn("not on the air yet", text)
+        self.assertIn("once the detector's start-up checks are done", text)
+        self.assertIn("not in the phone's Bluetooth settings", text)
+        stopped = {"tetra-display-publisher.service": "inactive", "tetra-detector.service": "failed"}
+        status, rows, text = self.bluetooth(working, units=stopped)
+        self.assertEqual(rows["Bluetooth"], doctor.NOTE)
+        self.assertIn("only while the detector runs", text)
+        # a detector that stopped by itself later: the publisher, and so the link, stay
+        later = {"tetra-detector.service": "failed"}
+        self.assertEqual(self.bluetooth(working, units=later)[1]["Bluetooth"], doctor.OK)
+
+    def test_a_starting_detector_says_a_pi_4_takes_minutes(self):
+        m = Machine()
+        m.answers["systemctl is-active"] = (3, "activating")
+        status, rows, text = verdicts(m)
+        self.assertEqual(rows["Detector service"], doctor.NOTE)
+        self.assertIn("several minutes on a Raspberry Pi 4 after an update", text)
 
     def test_bluetooth_switched_off_needs_no_adapter_check(self):
         self.assertEqual(self.bluetooth({"present": False}, on=False)[1]["Bluetooth"], doctor.NOTE)
@@ -265,6 +294,42 @@ class DoctorTests(unittest.TestCase):
             "b": {"median_ppm": 3.84, "bursts": 99, "channels": 6, "measured_utc": "2026-12-05T10:00:00+00:00"}}})
         text = verdicts(m)[2]
         self.assertIn("learned by the detector: +3.84 ppm from 99 bursts on 6 channels, 2026-12-05", text)
+
+    def test_calibration_of_the_receiver_in_use(self):
+        """A Pi 4, 6 December 2026: the doctor said "learned -0.00 ppm" (a stand-in's entry from the start-up
+        checks) while the detector, on two sticks with one serial, said "none yet". The heartbeat names the
+        receiver in use; its own entry is shown, or none."""
+        pair = {"kind": "rtlsdr2", "sample_rate_hz": 6000000, "serials": ["00000001", "00000001"], "stick_ppm": [0, 0]}
+        stand_in = dict(pair, serials=["00000001", "00000002"])
+        learned = {"receivers": {
+            "mine": {"receiver": pair, "median_ppm": 1.5, "bursts": 40, "channels": 3,
+                     "measured_utc": "2026-12-01T10:00:00+00:00"},
+            "test": {"receiver": stand_in, "median_ppm": -0.0, "bursts": 146, "channels": 3,
+                     "measured_utc": "2026-12-06T10:00:00+00:00"}}}
+        m = Machine()
+        m.files[str(doctor.ROOT / "p0/calibration.learned.local.json")] = json.dumps(learned)
+        m.files[str(doctor.HEARTBEAT)] = json.dumps(dict(GOOD_HB, frequency_correction={
+            "ppm": 1.5, "source": "learned", "receiver": pair}))
+        self.assertIn("learned by the detector: +1.50 ppm from 40 bursts on 3 channels, 2026-12-01", verdicts(m)[2])
+        del learned["receivers"]["mine"]
+        m = Machine()
+        del m.files[str(doctor.ROOT / "p0/calibration.local.json")]
+        m.files[str(doctor.ROOT / "p0/calibration.learned.local.json")] = json.dumps(learned)
+        m.files[str(doctor.HEARTBEAT)] = json.dumps(dict(GOOD_HB, frequency_correction={
+            "ppm": 0.0, "source": "none", "receiver": pair}))
+        text = verdicts(m)[2]
+        self.assertIn("not learned yet", text)
+        self.assertNotIn("-0.00", text)
+
+    def test_the_raspberry_pi_4_mode_says_how_much_is_analysed(self):
+        """1.9.6 (slowmode.py): a Pi 4 with the RTL-SDR pair passes over what it can't keep up with."""
+        self.assertNotIn("Speed", verdicts(Machine())[2])                 # mode off, as on a Pi 5: no line
+        for slow, words in (({"why": "Raspberry Pi 4 Model B Rev 1.5", "share": None}, "once it has run a minute"),
+                            ({"why": "x", "share": 0.39}, "the detector analyses 39% of the time"),
+                            ({"why": "x", "share": 0.99}, "keeps up (99% of the time analysed)")):
+            m = Machine()
+            m.files[str(doctor.HEARTBEAT)] = json.dumps(dict(GOOD_HB, slow_computer=slow))
+            self.assertIn(words, verdicts(m)[2])
 
     def test_json_for_the_apps(self):
         out = io.StringIO()

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Offline installation checks. Never opens the SDR, starts a service or sends messages."""
+"""Offline installation checks. Never opens the SDR, starts a service or sends messages. When the check at the
+start of a drive fails, it fetches a signed release for the next start (1.9.9, see update.fetch_after_failed_check)."""
 import argparse
 import ast
 import hashlib
@@ -110,6 +111,61 @@ def write_record(record):
         return False
 
 
+def start_check_file():
+    """This power-up's start check, for the doctor, the app and support packages (1.9.10): next to the record."""
+    return state_file().with_name("start-check.json")
+
+
+def boot_id():
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+    except OSError:
+        return "unknown"
+
+
+def software_version():
+    try:
+        from version import SOFTWARE
+        return SOFTWARE
+    except Exception:                    # noqa: BLE001 - a damaged version.py is the checks' business
+        return None
+
+
+def failures(result):
+    """[{test, why}] of a run: each failed test's id and the last line of its traceback (the assertion)."""
+    out = []
+    for test, trace in (result.failures + result.errors)[:10]:
+        lines = [x.strip() for x in str(trace).splitlines() if x.strip()]
+        out.append({"test": test.id(), "why": (lines[-1] if lines else "")[:160]})
+    return out
+
+
+def write_start_check(record):
+    """Atomically, like the record; a file that can't be written never changes the verdict."""
+    path = start_check_file()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(record), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def report_failure(root, timeout=15):
+    """Push the state once to the display server, so the app shows why the detector didn't start (1.9.10): the
+    publisher itself starts only with the detector. Its --once reads start-check.json for the reason."""
+    publisher = Path(root) / "display" / "display_publisher.py"
+    if not (Path.home() / ".config" / "slot17-display.json").exists() or not publisher.exists():
+        return "no server set up"
+    try:
+        done = subprocess.run([sys.executable, "-B", str(publisher), "--once"], capture_output=True, text=True,
+                              timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"not sent ({type(exc).__name__})"
+    return "sent" if done.returncode == 0 else f"not sent (exit {done.returncode})"
+
+
 def skipped(result):
     """{reason: count} of the tests a run skipped. Printed with the verdict, so a pass with skips says so: on
     25 November 2026 a development computer without the cryptography package passed with all 27 updater tests
@@ -163,10 +219,19 @@ def slowed_down():
 
 def slow_note(failed, why=""):
     names = ", ".join(t.rsplit(".", 1)[-1] for t in failed)
+    try:
+        import slowmode
+        mode = slowmode.wanted()
+    except Exception:                    # noqa: BLE001 - a note must not fail the checks
+        mode = None
+    # The Raspberry Pi 4 mode (1.9.6): on a Pi 4 with the RTL-SDR pair the detector stopped within minutes of every
+    # start, so "may check fewer candidates" understated it (6 December 2026). Without the mode the note is as it was.
+    after = ("In the Raspberry Pi 4 mode the detector keeps running when it falls behind: it passes over a stretch, "
+             "analyses the rest and says how much of the time it analyses (bash setup.sh doctor)." if mode else
+             "The detector runs, but in busy moments it may check fewer candidates in time.")
     return (f"{len(failed)} real-time check(s) didn't keep up on this computer ({names}). Every other check passed. "
             f"These need the computer to keep up with the receiver, and they are set for a Raspberry Pi 5; this one is "
-            f"slower{', ' + why if why else ''}. The detector runs, but in busy moments it may check fewer candidates "
-            f"in time.")
+            f"slower{', ' + why if why else ''}. {after}")
 
 
 def main():
@@ -224,6 +289,7 @@ def main():
     run = None
     skips = {}
     slow = []
+    detail = []
     if testing:
         tree = None
         record = {}
@@ -238,6 +304,7 @@ def main():
             suite = unittest.defaultTestLoader.loadTestsFromNames(SMOKE_TESTS)
             result = unittest.TextTestRunner(verbosity=2).run(suite)
             skips = skipped(result)
+            detail = failures(result)
             if not result.wasSuccessful():
                 errors.append("smoke tests failed")
             elif not errors:
@@ -253,6 +320,7 @@ def main():
                 result = unittest.TextTestRunner(verbosity=2).run(suite)
                 seconds = time.monotonic() - began
                 skips = skipped(result)
+                detail = failures(result)
                 failed = [test.id() for test, _ in result.failures + result.errors]
                 slow = only_slow(failed, args.strict)
                 if slow:
@@ -264,6 +332,32 @@ def main():
                     write_record({"fingerprint": tree, "smoke_starts": 0, "tests": suite.countTestCases(),
                                   "seconds": round(seconds, 1), "update_mode": bool(os.environ.get("SLOT17_UPDATE_TEST")),
                                   **({"realtime_failed": slow} if slow else {})})
+    check = None
+    if args.tests_if_changed:
+        # This power-up's verdict, for the doctor, the app (through the publisher) and support packages (1.9.10).
+        # Before, a failed start check showed only in the journal: on 5 and 6 December 2026 our car went silent
+        # over every network, and only SSH showed why.
+        check = {"boot": boot_id(), "passed": not errors, "run": run, "errors": errors[:5],
+                 "failed": detail[:10] if errors else [], "software": software_version()}
+        write_start_check(check)
+    if errors and args.tests_if_changed and not os.environ.get("SLOT17_UPDATE_TEST"):
+        # This start fails anyway: the time it still has goes to telling the app why and fetching a fix for the
+        # next start (1.9.9, 1.9.10). Only at the start of a drive (--tests-if-changed), never in the updater's
+        # own copy, CI or the release checks.
+        print("update: the start check failed; looking for a network to tell the app and fetch a fix", flush=True)
+        told = []
+
+        def tell_the_app():
+            told.append(report_failure(root))
+            print("update: the app was told:", told[-1], flush=True)
+        try:
+            import update
+            got = update.fetch_after_failed_check(before_fetch=tell_the_app)
+        except Exception as exc:          # noqa: BLE001 - the check's own verdict is what counts
+            got = f"failed ({type(exc).__name__})"
+        print("update: after the failed check:", got, flush=True)
+        notes.append(f"after the failed start check, a fix for the next start: {got}")
+        write_start_check(dict(check, fix=got, app=told[-1] if told else "no network"))
     print(json.dumps({"offline_preflight_pass": not errors, "errors": errors, "notes": notes, "tests_run": run,
                       "tests_skipped": skips, "realtime_failed": slow, "software": version, "hardware_tested": False,
                       "field_range_tested": False}, indent=2))

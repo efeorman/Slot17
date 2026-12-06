@@ -65,6 +65,8 @@ python3 -B ~/Slot17/p0/support.py --drive SESSION --everything --recordings --ou
 | `REPORT.txt` | First in the zip: the setup check's verdicts, then per drive its start (corrected; folder names can be wrong because the Pi has no clock), length, matches, faults, samples dropped after the start and interference |
 | `doctor.json` | `bash ~/Slot17/setup.sh doctor`, all verdicts |
 | `system.txt` | Software version, the computer, power (`get_throttled`, supply voltage), temperature, USB, network and routes, disk, memory, clock, the boots, the services, Bluetooth |
+| `start-check.json` | The check at the last start (from 1.9.10): passed or not, which tests failed and why, and after a failure whether the app was told and a fix fetched |
+| `update-status.json` | The signed updates: installed, waiting, rejected or failed, with the reason |
 | `settings.json` | Calibration, Bluetooth (on or off and the name), the Pushover switch, whether a display server and signed updates are set up, the service files' start lines |
 | `journal/` | The system log per boot, without the detector's per-candidate lines (their number is noted) |
 | `drives/<session>/` | `summary.json`, `session-time.json`, `session.json`, and with a drive chosen its `events.jsonl` and sightings |

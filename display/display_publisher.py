@@ -273,6 +273,44 @@ def quiet_limit(hb):
     return None
 
 
+def start_check_reason(path=None, boot=None):
+    """'start check failed: <test>' when this power-up's start check failed (1.9.10), else None. The publisher
+    starts only with the detector, so p0/preflight.py sends this through --once right after the failure; the app
+    then shows "Detector stopped by itself" with it. The file is preflight's start-check.json."""
+    if path is None:
+        base = os.environ.get("SLOT17_STATE_DIR") or str(Path.home() / ".local" / "state" / "slot17")
+        path = Path(base) / "start-check.json"
+    try:
+        rec = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(rec, dict) or rec.get("passed") is not False:
+        return None
+    if boot is None:
+        try:
+            boot = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+        except OSError:
+            boot = "unknown"                # as preflight.boot_id() writes it there
+    if rec.get("boot") != boot:
+        return None                         # an earlier power-up's: not why the detector is off now
+    failed = [str(f.get("test", "")) for f in (rec.get("failed") or []) if isinstance(f, dict)]
+    what = failed[0].rsplit(".", 1)[-1] if failed else str((rec.get("errors") or ["no reason recorded"])[0])
+    more = f" (+{len(failed) - 1})" if len(failed) > 1 else ""
+    return ("start check failed: " + what)[:60 - len(more)] + more
+
+
+def fit_rows(rows, limit=16):
+    """At most `limit` doctor rows, as the server takes (1.9.10): when there are more, the last ok rows go, so no
+    problem or note is cut off. Before, the rows past 16 were cut whatever they said."""
+    rows = list(rows)
+    while len(rows) > limit:
+        fine = [i for i, row in enumerate(rows) if row[1] == "ok"]
+        if not fine:
+            return rows[:limit]
+        del rows[fine[-1]]
+    return rows
+
+
 def read_heartbeat(path=HEARTBEAT):
     try:
         hb = json.loads(path.read_text(encoding="utf-8"))
@@ -1628,6 +1666,10 @@ class Publisher:
             reason = self._stop_reason(now_mono)
             if reason:
                 detector["reasons"] = [reason]
+        if detector["state"] == "stopped" and not detector.get("reasons"):
+            reason = start_check_reason()       # it never started at this power-up: the check says why (1.9.10)
+            if reason:
+                detector["reasons"] = [reason]
         return detector
 
     def _stop_reason(self, now_mono):
@@ -2208,7 +2250,7 @@ class Doctor:
             ok, detail = False, "doctor did not run"
             try:
                 found = self.run()
-                items = [list(map(str, row))[:3] for row in found["items"]][:16]
+                items = fit_rows([list(map(str, row))[:3] for row in found["items"]])
                 self.result, self.sent_at = {"items": items, "at": time.monotonic()}, None
                 problems = sum(1 for row in items if row[1] == "PROBLEM")
                 ok, detail = True, f"{problems} problem(s)" if problems else "no problems"

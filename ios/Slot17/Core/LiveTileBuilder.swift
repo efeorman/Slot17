@@ -161,6 +161,25 @@ enum SoftwareNote {
     }
 }
 
+/// When the tile first showed a software state, kept across launches (app 1.10.1). The car computer reports an
+/// update as installed for its whole power-up, and an app that iOS ended and started again showed "Updated to …"
+/// for another five minutes each time (the operator, on CarPlay, 5 December 2026).
+struct SoftwareNoteSeen {
+    static let key = "slot17.softwareNoteSeen"
+    var store: UserDefaults = .standard
+
+    /// How long ago `state` was first shown, remembering it if it is new. Never negative: a clock set back shows
+    /// it again for its few minutes at most.
+    func shownAgo(_ state: String, now: Date) -> TimeInterval {
+        if let saved = store.dictionary(forKey: Self.key), saved["state"] as? String == state,
+           let at = saved["at"] as? Double {
+            return max(0, now.timeIntervalSince1970 - at)
+        }
+        store.set(["state": state, "at": now.timeIntervalSince1970], forKey: Self.key)
+        return 0
+    }
+}
+
 /// When to send an update: at once for what matters, otherwise sparingly. The tile's clocks count
 /// up on the device by themselves, so time passing never needs an update.
 struct LiveTilePolicy {

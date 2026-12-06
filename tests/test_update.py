@@ -446,6 +446,137 @@ class AfterReview(Base):
 
 # Not inside the updater's own test run: that run includes this file, and would start itself again.
 @unittest.skipUnless(Ed25519PrivateKey and not os.environ.get("SLOT17_UPDATE_TEST"), "needs the cryptography package")
+class AfterAFailedStartCheck(Base):
+    """1.9.9: a start whose check failed uses the time its service still allows to fetch a fix for the next start.
+    6 December 2026: our car's check failed at every start, and only the publisher, which starts with the detector,
+    would have fetched the release that fixed it."""
+
+    def clocked(self, began, now):
+        self.updater._write("started.json", {"boot": "boot-1", "monotonic": began})
+        self.now, self.slept = now, []
+
+        def sleep(seconds):
+            self.slept.append(seconds)
+            self.now += seconds
+        return {"clock": lambda: self.now, "sleep": sleep}
+
+    def test_it_waits_for_a_network_and_fetches_the_fix(self):
+        self.publish(3, self.NEW)
+        routes = iter([False] * 10 + [True])        # the stick's route comes 20 s later
+        got = self.updater.fetch_after_failed_check(route=lambda: next(routes), budget=200, **self.clocked(0.0, 120.0))
+        self.assertEqual(got, "staged")
+        self.assertEqual(self.updater.staged(), 3)
+        self.assertEqual(sum(self.slept), 20.0)
+        self.assertEqual((self.root / "p0/watch.py").read_text(), "OLD = 1\n", "installed at the next start only")
+
+    def test_it_gives_up_before_the_service_would_stop_it(self):
+        self.publish(3, self.NEW)
+        got = self.updater.fetch_after_failed_check(route=lambda: False, budget=200, **self.clocked(0.0, 120.0))
+        self.assertEqual(got, "no network")
+        self.assertLessEqual(self.now, 200 - update.FETCH_MARGIN_S)
+        self.assertEqual(self.requests, [])
+        self.updater.fetch_after_failed_check(route=lambda: False, budget=600, **self.clocked(0.0, 120.0))
+        self.assertLessEqual(self.now - 120.0, update.NETWORK_WAIT_S, "a long start limit is no reason to wait longer")
+
+    def test_without_this_starts_beginning_it_only_fetches_with_a_network_there(self):
+        self.publish(3, self.NEW)
+        clock = self.clocked(0.0, 120.0)
+        self.updater._write("started.json", {"boot": "another boot", "monotonic": 0.0})
+        self.assertEqual(self.updater.fetch_after_failed_check(route=lambda: False, budget=600, **clock), "no network")
+        self.assertEqual(self.slept, [])
+        self.assertEqual(self.updater.fetch_after_failed_check(route=lambda: True, budget=600, **clock), "staged")
+
+    def test_a_waiting_release_or_no_key_needs_nothing(self):
+        self.publish(3, self.NEW)
+        self.assertEqual(self.updater.fetch(), "staged")
+        got = self.updater.fetch_after_failed_check(route=lambda: True, budget=600, **self.clocked(0.0, 1.0))
+        self.assertEqual(got, "a release is already waiting")
+        self.key_file.unlink()
+        self.assertEqual(self.updater.fetch_after_failed_check(route=lambda: True), "off")
+
+    def test_the_start_notes_when_it_began(self):
+        self.updater.start(has_route=False)
+        self.assertEqual(self.updater._read("started.json", {}).get("boot"), "boot-1")
+
+    def test_telling_the_app_comes_first_also_without_a_release_key(self):
+        """1.9.10: preflight tells the app why the detector didn't start once the network is there, then fetches."""
+        self.publish(3, self.NEW)
+        seen = []
+        routes = iter([False, True])
+        got = self.updater.fetch_after_failed_check(route=lambda: next(routes), budget=200,
+                                                    before_fetch=lambda: seen.append(list(self.requests)),
+                                                    **self.clocked(0.0, 120.0))
+        self.assertEqual((got, seen), ("staged", [[]]), "told before anything was fetched")
+        self.key_file.unlink()
+        self.assertEqual(self.updater.fetch_after_failed_check(route=lambda: True, before_fetch=lambda: seen.append(1)),
+                         "off")
+        self.assertEqual(seen[-1], 1)
+
+    def test_a_failure_to_tell_the_app_never_stops_the_fetch(self):
+        self.publish(3, self.NEW)
+
+        def broken():
+            raise OSError("no server")
+        self.assertEqual(self.updater.fetch_after_failed_check(route=lambda: True, before_fetch=broken), "staged")
+
+    def run_check(self, flag, passes, env=None):
+        import contextlib
+        import types
+        import instance
+        import preflight
+
+        def body():
+            if not passes:
+                raise AssertionError("a failing check")
+        suite = unittest.TestSuite([unittest.FunctionTestCase(body)])
+        calls = []
+        out = io.StringIO()
+        state = tempfile.TemporaryDirectory()
+        self.addCleanup(state.cleanup)
+        self.state = Path(state.name)
+
+        def fetch(before_fetch=None):
+            calls.append(1)
+            return "staged"
+        with unittest.mock.patch.object(sys, "argv", ["preflight.py", "--offline", flag]), \
+             unittest.mock.patch.object(instance, "acquire_idle", return_value=types.SimpleNamespace(close=lambda: None)), \
+             unittest.mock.patch.object(preflight, "fingerprint", return_value="tree"), \
+             unittest.mock.patch.object(preflight, "read_record", return_value={"fingerprint": "tree", "smoke_starts": 0}), \
+             unittest.mock.patch.object(preflight, "write_record"), \
+             unittest.mock.patch.object(preflight.unittest.defaultTestLoader, "loadTestsFromNames", return_value=suite), \
+             unittest.mock.patch.object(preflight.unittest.defaultTestLoader, "discover", return_value=suite), \
+             unittest.mock.patch.object(update, "fetch_after_failed_check", fetch), \
+             unittest.mock.patch.dict(os.environ, dict(env or {}, SLOT17_STATE_DIR=str(self.state))), \
+             contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = preflight.main()
+        return code, calls, out.getvalue()
+
+    def test_a_failed_start_check_fetches(self):
+        code, calls, out = self.run_check("--tests-if-changed", passes=False)
+        self.assertEqual((code, calls), (1, [1]))
+        self.assertIn("update: after the failed check: staged", out)
+
+    def test_the_start_check_is_kept_with_what_failed_and_why(self):
+        """1.9.10: for the doctor, the app and support packages; before, only the journal had it."""
+        self.run_check("--tests-if-changed", passes=False)
+        kept = json.loads((self.state / "start-check.json").read_text())
+        self.assertIs(kept["passed"], False)
+        self.assertEqual(kept["failed"], [{"test": "body", "why": "AssertionError: a failing check"}])
+        self.assertEqual((kept["run"], kept["fix"], kept["app"]), ("smoke", "staged", "no network"))
+        self.run_check("--tests-if-changed", passes=True)
+        kept = json.loads((self.state / "start-check.json").read_text())
+        self.assertEqual((kept["passed"], kept["failed"]), (True, []))
+        self.assertNotIn("fix", kept)
+        self.run_check("--tests", passes=False)
+        self.assertFalse((self.state / "start-check.json").exists(), "the release checks and CI keep no start check")
+
+    def test_nothing_else_fetches(self):
+        self.assertEqual(self.run_check("--tests-if-changed", passes=True)[:2], (0, []))
+        self.assertEqual(self.run_check("--tests-if-changed", passes=False, env={"SLOT17_UPDATE_TEST": "1"})[:2], (1, []),
+                         "the updater's own copy")
+        self.assertEqual(self.run_check("--tests", passes=False)[:2], (1, []), "CI and the release checks")
+
+
 class SlowerComputers(unittest.TestCase):
     """1.9.3: the copy's time limit follows this computer's own last check (a Raspberry Pi 4: 243 s for the suite)."""
 
@@ -464,8 +595,14 @@ class SlowerComputers(unittest.TestCase):
             self.assertEqual(update.start_budget(unit), 200.0)
             unit.write_text("[Service]\nTimeoutStopSec=45\nTimeoutStartSec=600\n")
             self.assertEqual(update.start_budget(unit), 600.0)
-        shipped = Path(__file__).resolve().parents[1] / "deploy" / "tetra-detector.service"
-        if shipped.exists():                # not in the updater's copy
+        # The shipped service, only where deploy/ is as new as the code: this repository, GitHub's tests, a Pi
+        # that never took a signed update. The updater's copy has no deploy/, and a Pi that took one keeps the
+        # deploy/ it was installed with (updates never replace it). Checked there, this failed every full start
+        # check after 1.9.3 or 1.9.4 came by update, and a failed start check keeps the detector and the publisher
+        # off: our car went silent on 5 December 2026 (1.9.8). The same rule as the shared/ examples (1.8.0).
+        root = Path(__file__).resolve().parents[1]
+        shipped = root / "deploy" / "tetra-detector.service"
+        if shipped.exists() and not update.Updater(root).installed().get("seq"):
             self.assertEqual(update.start_budget(shipped), 600.0)
 
 

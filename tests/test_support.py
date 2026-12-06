@@ -3,10 +3,12 @@
 Uses a made-up car computer in a temporary folder; no command runs (a stand-in answers them).
 """
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+import unittest.mock
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "p0"))
@@ -76,6 +78,19 @@ class SupportTests(unittest.TestCase):
         self.assertIn(f"drives/{self.session}/summary.json", files)
         self.assertNotIn(f"drives/{self.session}/events.jsonl", files)
         self.assertEqual(manifest["choice"], "quick")
+
+    def test_the_last_start_check_and_the_updates_state_go_in(self):
+        """1.9.10: a start that failed its check left nothing but the journal."""
+        state = support.HOME / ".local" / "state" / "slot17"
+        state.mkdir(parents=True)
+        (state / "start-check.json").write_text('{"passed": false, "failed": [{"test": "t", "why": "w"}]}')
+        (support.ROOT / "releases" / "update").mkdir(parents=True)
+        (support.ROOT / "releases" / "update" / "status.json").write_text('{"state": "staged"}')
+        with unittest.mock.patch.dict(os.environ):
+            os.environ.pop("SLOT17_STATE_DIR", None)
+            manifest, z, files = self.make()
+        self.assertIn('"why": "w"', files["start-check.json"])
+        self.assertIn("staged", files["update-status.json"])
 
     def test_nothing_secret_goes_in(self):
         manifest, z, files = self.make(session=self.session)

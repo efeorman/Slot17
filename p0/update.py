@@ -61,6 +61,12 @@ NEVER = {"p0/calibration.json", "p0/downlink_channels.json"}
 TEST_LIMIT_S = 70.0
 START_LIMIT_S = 80.0        # of the whole `start`, which runs before the detector does
 FETCH_AT_START_S = 6.0      # the phone's hotspot is rarely up this early; the publisher fetches later
+# After a failed start check (1.9.9): at most this long for a network, to fetch a fix for the next start. In our car
+# the 4G stick gives a route 30 to 45 s after power-up and the iPhone's hotspot up to about 140 s.
+NETWORK_WAIT_S = 90.0
+FETCH_MARGIN_S = 45.0       # of the service's start limit, for telling the app (up to 15 s) and the fetch (one
+                            # cut short only fetches again)
+ROUTE_POLL_S = 2.0
 TRIES = 3                   # starts at which checks that ran out of time are tried again
 # A slower computer gets longer for the copy, from how long its own last check took (a Raspberry Pi 4 took 243 s for
 # the suite on 4 December 2026, so about 90 s for the copy: with 70 s it would have refused every release),
@@ -340,6 +346,48 @@ class Updater:
         self.note("staged", f"{manifest['commit'][:7]} installs at the next start")
         return "staged"
 
+    def fetch_after_failed_check(self, route=None, budget=None, clock=time.monotonic, sleep=time.sleep,
+                                 before_fetch=None):
+        """After a failed start check, fetch a fix for the next start (1.9.9). Returns a short word for the log.
+
+        That start fails anyway, so the time its service still allows goes to this: it waits for a network, at most
+        NETWORK_WAIT_S and never past the service's start limit less FETCH_MARGIN_S, and fetches once. The next start
+        installs the release, after testing it, before the receiver opens. Before, a Pi fetched at a start only with
+        a network in its first seconds, and otherwise through the publisher during a drive, which starts only with
+        the detector: on 6 December 2026 our car's check failed at every start (1.9.3's test of deploy/), and the
+        Pi could not fetch the release that fixed it. Without this start's beginning on record (another boot, a
+        check run by hand) it doesn't wait, and fetches only if a network is already there.
+
+        `before_fetch` runs once the network is there, before the fetch (1.9.10: preflight tells the app why the
+        detector didn't start); for it, it also waits without a release key or with a release already waiting."""
+        if before_fetch is None:
+            if not self.key_file.exists():
+                return "off"
+            if self.staged():
+                return "a release is already waiting"
+        route = route or _default_route
+        now = clock()
+        started = self._read("started.json", {})
+        left = 0.0
+        if started.get("boot") == self.boot_id() and isinstance(started.get("monotonic"), (int, float)):
+            limit = start_budget() if budget is None else budget
+            left = limit - (now - started["monotonic"]) - FETCH_MARGIN_S
+        deadline = now + max(0.0, min(NETWORK_WAIT_S, left))
+        while not route():
+            if clock() + ROUTE_POLL_S > deadline:
+                return "no network"
+            sleep(ROUTE_POLL_S)
+        if before_fetch is not None:
+            try:
+                before_fetch()
+            except Exception:                   # noqa: BLE001, S110 - telling the app never stops the fetch
+                pass
+        if not self.key_file.exists():
+            return "off"
+        if self.staged():
+            return "a release is already waiting"
+        return self.fetch()
+
     # ---------------------------------------------------------------- installing
     def _staged_problem(self, seq, manifest):
         """'' when every file of a waiting release is on the card as it was signed, else what isn't."""
@@ -542,6 +590,11 @@ class Updater:
         if not self.key_file.exists():
             print("update: off (no release key on this machine)", flush=True)
             return
+        try:
+            # When this start began: a start check that fails after it knows how long the service still allows.
+            self._write("started.json", {"boot": self.boot_id(), "monotonic": began})
+        except OSError:
+            pass
         if self._read("applying.json", None):
             print("update:", self.apply(), flush=True)
             return
@@ -555,6 +608,11 @@ class Updater:
         if result == "nothing waiting" and self._read("status.json", {}).get("state") not in ("rejected", "error"):
             self.note("checked")
         print("update:", result, flush=True)
+
+
+def fetch_after_failed_check(updater=None, **kw):
+    """For preflight: Updater().fetch_after_failed_check, here so its import stays in one place."""
+    return (updater or Updater()).fetch_after_failed_check(**kw)
 
 
 def _default_route():

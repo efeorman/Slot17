@@ -1,4 +1,5 @@
 """1.2.8: the start-of-drive check runs the full suite only for a tree that has not passed it."""
+import json
 import os
 import sys
 import tempfile
@@ -30,6 +31,43 @@ class FingerprintTests(unittest.TestCase):
             self.assertNotEqual(first, second)
             (root / "p0" / "new.json").write_text("{}")
             self.assertNotEqual(second, preflight.fingerprint(root))
+
+
+class StartCheckTheDoctorReads(unittest.TestCase):
+    """1.9.10: the doctor says why the detector didn't start, from preflight's start-check.json."""
+
+    def probe(self, record, boot="b1", active="failed"):
+        import doctor
+
+        class Fake(doctor.Probe):
+            def read(self, path):
+                if str(path) == str(doctor.BOOT_ID):
+                    return boot + "\n"
+                if str(path) == str(doctor.start_check_file()):
+                    return json.dumps(record) if record is not None else None
+                return None
+
+            def run(self, *cmd, timeout=5):
+                return 0, {"is-enabled": "enabled", "is-active": active}.get(cmd[1], "")
+        return doctor, Fake()
+
+    def service_row(self, record, **kw):
+        doctor, p = self.probe(record, **kw)
+        return [row for row in doctor.check_service(p) if row[0] == "Detector service"][0]
+
+    def test_a_failed_check_at_this_power_up_is_named_with_its_reason(self):
+        failed = {"boot": "b1", "passed": False, "fix": "staged",
+                  "failed": [{"test": "test_update.SlowerComputers.test_the_service_budget",
+                              "why": "AssertionError: 90.0 != 600.0"}]}
+        row = self.service_row(failed)
+        self.assertEqual(row[1], "PROBLEM")
+        self.assertIn("test_the_service_budget: AssertionError: 90.0 != 600.0", row[2])
+        self.assertIn("A fix: fetched, it installs at the next start", row[2])
+        self.assertIn("looking for a network", self.service_row(failed, active="activating")[2])
+
+    def test_otherwise_the_journal_as_before(self):
+        for record in (None, {"boot": "b0", "passed": False, "failed": []}, {"boot": "b1", "passed": True}):
+            self.assertIn("journalctl", self.service_row(record)[2])
 
 
 class ChoiceTests(unittest.TestCase):

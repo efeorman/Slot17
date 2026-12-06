@@ -133,7 +133,9 @@ EOF
 # --- 1. packages ------------------------------------------------------------
 # python3-dbus and python3-gi are for Bluetooth. Raspberry Pi OS with a desktop has them, Lite (the ready-made
 # image's base) doesn't, and until 1.9.4 nothing installed them: there Bluetooth was skipped as "no adapter found".
+# Since 1.9.5 also pi-bluetooth, on a Raspberry Pi (wants_pi_bluetooth in common.sh).
 packages=(python3 python3-numpy python3-scipy python3-psutil python3-cryptography python3-dbus python3-gi usbutils)
+if wants_pi_bluetooth; then packages+=(pi-bluetooth); fi
 apt_install "${packages[@]}"
 # Lets you type "python" instead of "python3". Optional: not every system has it.
 sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python-is-python3 >/dev/null 2>&1 \
@@ -198,7 +200,8 @@ model="$(tr -d '\0' </proc/device-tree/model 2>/dev/null || echo "$(uname -m) co
 ok "$model, ${mem_mb} MB memory, ${free_gb} GB free"
 case "$model" in
     *"Raspberry Pi 5"*) ;;
-    *) note "only the Raspberry Pi 5 has been tested. Other computers may work if they keep up; the setup's checks and the first start will tell you." ;;
+    *"Raspberry Pi 4"*) note "everything takes longer on a Raspberry Pi 4 than on the Pi 5 Slot17 is made on: after an update, the detector's start-up checks take several minutes, and Bluetooth, which starts with the detector, waits for them. The Raspberry Pi 4 mode does the detector's heaviest steps a few milliseconds at a time, and when it still can't keep up with the receiver, as may happen with two RTL-SDRs, it passes over a stretch and analyses the rest; bash ~/Slot17/setup.sh doctor says how much of the time." ;;
+    *) note "Slot17 is made on the Raspberry Pi 5. Other computers may work if they keep up; the setup's checks and the first start will tell you." ;;
 esac
 [ "$mem_mb" -ge 1800 ] || note "under 2 GB of memory. The detector itself uses about 0.6 GB, so this may be tight."
 [ "$free_gb" -ge 32 ] || note "only ${free_gb} GB free. Recordings grow by several GB per hour of driving, and recording pauses below 5 GB."
@@ -468,7 +471,7 @@ if [ "$BLUETOOTH" = yes ]; then
         || note "the adapter keeps its old name until the detector starts; then it takes \"$BT_NAME\"."
     if [ -n "$MADE_CODE" ]; then
         ok "on, shown as \"$BT_NAME\". In the app: Settings, Bluetooth to the car computer, Without a server,"
-        echo "  type this pairing code under Code from the Pi, then Use the code. It is shown again with:"
+        echo "  type this pairing code under Code from the car computer, then Use the code. It is shown again with:"
         echo "  python3 ~/Slot17/p0/bluetooth_config.py --show-code"
         echo
         echo "      ${BOLD}$MADE_CODE${RESET}"
@@ -480,6 +483,10 @@ if [ "$BLUETOOTH" = yes ]; then
     else
         ok "on, shown as \"$BT_NAME\", with the key the phones already use."
     fi
+    # A Raspberry Pi 4 user, 5 December 2026: paired through bluetoothctl, waited for a code from the Pi, and the
+    # detector was still in its start-up checks, so nothing was on the air yet.
+    echo "  Phones find it once the detector runs, after its start-up checks. Set it up in the app only: there is"
+    echo "  no pairing in the phone's Bluetooth settings or bluetoothctl, and no code comes from this Pi there."
     [ "$DISPLAY_LINK" = yes ] || install_publisher
 elif [ "$BLUETOOTH" = no ]; then
     if [ -f "$HOME/.config/slot17-bluetooth.json" ]; then

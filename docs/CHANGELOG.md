@@ -2,6 +2,169 @@
 
 What changed, why, and what was tried and left out. Newest first. Figures come from our own car, receiver and drives; yours will differ.
 
+## 1.9.10: a failed start check says why, in the app, the doctor and support packages (6 December 2026)
+
+Why: the question after 1.9.9 was whether the doctor and the logs now always show what went wrong and how. For a
+start check that fails they didn't: on 5 and 6 December the app showed nothing at all (the publisher starts only
+with the detector, and Bluetooth runs in it), the doctor said only "its last start failed, read the journal", and a
+support package needs the publisher too. Only the journal over SSH named the test.
+
+- Every check at the start of a drive is kept in `start-check.json` (next to the start check's record in
+  `~/.local/state/slot17/`): passed or not, which tests failed with the last line of each traceback, the errors,
+  the software, and after a failure whether the app was told and a fix fetched.
+- After a failure, once there is a network, the Pi sends its state to the server once (`display_publisher.py
+  --once`) before fetching a fix. The app then shows **Detector stopped by itself: start check failed:** and the
+  test, with the apps as they are. Without a server (Bluetooth only) the app still hears nothing: Bluetooth runs in
+  the publisher, which starts only with the detector.
+- The doctor's **Detector service** line names the failed tests and why, and whether a fix was fetched, instead of
+  pointing at the journal; while the Pi looks for a network after a failure, it says so.
+- Support packages carry `start-check.json` and the signed updates' state (`update-status.json`).
+- The server takes 16 doctor lines; past 16 the publisher now leaves out the last fine ones instead of whatever came
+  last, so no problem or note is cut off (a Raspberry Pi with two RTL-SDRs can have more lines).
+
+## 1.9.9: a Pi whose start check fails fetches the fix by itself (6 December 2026)
+
+Why: with 1.9.8 ready, our car's Pi still couldn't fetch it on its own. At a start it fetches only if it has a
+network within its first seconds (the 4G stick takes 30 to 45 s, the iPhone's hotspot up to about 140 s), and
+otherwise the publisher fetches during the drive, but the publisher starts only with the detector. A Pi whose start
+check fails at every start could therefore wait for a fix forever; ours got it over a cable at home.
+
+- When the check at the start of a drive fails, that start fails anyway, so the time the service still allows goes
+  to the fix: the Pi waits up to 90 s for a network and fetches the newest signed release. The next start tests and
+  installs it before the receiver opens, as every update.
+- It never waits past the service's start limit (less 30 s for the fetch itself): `p0/update.py` notes when the
+  start began. Run by hand, in the updater's own copy, on GitHub or in the release checks, the check fetches nothing.
+- A start check that passes changes nothing, and nothing waits on a start that works.
+
+## 1.9.8: a Pi that updated itself to 1.9.3 or 1.9.4 starts its detector again (6 December 2026)
+
+Why: our car's Pi went silent after it updated itself from 1.8.2 to 1.9.4 on 5 December: the app heard nothing from
+it on the next drives, over the iPhone's hotspot or the 4G stick. Both networks worked (the Pi set its clock over
+them, and the stick reached the server in 59 ms). The detector didn't start: its start check failed one test, and
+the publisher, which talks to the server and the app, starts only with the detector.
+
+- `test_update.SlowerComputers.test_the_service_budget` (1.9.3) also checked `deploy/tetra-detector.service` for
+  the 600 s start limit. Signed updates never replace `deploy/`, so a Pi installed before 1.9.3 keeps a 90 or 200 s
+  file there, and it failed this check at every start that ran the full suite (a Raspberry Pi 5 does when its tree
+  changed, and at least every 20th start; ours at the very next one). The updater tests a release in a copy without
+  `deploy/`, where the check skips, so the release passed there and was installed.
+- Now the check runs only where `deploy/` is as new as the code: this repository, GitHub's tests, and a Pi that
+  never took a signed update. The Bluetooth examples in `shared/` have kept to that rule since 1.8.0; 1.9.3 didn't.
+- Before it is signed, each release is now also tested in a tree shaped like a Pi that has updated itself: the new
+  `p0/` and `tests/`, with `deploy/` and `shared/` as the first signed release had them and an install record.
+  That run fails on 1.9.3 to 1.9.7.
+- A Pi stuck this way fetches 1.9.8 at a start only if it has a network within the first few seconds, because the
+  publisher, which fetches during the drive, doesn't run. Otherwise, run once on the Pi:
+  `sed -i 's/^TimeoutStartSec=.*/TimeoutStartSec=600/' ~/Slot17/deploy/tetra-detector.service`, then `sudo systemctl start tetra-detector.service` or switch the Pi off and on.
+
+## 1.9.7: the Raspberry Pi 4 mode does the same work with far less memory traffic (6 December 2026)
+
+Why: after 1.9.6 the question was whether the code itself had been looked at for the Raspberry Pi 4: a phone app
+watches TETRA channels, so a Pi should manage. 1.9.6 passed over what a Pi 4 couldn't keep up with; it didn't look at
+how each stage spends its time. Now each stage was measured alone, on one core of the development PC, with variants
+taken in turn: half of the join and most of the channel grid were copying arrays too large for the processor's cache,
+not arithmetic.
+
+- **The RTL pair's join in portions of 4 blocks of 2 ms** (`slowmode.join_int16`). A batch of 25 blocks makes a
+  3.6 MB spectrum, and a computer that has fallen behind joins up to 100 blocks at once, 14 MB; a Raspberry Pi 4 has
+  1 MB of cache for its four cores. Each portion goes through the same transforms, weights and additions in the same
+  order, and the result goes straight into the ring's int16 instead of through two more full-size copies. About
+  130 against 75 ms of CPU per second of signal on the development PC.
+- **The channel grid 32 FFT frames at a time** (`slowmode.channelise`): windowed, transformed, squared and averaged
+  while a chunk is in the cache, instead of each step over the whole 15 MB window; the window, the correction's
+  oscillator and the channel bookkeeping are kept from one window to the next; one FFT thread, leaving the other
+  cores to the join and the recognition. About 70 against 30 to 36 ms per second of signal.
+- **The same numbers bit for bit**: the joined stream, the channel power, the occupancy, the channels and the
+  candidates (`tests/test_slowmode.py`). Why four and thirty-two: the FFT transforms four rows at a time with the
+  processor's 128-bit vectors and any left over one by one, which rounds the last bit differently (measured: rows
+  done one to three at a time differ from the same rows in a batch). Multiples of four keep the whole batch's
+  grouping. On another processor the tests allow the one count `test_rtlsdr` already allows between batch sizes.
+- **`--save-power` is left out** in the mode. The service passes it everywhere: a research record of every window's
+  channel power, which nothing in the detector or the apps reads, about 1 GB an hour to the card.
+- **Where a second of signal goes now** in the mode, on one core of the development PC: the join 75 ms plus 13 for
+  the sticks' bytes, on its own thread; the analysis about 30 for the grid, 18 for the samples' conversion (1.9.6),
+  9 each for the candidates and the channel telemetry, 3 for the signal check, on another; recognition 3.5 ms per
+  candidate region, on the worker threads. So about 90 ms for the join's thread and 70 for the analysis's, where
+  1.9.5 needed 140 to 160 for each (1.9.6 took 40 off the analysis). A Raspberry Pi 4 core is several times slower
+  than this one; the doctor's **Speed** line shows how much of the time a Pi 4 analyses.
+- **Not changed:** detection (the 200 channels, the 0.64 ms frames, the grid eight times finer than a channel, the
+  thresholds, the 64 ms look-back, the recognition); a Raspberry Pi 5 and every other computer without the setting;
+  the apps.
+
+## 1.9.6: the Raspberry Pi 4 mode; the start-up checks no longer teach the receiver a frequency correction (6 December 2026)
+
+Why: the same Raspberry Pi 4 user, with two RTL-SDRs. The detector stopped about a minute after every start
+(`AnalysisFailure: no analysis window completed within watchdog deadline`). Its journal: 20 windows in the first
+9 s, where keeping up takes 36, then "host began dropping samples", and no window after that. Joining the two
+sticks into one 6 MSPS stream costs about 38 % of a Raspberry Pi 5 core (`docs/design/RECEIVERS.md`), so about a
+whole core of a Pi 4, which is two to three times slower. Each stick's waiting room then overflowed one USB
+transfer (12.8 ms) at a time, every analysis window crossed one of those gaps and was skipped, and after a minute
+without a window the watchdog stopped the detector. Recording is not where the time goes (about 3 % of a core).
+
+- **The Raspberry Pi 4 mode** (`p0/slowmode.py`). On for a Raspberry Pi 4, a Pi 400 and a Compute Module 4;
+  `"slow_computer": true` or `false` in `~/.config/slot17-receiver.json` decides on any computer. Off, as on a
+  Raspberry Pi 5, the detector does exactly what it did: the whole-detector tests check that nothing of the mode
+  reaches the session, the heartbeat or the summary. On:
+  - **The RTL pair's join, once 2 s behind both sticks, passes over that backlog of both at once**, keeping one
+    batch (`receiver_rtlsdr.py`, `catch_up_s`). The stream gets one gap every few seconds instead of one every few
+    milliseconds, the halves stay aligned, and the windows between the gaps are analysed as on any computer.
+  - **Samples passed over that way, and windows the analysis skips because it fell behind, aren't faults.** The
+    share of the time analysed is reported instead: in the heartbeat (`slow_computer`), in the doctor's new
+    **Speed** line and, once a session, as the steady fault "share of the time analysed on this slower computer,
+    percent" when it is below 95 % after the first minute. A burst in a stretch passed over is missed, such as a
+    single registration; a radio in a call sends one every 57 ms and is still heard.
+  - **Recognition keeps to one thread while the computer falls behind**, as after any loss of samples
+    (`pipeline.confirm_workers`): each pass counts as one, which leaves the other cores to the join.
+  - **int16 to complex64 in one step**: the same values bit for bit, about four times faster (a
+    0.25 s window: 9.3 ms against 2.2 ms on a PC).
+  - **The start-up checks' note** for real-time checks that didn't keep up says what the mode does.
+  - **Measured** with the real detector, two paced stand-in sticks and the join slowed to half their rate: without
+    the mode it stopped after 33 s with `AnalysisFailure`, as on the user's Pi; with it, it ran the whole minute,
+    analysed 39 % of the time, lost no samples and recognised all six test channels.
+- **The start-up checks taught the receiver a frequency correction.** Tests that run the whole detector on
+  stand-in receivers saved what they had learned from their own test signals in
+  `p0/calibration.learned.local.json`, at every update's full checks. They did so under the key of an RTL-SDR pair
+  with serials 00000001 and 00000002, the very serials the setup suggests for two sticks that share one: such a
+  pair got a session of test signals added to its correction at each update. The tests and the stand-in scripts
+  now keep it in their temporary folder, and a test checks that the real file stays as it was. What earlier
+  updates wrote stays in the file.
+- **The doctor's Calibration line** shows the value learned for the receiver in use, which the heartbeat names,
+  instead of the newest of any receiver: on the Pi 4 it showed a stand-in's -0.00 ppm while the detector said
+  "none yet".
+- **A test of the receiver wait** failed whenever `test_rtlsdr` ran before it, which left the detector's stop flag
+  set; it clears the flag first.
+- **Not changed:** detection, thresholds and recognition; a Raspberry Pi 5 and every other computer without the
+  setting; the apps.
+
+## 1.9.5: Bluetooth on a Raspberry Pi 4 from Lite; the doctor says when phones can find the Pi; iPhone app 1.10.1 (6 December 2026)
+
+Why: the same Raspberry Pi 4 user, on 1.9.4. Bluetooth worked only after they installed `pi-bluetooth` by hand. Then
+they paired through `bluetoothctl` and waited for a code from the Pi, while the doctor said "Bluetooth: on, shown as
+…" and nothing was on the air yet: the detector was still in its start-up checks. And on CarPlay our own Live
+Activity kept coming back with "Updated to 770e8e3".
+
+- **pi-bluetooth.** It sets up a Raspberry Pi's own Bluetooth (`bthelper`) and comes with Raspberry Pi OS with a
+  desktop; Lite lacks it. 1.9.4's setup had installed `python3-dbus` and `python3-gi` on the user's Pi 4, and
+  Bluetooth worked only once `pi-bluetooth` was installed as well. The image now has it, and the setup installs it on
+  a Raspberry Pi with Raspberry Pi OS's own archive, the only place the package exists. The user also reinstalled
+  `bluez` and `firmware-brcm80211`, which Lite has; `pi-bluetooth` was the one that was missing.
+- **The doctor's Bluetooth line** said "on, shown as …" whenever the adapter worked. But the link runs in the
+  publisher, which starts with the detector, after its start-up checks, so phones find nothing before then. Now the
+  line says "not on the air yet", when it will be, and that the app sets it up, not the phone's Bluetooth settings. A
+  detector that stops by itself later keeps the publisher and the link, and the line stays ok.
+- **The setup** ends its Bluetooth step the same way. The code it makes is to be typed under "Code from the car
+  computer", the app's own label; it said "Code from the Pi", which the app doesn't show. On a Raspberry Pi 4 it says
+  that the start-up checks take several minutes after an update, and Bluetooth waits for them.
+- **The doctor's start-up line** said the checks take up to a minute; on a Raspberry Pi 4 after an update they take
+  several.
+- **README:** a troubleshooting row for "no code comes from the Pi" after pairing in the phone's settings or with
+  `bluetoothctl`: Slot17 asks for no Bluetooth pairing at all.
+- **iPhone app 1.10.1:** the Live Activity's "Updated to …" is shown for its five minutes once per update. The Pi
+  reports an update as installed for its whole power-up, and the app kept "already shown" only in memory, so each time
+  iOS started the app anew the line came back for five minutes. Now the app keeps it.
+- **Not changed:** the detector, its thresholds and its tests; the Android app (1.12.1). Signed updates bring the
+  doctor. The setup's changes need the install line again; for Bluetooth alone, `sudo apt install pi-bluetooth`.
+
 ## 1.9.4: Bluetooth from the ready-made image; no install beside a starting detector (5 December 2026)
 
 Why: the same user's Raspberry Pi 4, now on the 1.9.3 image. Its first start finished "except Bluetooth": "the install

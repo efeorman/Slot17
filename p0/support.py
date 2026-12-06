@@ -323,6 +323,15 @@ def make(out, session=None, window=None, everything=False, recordings=False, run
         add("doctor.json", json.dumps(doctor, indent=1))
         add("system.txt", system_text(run))
         add("settings.json", json.dumps(settings(), indent=1, default=str))
+        # The check at the last start and the signed updates' state (1.9.10): a start that failed its check left
+        # nothing else behind but the journal.
+        state_dir = Path(os.environ.get("SLOT17_STATE_DIR") or HOME / ".local" / "state" / "slot17")
+        for name, path in (("start-check.json", state_dir / "start-check.json"),
+                           ("update-status.json", ROOT / "releases" / "update" / "status.json")):
+            try:
+                add(name, path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError):
+                pass
         for i, boot in enumerate(boots(run)[-6:][::-1]):
             if progress:
                 progress(f"journal of boot {boot}")

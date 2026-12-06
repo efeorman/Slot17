@@ -56,10 +56,11 @@ mount --bind "$mnt/etc/resolv.conf.slot17" "$mnt/etc/resolv.conf" 2>/dev/null ||
 echo "== Installing Slot17's packages (under ARM emulation, a few minutes)"
 chroot "$mnt" /usr/bin/env DEBIAN_FRONTEND=noninteractive bash -euo pipefail -c '
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends python3 python3-numpy python3-scipy python3-psutil python3-cryptography python3-dbus python3-gi usbutils airspy libairspy0 librtlsdr0 rtl-sdr file python-is-python3 curl >/dev/null
+apt-get install -y -qq --no-install-recommends python3 python3-numpy python3-scipy python3-psutil python3-cryptography python3-dbus python3-gi pi-bluetooth usbutils airspy libairspy0 librtlsdr0 rtl-sdr file python-is-python3 curl >/dev/null
 apt-get clean
 # Bluetooth to the app: Raspberry Pi OS Lite lacks these, and until 1.9.4 the image did too, so the first start
-# skipped Bluetooth as "no adapter found" (a Raspberry Pi 4, 5 December 2026).
+# skipped Bluetooth as "no adapter found" (a Raspberry Pi 4, 5 December 2026). pi-bluetooth since 1.9.5: the same
+# Pi 4 had Bluetooth only after it was installed by hand.
 python3 -c "import dbus, dbus.service, dbus.mainloop.glib; from gi.repository import GLib" \
     || { echo "Bluetooth needs python3-dbus and python3-gi in the image" >&2; exit 1; }
 '

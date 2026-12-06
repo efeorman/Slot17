@@ -193,6 +193,7 @@ def main(argv=None):
         setup(lib, data=[pair[1], pair[0]])
         with tempfile.TemporaryDirectory() as tmp, patch.object(L, "load", return_value=lib), \
                 patch.object(receiver, "SETTINGS", Path(tmp) / "none.json"), \
+                patch.object(watch.autocal, "PATH", Path(tmp) / "learned.json"), \
                 patch.object(watch.paths, "ROOT", tmp), patch.object(watch.paths, "CAPTURES", str(Path(tmp) / "c")), \
                 patch.object(watch.diagnostics, "host_health", return_value={}), \
                 patch.object(watch.signal, "signal"), \

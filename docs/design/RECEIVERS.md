@@ -236,6 +236,14 @@ The C stand-in's checks on the Pi:
   realigned.
 - The receiver path costs **38 % of one Pi 5 core**. The whole detector running on the pair, with six busy
   channels, used **95 % of one core**: the same range as with the Airspy. No throttling; 41 to 45 °C.
+- **On a Raspberry Pi 4** (6 December 2026) the join alone needs about a whole core: a user's Pi 4 analysed
+  at about half the sticks' rate, each stick's waiting room overflowed a transfer at a time, no window was
+  without a gap, and the watchdog stopped the detector after a minute. Since 1.9.6 the Raspberry Pi 4 mode
+  (`p0/slowmode.py`) passes over the backlog of both sticks at once when it reaches 2 s, and says how much of
+  the time it analyses. Off on a Raspberry Pi 5. Since 1.9.7 the mode joins the pair 4 blocks at a time
+  (`slowmode.join_int16`): the same numbers bit for bit, about 45 % less time on the development PC, where half
+  of the join was copying spectra too large for the cache (3.6 MB for a batch of 25 blocks, 14 MB for the 100 a
+  computer that has fallen behind takes; a Pi 4 has 1 MB of cache).
 - The whole detector recognised bursts on channels 1, 49, 99, 100, 150 and 198 (both ends of the band, both
   sides of each DC spike, and both sides of the handover) and on no other channel.
 
