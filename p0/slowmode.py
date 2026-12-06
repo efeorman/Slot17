@@ -130,8 +130,11 @@ def join_int16(stitcher, raw_a, raw_b, blocks=JOIN_BLOCKS):
                     np.multiply(bins[:, i0:i1], w, out=dst)
                 else:
                     dst += bins[:, i0:i1] * w
-        full = sfft.ifft(spectrum, axis=1, overwrite_x=True)
-        f = full[:, keep:keep + n_out].view(np.float32)       # I, Q interleaved, as Stitcher.process returns them
+        full = np.ascontiguousarray(sfft.ifft(spectrum, axis=1, overwrite_x=True))     # it is: no copy
+        # I, Q interleaved, as Stitcher.process returns them. The float32 view is taken of the whole array and then
+        # cut (1.9.11): numpy before 1.23 (Ubuntu 22.04 has 1.21) refuses a view of another item size on a slice
+        # that isn't C-contiguous, and the Raspberry Pi 4 mode failed there. The same memory and the same numbers.
+        f = full.view(np.float32)[:, 2 * keep:2 * (keep + n_out)]
         f *= st.scale                                           # complex x real scale: each part times the scale
         np.clip(f, -32768.0, 32767.0, out=f)
         np.rint(f, out=f)

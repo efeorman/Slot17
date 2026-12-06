@@ -2,6 +2,17 @@
 
 What changed, why, and what was tried and left out. Newest first. Figures come from our own car, receiver and drives; yours will differ.
 
+## 1.9.11: the Raspberry Pi 4 mode on older numpy (6 December 2026)
+
+Why: the release check of v1.9.10 failed on Ubuntu 22.04. Its numpy (1.21) refuses a float32 view of a slice that
+isn't C-contiguous, and 1.9.7's join in portions took one; numpy from 1.23 on allows it, so Raspberry Pi OS,
+Debian 12 and 13, Ubuntu 24.04 and the tests on every push passed. On such a computer the Raspberry Pi 4 mode's
+join failed as soon as it was used.
+
+- `slowmode.join_int16` takes the float32 view of the whole inverse transform and then cuts the samples it keeps:
+  the same memory and the same numbers, on every numpy.
+- A test runs the join with such views refused, as that numpy does, so the tests on every push catch it too.
+
 ## 1.9.10: a failed start check says why, in the app, the doctor and support packages (6 December 2026)
 
 Why: the question after 1.9.9 was whether the doctor and the logs now always show what went wrong and how. For a

@@ -248,6 +248,29 @@ class SameNumbers(unittest.TestCase):
         self.assertLessEqual(int(diff.max()), 1)
         self.assertLess(np.count_nonzero(diff) / diff.size, 1e-3)
 
+    def test_the_join_views_only_whole_arrays(self):
+        """1.9.11: numpy before 1.23 (Ubuntu 22.04's 1.21) refuses a view of another item size on a slice that isn't
+        C-contiguous; newer numpy allows it, so only the release's Ubuntu 22.04 check showed 1.9.7's join failing.
+        Here the join runs with every float32 view of a non-contiguous array refused, as that numpy does."""
+        refuse = np.ndarray.view
+
+        class Strict(np.ndarray):
+            def view(self, *args, **kw):
+                dtype = args[0] if args else kw.get("dtype")
+                if dtype is not None and not self.flags.c_contiguous and np.dtype(dtype).itemsize != self.itemsize:
+                    raise ValueError("To change to a dtype of a different size, the array must be C-contiguous")
+                return refuse(self, *args, **kw)
+
+        rng = np.random.default_rng(12)
+        old, new = C.Stitcher(2_560_000, gain=R.OUT_GAIN), C.Stitcher(2_560_000, gain=R.OUT_GAIN)
+        raw = [rng.integers(0, 256, 2 * old.n_in * 26, dtype=np.uint8) for _ in (0, 1)]
+        y = old.process(C.from_u8(raw[0]), C.from_u8(raw[1])).view(np.float32)
+        want = np.rint(np.clip(y, -32768, 32767)).astype(np.int16)
+        real_ifft = slowmode.sfft.ifft
+        with patch.object(slowmode.sfft, "ifft", lambda *a, **kw: real_ifft(*a, **kw).view(Strict)):
+            got = slowmode.join_int16(new, raw[0], raw[1])
+        self.assertSameInt16(got, want)
+
     def test_the_join_in_portions_is_the_whole_batch(self):
         rng = np.random.default_rng(11)
         old, new = C.Stitcher(2_560_000, gain=R.OUT_GAIN), C.Stitcher(2_560_000, gain=R.OUT_GAIN)
