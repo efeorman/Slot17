@@ -61,6 +61,10 @@ def _examine(iq, ctx, h, region, deadline):
     if time.monotonic() >= deadline:
         return None
     try:
+        if getattr(iq, "is_stick_pair", False):
+            # The RTL pair in the Raspberry Pi 4 mode (rtl_split.py): the stick that holds the channel.
+            source, fs, centre_hz = iq.source(h)
+            return confirmation.confirm(source, fs, centre_hz, h, selected_index=region)
         return confirmation.confirm(iq, ctx.fs, ctx.centre * 1e6, h, selected_index=region)
     except Exception as exc:                # noqa: BLE001 - one bad region must cost one candidate
         return exc
@@ -82,8 +86,12 @@ def confirm_workers(ctx):
     wanted = int(getattr(ctx, "confirm_workers", CONFIRM_WORKERS) or 0)
     wanted = min(MAX_WORKERS, wanted) if wanted > 0 else default_workers()
     # Losses in the stream's first minute (watch.STARTUP_GRACE_S) leave the threads alone: they came
-    # from a 4G stick starting on the receiver's USB controller, not from the checking threads.
-    dropped = max(0, int(getattr(st, "dropped", 0) or 0) - int(getattr(st, "startup_dropped", 0) or 0))
+    # from a 4G stick starting on the receiver's USB controller, not from the checking threads. Nor do the
+    # stretches the Raspberry Pi 4 mode passes over on purpose (slowmode.py): until 1.9.14 they counted, and a Pi 4
+    # that caught up every few seconds checked its candidates on one thread all drive (found in review, 6 December
+    # 2026). The same rule as watch.faulty_drops.
+    dropped = max(0, int(getattr(st, "dropped", 0) or 0) - int(getattr(st, "startup_dropped", 0) or 0)
+                  - int(getattr(st, "speed_skipped", 0) or 0))
     if not dropped:
         return wanted
     now = time.monotonic()
@@ -307,7 +315,8 @@ def process_window(iq, ring, read_end, w_now, ctx, t_abs_s=0.0):
     utc_start = getattr(ctx, "window_start_utc", ctx.t_start + t_abs_s)
     window_id = f"w{window:08d}"
     st.stage = "channelisation"
-    sig = diagnostics.signal_health(iq[::32], fs / 32, gain=getattr(ctx, "gain", None))
+    pair = getattr(iq, "is_stick_pair", False)     # the RTL pair in the Raspberry Pi 4 mode: rtl_split.Window
+    sig = diagnostics.signal_health(iq.health(32) if pair else iq[::32], fs / 32, gain=getattr(ctx, "gain", None))
     receiver_overload(sig, getattr(ctx, "receiver_status", None))
     if sig["glitch_block"]:
         st.glitches += 1
@@ -321,7 +330,10 @@ def process_window(iq, ring, read_end, w_now, ctx, t_abs_s=0.0):
         st.quiet_windows_max = max(getattr(st, "quiet_windows_max", 0), st.quiet_windows)
     elif sig.get("antenna_suspect") is False:
         st.quiet_windows = 0
-    if getattr(ctx, "slow", None):
+    if pair:
+        # 1.9.14: each stick's own grid, straight from its bytes, as one grid of the band (rtl_split.py).
+        ch = iq.grid()
+    elif getattr(ctx, "slow", None):
         # The Raspberry Pi 4 mode (slowmode.py, 1.9.7): the same grid bit for bit, a few frames at a time.
         import slowmode
         ch = slowmode.channelise(iq, float(fs), ctx.centre * 1e6)
@@ -407,16 +419,22 @@ def process_window(iq, ring, read_end, w_now, ctx, t_abs_s=0.0):
                        "state": "rate_limited", "reason": "backlog IQ capped at one window per 30 seconds"})
         else:
             ctx.last_backlog_recording = time.monotonic()
-        wide = np.empty(len(iq) * 2, dtype="<i2") if raw_allowed else None
-        if raw_allowed:
+        wide = None
+        if raw_allowed and pair:
+            wide = iq.raw                       # the window's ring frames as they are (rtl_split.FORMAT)
+        elif raw_allowed:
+            wide = np.empty(len(iq) * 2, dtype="<i2")
             wide[0::2] = np.clip(iq.real, -32768, 32767).astype(np.int16)
             wide[1::2] = np.clip(iq.imag, -32768, 32767).astype(np.int16)
+        if raw_allowed:
             name = window_id + ".iq"
             emit(ctx, {"schema_version": 2, "event_type": "window_recording", "window_id": window_id,
                        "name": name, "state": "requested"})
-            state = writer.samples(name, wide, {"format": "int16_iq_le", "sample_rate_hz": fs,
-                                               "centre_hz": ctx.centre * 1e6, "window_id": window_id,
-                                               "sample_start": sample_start, "utc_start": utc_start})
+            described = dict(getattr(ctx, "ring_format", None) or
+                             (iq.layout.recording() if pair else
+                              {"format": "int16_iq_le", "sample_rate_hz": fs, "centre_hz": ctx.centre * 1e6}))
+            described.update(window_id=window_id, sample_start=sample_start, utc_start=utc_start)
+            state = writer.samples(name, wide, described)
             emit(ctx, {"schema_version": 2, "event_type": "window_recording", "window_id": window_id,
                        "name": name, "state": state})
 

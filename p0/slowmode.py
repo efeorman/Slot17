@@ -22,6 +22,11 @@ runs beyond `wanted()`, and the detector does exactly what it did before 1.9.6. 
     cores. A portion of 4 blocks fits. On the development PC the join took 45 % less time and the grid 50 %.
   * 1.9.7: `--save-power` (the service passes it) saves nothing: a research record of every window's channel power,
     which nothing in the detector or the apps reads, about 1 GB an hour written to the card.
+  * 1.9.14: the RTL pair isn't joined at all (rtl_split.py). On a user's Raspberry Pi 4 the join alone took 1.09 s
+    of one core per second of signal, and two to four threads were no faster (1.06 to 1.17 s): the work waits on
+    memory, not on the cores. Each stick is now analysed at its own rate: the channel grid from each stick's own
+    FFT, and recognition on the stick that holds the channel. JOIN_BLOCKS and `join_int16` stay for a computer
+    that turns this mode on with the join (watch.sticks_apart: a centre off the channel raster).
   * The RTL pair's join, once both sticks are CATCH_UP_S behind, passes over that backlog of both at once, keeping
     one batch of the join, 50 ms (receiver_rtlsdr.py, `catch_up_s`). Gaps come seconds apart instead of every few
     milliseconds, and the windows between them are analysed as on any computer.
@@ -212,9 +217,10 @@ def channelise(iq, fs, centre_hz, frame_ms=None, chunk=GRID_FRAMES):
 class Session:
     """The share of the time this session analyses, from windows completed against the clock."""
 
-    def __init__(self, why, window_s):
+    def __init__(self, why, window_s, sticks_apart=False):
         self.why = why
         self.window_s = float(window_s)
+        self.sticks_apart = bool(sticks_apart)  # 1.9.14: the RTL pair analysed stick by stick (rtl_split.py)
         self.first = None                     # (monotonic time, windows) at the first completed window
         self.recent = collections.deque()     # (monotonic time, windows), the last SPAN_S
         self.overflow = 0                     # windows the analysis skipped because it fell behind
@@ -249,6 +255,8 @@ class Session:
                "share_last_minute": self.share(now, windows, self.recent[0] if self.recent else None),
                "passed_over_s": round(getattr(stats, "speed_skipped", 0) / float(getattr(stats, "fs", 6e6)), 1),
                "overflow_windows": self.overflow}
+        if self.sticks_apart:
+            out["sticks_apart"] = True
         status = receiver_status or {}
         for key in ("catch_ups", "caught_up_s"):
             if key in status:

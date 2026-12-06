@@ -634,7 +634,9 @@ def start_slow_mode(ctx, rx, why):
           f"stretch and analyses the rest; it says how much of the time it analyses", flush=True)
     if hasattr(rx, "catch_up_s"):
         rx.catch_up_s = slowmode.CATCH_UP_S
-    if hasattr(rx, "join_blocks"):
+    if getattr(rx, "split", False):
+        print("  Raspberry Pi 4 mode: the two RTL-SDRs aren't joined; each is analysed at its own rate", flush=True)
+    elif hasattr(rx, "join_blocks"):
         rx.join_blocks = slowmode.JOIN_BLOCKS
     if getattr(ctx, "save_power", False):
         # 1.9.7: a research record nothing reads, about 1 GB an hour to the card (slowmode.py).
@@ -796,6 +798,33 @@ def analysis_worker(ring, ctx):
         ctx.stats.worker_alive = False
 
 
+def sticks_apart(slow_why, kind, rx, centre):
+    """The RTL pair's layout when this session keeps its two sticks apart (rtl_split.py, 1.9.14), else None: only
+    the RTL pair, only in the Raspberry Pi 4 mode. An Airspy or an RSP has nothing to join, and a Raspberry Pi 5
+    keeps the join. Sets the receiver's `split` when it says yes. A centre whose channels don't fall on the
+    sticks' whole bins (watch.py --freq off the 25 kHz raster) keeps the join, and says so."""
+    if not slow_why or kind != "rtlsdr2" or not hasattr(rx, "split"):
+        return None
+    import rtl_split
+    try:
+        pair = rtl_split.Layout(rx.rate, rx.stitcher.centres, centre * 1e6, sys.modules[type(rx).__module__].OUT_GAIN)
+    except ValueError as exc:
+        print(f"  Raspberry Pi 4 mode: the two RTL-SDRs stay joined ({exc})", flush=True)
+        return None
+    rx.split = True
+    return pair
+
+
+def window_maker(ctx):
+    """What the analysis worker turns each window's ring samples into: complex64 I/Q, or, for the RTL pair in the
+    Raspberry Pi 4 mode, the two sticks' bytes (rtl_split.Window), converted later where they are needed."""
+    pair = getattr(ctx, "pair", None)
+    if pair is not None:
+        import rtl_split
+        return lambda seg16: rtl_split.Window(seg16, pair)
+    return slowmode.iq_from_int16 if getattr(ctx, "slow", None) else _iq_from_int16
+
+
 def _analysis_worker(ring, ctx):
     """Consume windows from the ring, strictly behind the producer's write.
 
@@ -810,7 +839,7 @@ def _analysis_worker(ring, ctx):
     last_report = 0
     max_lag = ring.cap - 2 * want           # stay this far from the write head
     slow = getattr(ctx, "slow", None)       # the Raspberry Pi 4 mode (slowmode.py); None on any other computer
-    to_iq = slowmode.iq_from_int16 if slow else _iq_from_int16
+    to_iq = window_maker(ctx)
     while not _stop.is_set():
         w = ring.write
         avail = w - read
@@ -1006,12 +1035,18 @@ def main():
         return failure.RECEIVER_UNAVAILABLE
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S-%fZ")
     outdir = os.path.join(paths.CAPTURES, f"{stamp}_{args.tag}_{centre:g}MHz")
+    # The Raspberry Pi 4 mode (slowmode.py): off on a Raspberry Pi 5 and any other computer unless set. Decided
+    # before the ring is made: with the RTL pair it keeps the two sticks apart (rtl_split.py, 1.9.14), and the ring
+    # then runs at the sticks' own rate. `fs` stays the receiver's nominal rate, for what it is known by.
+    slow_why = slowmode.wanted()
+    pair = sticks_apart(slow_why, kind, rx, centre)
+    ring_fs = rx.rate if pair is not None else fs
     recorder = recording.Recorder(outdir).start()
     stats = Stats()
-    stats.fs = fs
-    ring = Ring(RING_CAP_S * fs)
-    ctx = Ctx(fs=fs, centre=centre, dl=load_downlink_channels(), threshold_db=threshold,
-              want_samples=int(WINDOW_S * fs), hop_s=WINDOW_S, overlap_s=WINDOW_OVERLAP_S, outdir=outdir,
+    stats.fs = ring_fs
+    ring = Ring(RING_CAP_S * ring_fs)
+    ctx = Ctx(fs=ring_fs, centre=centre, dl=load_downlink_channels(), threshold_db=threshold,
+              want_samples=int(WINDOW_S * ring_fs), hop_s=WINDOW_S, overlap_s=WINDOW_OVERLAP_S, outdir=outdir,
               save_snippets=not args.no_snippets, save_power=args.save_power,
               log_candidates=args.log_candidates,
               recorder=recorder, trend=TrendTracker(), history=BurstHistory(),
@@ -1019,9 +1054,9 @@ def main():
               events=deque(maxlen=256), verbose=True, confirm=not args.no_confirm,
               t_start=time.time(), t_start_mono=time.monotonic(), notifier=None,
               confirm_workers=args.check_threads)
-    # The Raspberry Pi 4 mode (slowmode.py): off on a Raspberry Pi 5 and any other computer unless set.
-    slow_why = slowmode.wanted()
-    ctx.slow = slowmode.Session(slow_why, WINDOW_S) if slow_why else None
+    ctx.pair = pair
+    ctx.ring_format = pair.recording() if pair is not None else None
+    ctx.slow = slowmode.Session(slow_why, WINDOW_S, sticks_apart=pair is not None) if slow_why else None
     if ctx.slow:
         start_slow_mode(ctx, rx, slow_why)
     import pipeline as _pipeline
@@ -1031,12 +1066,14 @@ def main():
     heartbeat = args.heartbeat or os.path.join(runtime, "watch.heartbeat")
     os.makedirs(os.path.dirname(os.path.abspath(heartbeat)), exist_ok=True)
     session = {"schema_version": 2, "utc_start": ctx.t_start, "software": provenance(),
-               "settings": vars(args), "centre_hz": centre * 1e6, "sample_rate_hz": fs,
+               "settings": vars(args), "centre_hz": centre * 1e6, "sample_rate_hz": ring_fs,
                "threshold_db": threshold, "gain": rx.gain_record(), **rx.session_fields(),
                "receiver": {"kind": kind, "name": receivers.name(kind)},
                "classification": "TETRA physical layer; vehicle identity and distance unknown",
                **({"slow_computer": {"why": slow_why, "join_blocks": getattr(rx, "join_blocks", None),
-                                     "grid_frames": slowmode.GRID_FRAMES, "save_power": False}}
+                                     "grid_frames": pair.chunk if pair is not None else slowmode.GRID_FRAMES,
+                                     "save_power": False,
+                                     **({"sticks_apart": ctx.ring_format} if pair is not None else {})}}
                   if ctx.slow else {})}
     recording.atomic_json(os.path.join(outdir, 'session.json'), session)
 
@@ -1050,7 +1087,11 @@ def main():
     ctx.host_sampler = diagnostics.HostSampler(recorder).start()
     from marking import Marks
     marks = Marks(ctx, ring)
-    print(f"Watching {centre:g} MHz at {args.rate:g} MSPS, threshold {threshold:g} dB")
+    if pair is not None:
+        print(f"Watching {centre:g} MHz with two RTL-SDRs at {pair.rate / 1e6:g} MS/s each, analysed apart, "
+              f"threshold {threshold:g} dB")
+    else:
+        print(f"Watching {centre:g} MHz at {args.rate:g} MSPS, threshold {threshold:g} dB")
     print(f"Session: {outdir}")
     print(f"Receiver: {receivers.name(kind)}")
     print("RF alerts require TETRA training recognition; vehicle type and distance are unknown.", flush=True)

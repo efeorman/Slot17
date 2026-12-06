@@ -61,7 +61,22 @@ def newest_capture():
     return files[-1]
 
 
+def refuse_other_formats(path):
+    """A recording whose description names a format other than int16 I/Q (the RTL pair's bytes in the Raspberry Pi 4
+    mode, rtl_split.py) can't be read as int16: say so instead of reading noise (found in review, 6 December 2026)."""
+    for described in (str(path) + ".json", os.path.splitext(path)[0] + ".json"):
+        try:
+            with open(described, encoding="utf-8") as fh:
+                fmt = json.load(fh).get("format")
+        except (OSError, ValueError, AttributeError):
+            continue
+        if fmt not in (None, "int16_iq_le"):
+            raise SystemExit(f"{path} holds {fmt!r}, not int16 I/Q: the two RTL-SDR sticks' bytes side by side "
+                             "(p0/rtl_split.py, unpack). This tool reads int16 I/Q only.")
+
+
 def load(path):
+    refuse_other_formats(path)
     meta_path = os.path.splitext(path)[0] + ".json"
     if os.path.exists(meta_path):
         meta = json.load(open(meta_path, encoding="utf-8"))
@@ -89,6 +104,7 @@ def stream_psd(path, nperseg, chunk_samples=8_000_000, max_seconds=None):
 
     Returns (freqs_hz, psd_db, fs, centre_hz, meta, seconds_used).
     """
+    refuse_other_formats(path)
     meta_path = os.path.splitext(path)[0] + ".json"
     meta = (json.load(open(meta_path, encoding="utf-8"))
             if os.path.exists(meta_path)

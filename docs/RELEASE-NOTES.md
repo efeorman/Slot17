@@ -13,6 +13,8 @@
 
 **First installation:** follow the [README](https://github.com/efeorman/Slot17#readme): the server and the Pi (steps 1 to 3), then the [iPhone](https://github.com/efeorman/Slot17#iphone) or [Android](https://github.com/efeorman/Slot17#android) app. No server? See [Without a server](https://github.com/efeorman/Slot17#without-a-server). The one-line installer always installs the latest release.
 
+**New in 1.9.14:** A Raspberry Pi 4 with two RTL-SDRs no longer joins them into one stream: each is analysed at its own rate, which takes about half the work, so the Pi 4 analyses more of the time; `bash ~/Slot17/setup.sh doctor` shows how much on its **Speed** line. Checking candidates also stays on all its threads in the Raspberry Pi 4 mode. A Raspberry Pi 5 and the other receivers work as before.
+
 **New in 1.9.13:** `bash ~/Slot17/setup.sh doctor` no longer stops with a `PermissionError` on a Pi where a folder such as `/opt/slot17-display` is closed to your user, and with `sudo` it now reads your own settings instead of saying they are missing.
 
 **New in 1.9.12:** A Pi checks each update in a copy before installing it, and 1.9.10 and 1.9.11 made that check twice as long as it should be, so a Raspberry Pi could put the update off at every start. 1.9.12 takes the usual time again; 1.9.10 and 1.9.11 were not released for that reason.

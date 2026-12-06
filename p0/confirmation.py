@@ -69,10 +69,13 @@ def confirm(iq, fs, centre_hz, hit, selected_index=None):
     regions = intervals(hit, fs, len(iq))
     if selected_index is not None:
         regions = regions[selected_index:selected_index + 1]
+    # One RTL-SDR stick in the Raspberry Pi 4 mode (rtl_split.StickView) brings its own: its rate isn't a whole
+    # multiple of the 75 kHz the recognition works at. Every other source is an array and uses examine.tune.
+    tune = getattr(iq, "tune", None) or examine.tune
     for lo, hi in regions:
         if hi <= lo:
             continue
-        bb, rate = examine.tune(iq[lo:hi], fs, centre_hz, target)
+        bb, rate = tune(iq[lo:hi], fs, centre_hz, target)
         r = examine.analyse(bb, rate)
         for burst in r['phy']['bursts']:
             if burst['accepted'] and 'matched_burst' not in hit:

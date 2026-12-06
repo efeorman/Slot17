@@ -121,6 +121,9 @@ REALTIME = (
     "test_receivers.WholeDetectorOnAnRsp1b.test_bursts_through_the_rsp1b_path_are_recognised",
     "test_rtlsdr.Threads.test_a_stream_and_a_clean_end",
     "test_rtlsdr.WholeDetectorOnAnRtlPair.test_bursts_across_both_halves_are_recognised",
+    # 1.9.14: the RTL pair kept apart in the Raspberry Pi 4 mode, and joined on a Pi 5
+    "test_rtl_split.WholeDetector.test_bursts_on_both_sticks_are_recognised_without_a_join",
+    "test_rtl_split.WholeDetector.test_a_raspberry_pi_5_still_joins",
 )
 pre = subprocess.run([sys.executable, "-B", "p0/preflight.py", "--offline"], capture_output=True, text=True)
 out = pre.stdout

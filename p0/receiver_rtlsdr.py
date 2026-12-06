@@ -146,6 +146,9 @@ class Receiver:
         # then nothing below differs.
         self.catch_up_s = None
         self.join_blocks = None
+        # 1.9.14, the Raspberry Pi 4 mode only (rtl_split.py): no join. Both sticks' aligned bytes go into the ring
+        # as they are, four bytes a position, and every count to the ring is in the sticks' own samples.
+        self.split = False
 
     # --- the session ---------------------------------------------------------------------------------
     def bind(self, sink):
@@ -252,7 +255,8 @@ class Receiver:
 
     def session_fields(self):
         return {"agc": False, "bias_t": False, "rate_per_stick": self.rate, "ppm": list(self.ppm),
-                "stick_centres_hz": list(self.stitcher.centres), "handover_hz": self.centre_hz}
+                "stick_centres_hz": list(self.stitcher.centres), "handover_hz": self.centre_hz,
+                **({"sticks_apart": True} if self.split else {})}
 
     def close(self):
         """Cancel both streams, wait for their threads and the joining one, then close each stick once. A stick
@@ -320,7 +324,7 @@ class Receiver:
                 self._cond.notify_all()
         except Exception:                            # noqa: BLE001 - nothing may escape into librtlsdr
             if self.sink is not None:
-                self.sink.lost(lambda: int(n) // 2 * OUT_FS // self.rate)
+                self.sink.lost(lambda: self._out(int(n) // 2))
 
     # --- joining -------------------------------------------------------------------------------------
     def _ready(self):
@@ -390,18 +394,32 @@ class Receiver:
             self.counters["backlog_max_ms"] = round(max(backlogs) / self.rate * 1000, 1)
             lost = self._newly_lost()
         if caught > 0:
-            self.sink.skip(caught * OUT_FS // self.rate)
+            self.sink.skip(self._out(caught))
         if lost > 0:
             self.sink.drop(lost)
         if raw is not None:
             self._join(raw)
         return raw is not None
 
+    def _out(self, samples):
+        """A number of each stick's samples as positions in the ring: 6 MSPS joined, or the sticks' own (split)."""
+        return samples if self.split else samples * OUT_FS // self.rate
+
     def _join(self, raw):
         for st, r in zip(self.sticks, raw):
             sat = int(np.count_nonzero(r == 0)) + int(np.count_nonzero(r == 255))
             st.saturated += sat
             st.last_share = sat / len(r)
+        if self.split:
+            # The Raspberry Pi 4 mode (rtl_split.py, 1.9.14): nothing joined, nothing delayed.
+            import rtl_split
+            out = rtl_split.pack(raw[0], raw[1])
+            if not self._started:
+                self._started = True
+                self.sink.first(len(out) // 2, 0.0)
+            self.sink.push(out)
+            self.counters["joined_s"] = round(self.counters["joined_s"] + len(raw[0]) / 2 / self.rate, 3)
+            return
         if self.join_blocks:
             # The Raspberry Pi 4 mode (slowmode.py, 1.9.7): the same numbers, a few blocks at a time.
             import slowmode
@@ -490,8 +508,7 @@ class Receiver:
         Until 24 November 2026 overflow was reported apart from the rest, first as the two sticks' sum (twice the
         time), then as the larger of their totals, which lost a later overflow of the other stick (both found in
         review). One rule now covers overflow, losses found from the timing and the gaps realignment makes."""
-        total = min(st.overflow_lost + st.skipped + st.skip + st.lost - st.excused for st in self.sticks) \
-            * OUT_FS // self.rate
+        total = self._out(min(st.overflow_lost + st.skipped + st.skip + st.lost - st.excused for st in self.sticks))
         new = total - self._loss_reported
         if new <= 0:
             return 0

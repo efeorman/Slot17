@@ -244,6 +244,17 @@ The C stand-in's checks on the Pi:
   (`slowmode.join_int16`): the same numbers bit for bit, about 45 % less time on the development PC, where half
   of the join was copying spectra too large for the cache (3.6 MB for a batch of 25 blocks, 14 MB for the 100 a
   computer that has fallen behind takes; a Pi 4 has 1 MB of cache).
+- **1.9.14: no join on a Raspberry Pi 4** (`p0/rtl_split.py`). Measured on the user's Pi 4 with the detector
+  stopped: the join alone 1.09 s of one core per second of signal; on 2, 3 or 4 threads 1.06, 1.12 and 1.17 s.
+  In the Raspberry Pi 4 mode the ring holds both sticks' bytes side by side (A_I A_Q B_I B_Q, positions at the
+  stick rate); each window makes the grid from each stick's own FFT (n = rate / 2.5 kHz, ten bins a channel,
+  Hann window, frames averaged in pairs: 0.8 ms columns, scaled to the joined grid's power), takes each stick's
+  DC off with the window's mean over 16 stretches of one FFT length, and recognises a burst on its own stick:
+  `examine.tune_rational`, the 6 MSPS first stage decimating by 4, then a rational step to exactly 75 kHz. The
+  input level is both sticks added, every 32nd position. On the development PC: 0.09 s per second of signal
+  against 0.21 s for 1.9.13's join and analysis. Recordings are `rtl_pair_u8` (`rtl_split.unpack`). A centre
+  off the 25 kHz raster keeps the join. A Raspberry Pi 5 keeps the join: it has the time, and its grid is
+  the one the drives so far were measured with.
 - The whole detector recognised bursts on channels 1, 49, 99, 100, 150 and 198 (both ends of the band, both
   sides of each DC spike, and both sides of the handover) and on no other channel.
 

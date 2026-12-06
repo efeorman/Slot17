@@ -373,6 +373,12 @@ def make(out, session=None, window=None, everything=False, recordings=False, run
                         progress(f"recording {rec.name}")
                     store(z, rec, f"drives/{r['session']}/{rec.name}", pace)
                     manifest["files"][f"drives/{r['session']}/{rec.name}"] = rec.stat().st_size
+                    # What the bytes are (format, rate, centre; since 1.9.14 also the RTL pair's own format):
+                    # without it a recording can't be read (found in review, 6 December 2026).
+                    described = rec.with_name(rec.name + ".json")
+                    if described.is_file() and described.stat().st_size < 1 << 16:
+                        add(f"drives/{r['session']}/{described.name}",
+                            described.read_text(encoding="utf-8", errors="replace"))
         manifest.update(seconds=round(time.monotonic() - started, 1), dropped_samples_before=before,
                         dropped_samples_after=dropped_now())
         z.writestr("manifest.json", json.dumps(manifest, indent=1))
@@ -401,7 +407,7 @@ def ask(args):
         args.drive, args.everything = rows[int(pick) - 1]["session"], choice == "3"
         window = input("  Only part of it? Minutes after the start, for example 30-50 [all]: ").strip()
         args.window = window or None
-        args.recordings = choice == "3" and input("  With its recordings (7.5 MB each)? [y/N]: ").strip().lower().startswith("y")
+        args.recordings = choice == "3" and input("  With its recordings (up to 7.5 MB each)? [y/N]: ").strip().lower().startswith("y")
     return args
 
 

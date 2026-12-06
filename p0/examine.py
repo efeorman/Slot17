@@ -60,6 +60,8 @@ def channel_to_hz(ch, centre_hz):
 
 
 def load_iq(path, max_seconds=None, fs=6_000_000.0):
+    from analyze import refuse_other_formats
+    refuse_other_formats(path)
     raw = np.fromfile(path, dtype=np.int16)
     if max_seconds:
         raw = raw[:int(max_seconds * fs) * 2]
@@ -105,6 +107,15 @@ def tune(iq, fs, centre_hz, target_hz, out_fs=CHANNEL_FS):
     # least ten times the final rate, so what folds onto the kept band lies deep in its stop band.
     if down % STAGE1_DOWN or fs / STAGE1_DOWN < 10 * out_fs:
         return tune_direct(iq, fs, centre_hz, target_hz, out_fs)
+    y = _first_stage(iq, fs, centre_hz, target_hz, STAGE1_DOWN)
+    y = resample_poly(y, 1, down // STAGE1_DOWN)
+    return y.astype(np.complex64), fs / down
+
+
+def _first_stage(iq, fs, centre_hz, target_hz, down1):
+    """The first stage of `tune`: STAGE1_TAPS of low-pass shifted to the target through the taps, every `down1`th
+    output kept, then the rest of the shift at that lower rate."""
+    n = len(iq)
     df = float(target_hz - centre_hz) / float(fs)      # cycles per input sample
     key = float(fs)
     if key not in _STAGE1:
@@ -116,12 +127,47 @@ def tune(iq, fs, centre_hz, target_hz, out_fs=CHANNEL_FS):
     x = np.asarray(iq, dtype=np.complex64)
     # Advance by `half` so the filter is centred on each kept sample (no added delay).
     shifted = np.concatenate([x[half:], np.zeros(half, np.complex64)])
-    y = upfirdn(taps, shifted, 1, STAGE1_DOWN)[: (n + STAGE1_DOWN - 1) // STAGE1_DOWN]
+    y = upfirdn(taps, shifted, 1, down1)[: (n + down1 - 1) // down1]
     m = np.arange(len(y), dtype=np.float64)
     # The rest of the shift at the lower rate; the phase is reduced mod 1 before float32 (see below).
-    y *= np.exp(-2j * np.pi * np.mod(df * STAGE1_DOWN * m, 1.0)).astype(np.complex64)
-    y = resample_poly(y, 1, down // STAGE1_DOWN)
-    return y.astype(np.complex64), fs / down
+    y *= np.exp(-2j * np.pi * np.mod(df * down1 * m, 1.0)).astype(np.complex64)
+    return y
+
+
+STICK_STAGE1_DOWN = 4            # tune_rational's first stage: 2.56 MS/s to 640 kHz, 2.88 MS/s to 720 kHz
+_RATIONAL = {}                   # (up, down): the low-pass resample_poly designs for that ratio, made once
+
+
+def tune_rational(iq, fs, centre_hz, target_hz, out_fs=CHANNEL_FS):
+    """`tune` for an RTL-SDR stick's own 2.56 or 2.88 MS/s, giving exactly `out_fs` (1.9.14).
+
+    The Raspberry Pi 4 mode analyses the RTL pair without joining it (rtl_split.py), and those rates aren't whole
+    multiples of 75 kHz: `tune` would decimate 2.56 MS/s by round(fs / out_fs) = 34, to 75 294 Hz. Two stages, as
+    `tune` has: its first stage (the same 31-tap, 200 kHz low-pass, designed at the stick's rate) keeping every
+    fourth sample, then one rational step at that rate, 640 kHz to 75 kHz being 15/128 (720 kHz: 5/48), with the
+    filter resample_poly designs for that ratio, made once. At 2.56 MS/s the first stage passes the kept 37.5 kHz
+    within 0.02 dB and takes what folds onto it (602.5 kHz and up) down by 74 dB or more; `tune`'s at 6 MSPS by 67.
+    Measured on the development PC: 1.2 ms a burst region, against 2.7 ms in one rational step and 1.8 ms for
+    `tune` at 6 MSPS; the same decisions and carriers as the joined stream (tests/test_rtl_split.py)."""
+    first = float(fs) / STICK_STAGE1_DOWN
+    up, down = _ratio(first, out_fs)
+    rate = first * up / down
+    if len(iq) == 0:
+        return np.zeros(0, np.complex64), rate
+    y = _first_stage(iq, fs, centre_hz, target_hz, STICK_STAGE1_DOWN)
+    key = (up, down)
+    if key not in _RATIONAL:
+        from scipy.signal import firwin
+        widest = max(up, down)
+        _RATIONAL[key] = firwin(2 * 10 * widest + 1, 1.0 / widest, window=("kaiser", 5.0))
+    y = resample_poly(y, up, down, window=_RATIONAL[key])
+    return y.astype(np.complex64), rate
+
+
+def _ratio(fs, out_fs):
+    from fractions import Fraction
+    r = Fraction(int(round(out_fs)), int(round(fs)))
+    return r.numerator, r.denominator
 
 
 def tune_direct(iq, fs, centre_hz, target_hz, out_fs=CHANNEL_FS):

@@ -17,7 +17,7 @@ import unittest
 
 REQUIRED_TESTS = ("test_detection.py", "test_local_config.py", "test_health.py", "test_notifications.py", "test_phy.py",
                   "test_reliability.py", "test_runtime.py", "test_review_fixes.py", "test_receivers.py",
-                  "test_rtlsdr.py", "test_autocal.py")
+                  "test_rtlsdr.py", "test_autocal.py", "test_rtl_split.py")
 MIN_TESTS = 70
 
 # --tests-if-changed, for the start of every drive. Until 1.2.8 each start ran the whole suite (32 to 34 s
@@ -66,6 +66,8 @@ REALTIME_TESTS = (
     "test_receivers.WholeDetectorOnAnRsp1b.test_bursts_through_the_rsp1b_path_are_recognised",
     "test_rtlsdr.Threads.test_a_stream_and_a_clean_end",
     "test_rtlsdr.WholeDetectorOnAnRtlPair.test_bursts_across_both_halves_are_recognised",
+    "test_rtl_split.WholeDetector.test_bursts_on_both_sticks_are_recognised_without_a_join",
+    "test_rtl_split.WholeDetector.test_a_raspberry_pi_5_still_joins",
 )
 
 

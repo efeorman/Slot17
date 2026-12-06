@@ -277,6 +277,8 @@ def main():
     if not args.snippet:
         ap.print_help()
         return 0
+    from analyze import refuse_other_formats
+    refuse_other_formats(args.snippet)
     raw = np.fromfile(args.snippet, dtype=np.int16)
     iq = raw[0::2].astype(np.float32) + 1j * raw[1::2].astype(np.float32)
     r = impulsiveness(iq, args.fs)

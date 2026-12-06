@@ -2,6 +2,49 @@
 
 What changed, why, and what was tried and left out. Newest first. Figures come from our own car, receiver and drives; yours will differ.
 
+## 1.9.14: a Raspberry Pi 4 analyses its two RTL-SDRs without joining them (6 December 2026)
+
+Why: a Raspberry Pi 4 user with two RTL-SDRs saw the doctor's **Speed** line at 60 to 61 %: the detector analysed
+about three fifths of the time. Measured on that Pi (the detector stopped), joining the two sticks into one 6 MSPS
+stream took 1.09 s of one core per second of signal, more than the Pi has on one core, and spreading it over 2, 3 or
+4 threads took 1.06, 1.12 and 1.17 s: the join waits on memory, not on arithmetic (from_u8 0.18, FFT 0.26,
+bins 0.11, inverse FFT 0.44, to_int16 0.11 s).
+
+- In the Raspberry Pi 4 mode, with the RTL-SDR pair only, the two sticks are no longer joined (`p0/rtl_split.py`).
+  The receiver puts both sticks' bytes side by side in the ring as they come (4 bytes a sample); each analysis
+  window makes the channel grid from each stick's own FFT (1024 points at 2.56 MS/s, 1152 at 2.88 MS/s: ten 2.5 kHz
+  bins per channel, 0.8 ms columns) and recognises a burst on the stick that holds its channel, tuned straight to
+  75 kHz. Channels 0 to 99 come from stick A, 100 to 199 from stick B, as before.
+- On the development PC the whole analysis of a busy band takes 0.09 s per second of signal, against 0.21 s for the
+  join and the analysis of 1.9.13 (`pi4_split_bench.py`, 8 bursts every third of a second, all recognised both
+  ways). The join's thread is gone: packing the bytes takes under 0.01 s. The grid takes only each channel's bins out of
+  each few milliseconds' spectrum while it is still in the processor's cache: a window's whole spectrum is 3.2 MB,
+  three times a Raspberry Pi 4's cache.
+- The same 200 channels, the same raster, the same frequency correction and the same thresholds: in the tests, noise
+  levels agree with the joined grid within 1 dB and bursts within 1.5 dB on the band's ends, beside each stick's
+  centre and on both sides of the handover, the same candidates are found, and recognition gives the same carrier
+  frequency within 10 Hz.
+- Each stick's DC is taken off with the window's own mean, measured over 16 stretches of one FFT length. Not over
+  every nth sample: a steady carrier at a multiple of the rate over n folds onto 0 Hz there, and put such a mean
+  38 counts out in a test (found in review before release).
+- Recordings of a window and sighting snapshots keep the sticks' bytes as they are, described as `rtl_pair_u8` with
+  both sticks' centres; `analyze.py`, `examine.py` and `impulse.py` say so instead of reading them as int16.
+  Support packages now include each recording's description.
+- The input level adds both sticks and stays within int16, as the joined stream did: a strong pulse in two
+  overloaded sticks reads as saturating, not as a corrupt block that drops the window (found in review).
+- The learned frequency correction keeps its key (the nominal 6 MSPS), so it carries over between a Pi 4 and a Pi 5.
+- Confirmation threads: samples the Raspberry Pi 4 mode passes over on purpose no longer count as lost samples, which
+  put checking on one thread for five minutes, or for the rest of the drive at the second time.
+- A Raspberry Pi 5, a PC, the Airspy and the RSP receivers work as before; so does the Pi 4 mode with a centre off the
+  25 kHz raster (`watch.py --freq`), or one that puts a channel exactly on the boundary of both sticks' shares
+  (382.5125 MHz), which keeps the join and says so.
+- Tried and left out: the join on several threads (no faster on the Pi 4, above); tuning a burst in one rational
+  step from 2.56 MS/s (2.7 ms a region against 1.8 ms at 6 MSPS; the two steps used take 1.2 ms); a first step that
+  decimates by 8 (0.8 dB lower at a channel's edge and 15 dB less rejection where it folds).
+- Found in review: in the window overlap a burst that starts within about 0.4 ms of where one window hands over to
+  the next can be counted by both windows in this mode (2 of 36 start times in a sweep across the boundary, 0.2 ms
+  apart). The 60 s alert cooldown keeps it to one message.
+
 ## 1.9.13: the doctor on a Pi with a folder closed to its user (6 December 2026)
 
 Why: on a Raspberry Pi 4 user's Pi, `bash ~/Slot17/setup.sh doctor` stopped with `PermissionError` on

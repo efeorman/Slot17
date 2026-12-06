@@ -78,11 +78,14 @@ class Marks:
             try:
                 samples = self.ring.extract(start, stop - start)
                 name = event["mark_id"] + ".iq"
-                state = self.ctx.recorder.samples(name, samples,
-                    {"format": "int16_iq_le", "sample_rate_hz": self.ctx.fs,
-                     "centre_hz": self.ctx.centre * 1e6, "sample_start": start, "sample_stop": stop,
-                     "mark": event, "dropped_sample_boundaries": list(self.ctx.stats.discontinuities),
-                     "timestamp_basis": "host request time aligned approximately to sample clock"})
+                # The ring's own samples: int16 I/Q, or the RTL pair's bytes in the Raspberry Pi 4 mode (rtl_split.py).
+                described = dict(getattr(self.ctx, "ring_format", None) or
+                                 {"format": "int16_iq_le", "sample_rate_hz": self.ctx.fs,
+                                  "centre_hz": self.ctx.centre * 1e6})
+                described.update({"sample_start": start, "sample_stop": stop,
+                                  "mark": event, "dropped_sample_boundaries": list(self.ctx.stats.discontinuities),
+                                  "timestamp_basis": "host request time aligned approximately to sample clock"})
+                state = self.ctx.recorder.samples(name, samples, described)
             except BufferError:
                 state, name = "overwritten", None
             emit(self.ctx, {"schema_version": 2, "event_type": "mark_recording",
