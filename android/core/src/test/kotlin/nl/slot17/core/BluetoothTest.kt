@@ -246,6 +246,41 @@ class BluetoothTest {
         assertNull(feed.fullState(5.0 + LinkTracker.CAR_STALE + 0.1))
     }
 
+    private fun resign(raw: ByteArray, counter: Long): ByteArray {
+        val head = raw.copyOf(raw.size - BluetoothFormat.TAG_BYTES)
+        head[6] = (counter and 0xFF).toByte()
+        head[7] = ((counter shr 8) and 0xFF).toByte()
+        head[8] = ((counter shr 16) and 0xFF).toByte()
+        head[9] = ((counter shr 24) and 0xFF).toByte()
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256").apply {
+            init(javax.crypto.spec.SecretKeySpec(key, "HmacSHA256"))
+        }.doFinal(head).copyOf(BluetoothFormat.TAG_BYTES)
+        return head + mac
+    }
+
+    @Test
+    fun newerChannelsAndStatusOverlayThePeriodicWholeState() {
+        val (stateFrames, _) = message("state")
+        val rawStatus = assertNotNull(hexBytes(fixture["frames"]!!.jsonArray[0].jsonObject["hex"]!!.jsonPrimitive.content))
+        val rawChannels = assertNotNull(hexBytes(fixture["frames"]!!.jsonArray[2].jsonObject["hex"]!!.jsonPrimitive.content))
+        val feed = BluetoothFeed(key)
+        for (f in stateFrames) feed.receive(f, 5.0)
+        assertTrue(!feed.live(5.0), "carState says stopped")
+        assertEquals(0, feed.piState(null, 5.0)!!.channels.size)
+
+        assertEquals(BluetoothFeed.Received.State, feed.receive(resign(rawChannels, 9L), 6.0))
+        val afterChannels = assertNotNull(feed.piState(null, 6.5))
+        assertEquals(listOf(154, 9), afterChannels.channels.map { it.ch })
+        assertEquals(0.6, afterChannels.channels[0].age, 1e-9)
+        assertEquals(0.5, afterChannels.snapshotAge, 1e-9)
+        assertEquals(2, afterChannels.doctor?.items?.size)
+
+        assertEquals(BluetoothFeed.Received.State, feed.receive(resign(rawStatus, 10L), 7.0))
+        assertTrue(feed.live(7.0))
+        assertEquals("running", feed.piState(null, 7.2)!!.detector.state)
+        assertEquals(0.2, feed.piState(null, 7.2)!!.snapshotAge, 1e-9)
+    }
+
     @Test
     fun aFileComesInPiecesAndReads() {
         val (frames, want) = message("file")

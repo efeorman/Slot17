@@ -440,10 +440,18 @@ class BluetoothFeed(key: ByteArray? = null) {
 
     /**
      * The detector as Bluetooth last told it: from the whole state (it has the reasons, such as why it stopped),
-     * else from the status frames of a car computer before 1.6.0.
+     * overlaid by any newer status frame, else from the status frames of a car computer before 1.6.0.
      */
-    fun currentDetector(now: Double): DetectorState? =
-        fullState(now)?.detector ?: detector.takeIf { now - statusAt <= LinkTracker.CAR_STALE }
+    fun currentDetector(now: Double): DetectorState? {
+        fullState(now)?.let { s ->
+            val d = detector
+            if (statusAt > carStateAt && d != null) {
+                return if (d.state == s.detector.state) d.copy(reasons = s.detector.reasons) else d
+            }
+            return s.detector
+        }
+        return detector.takeIf { now - statusAt <= LinkTracker.CAR_STALE }
+    }
 
     /** The car is live over Bluetooth: a fresh state that says the detector runs, by LinkTracker's rule. */
     fun live(now: Double): Boolean = currentDetector(now)?.state.let { it == "running" || it == "degraded" }
@@ -455,18 +463,32 @@ class BluetoothFeed(key: ByteArray? = null) {
     fun dataAge(now: Double): Double = now - maxOf(carStateAt, statusAt, channelsAt)
 
     /**
-     * What the screens show when only Bluetooth brings data. From a 1.6.0 car computer its whole state, aged since
-     * it came; from an older one the last server state with Bluetooth's detector and channels on top.
+     * What the screens show when Bluetooth brings data. From a 1.6.0 car computer its whole state overlaid with
+     * any newer immediate status/channels frames (sent on every match, while the whole state goes every 2 s);
+     * from an older one the last server state with Bluetooth's detector and channels on top.
      */
     fun piState(base: PiState?, now: Double): PiState? {
         fullState(now)?.let { s ->
-            val age = max(0.0, now - carStateAt)
-            return s.copy(snapshotAge = age, channels = s.channels.map { it.copy(age = it.age + age) }, matches = emptyList())
+            val newest = maxOf(carStateAt, statusAt, channelsAt)
+            val det = if (statusAt > carStateAt && detector != null) {
+                val d = detector!!
+                if (d.state == s.detector.state) d.copy(reasons = s.detector.reasons) else d
+            } else {
+                s.detector
+            }
+            val rows = if (channelsAt > carStateAt) {
+                val channelAge = max(0.0, now - channelsAt)
+                channels.map { it.copy(age = it.age + channelAge) }
+            } else {
+                val stateAge = max(0.0, now - carStateAt)
+                s.channels.map { it.copy(age = it.age + stateAge) }
+            }
+            return s.copy(snapshotAge = max(0.0, now - newest), detector = det, channels = rows, matches = emptyList())
         }
         val d = detector ?: return null
-        val aged = channels.map { it.copy(age = it.age + (now - channelsAt)) }
+        val aged = channels.map { it.copy(age = it.age + max(0.0, now - channelsAt)) }
         val start = base ?: PiState(snapshotAge = 0.0, detector = d, channels = emptyList(), matches = emptyList())
-        return start.copy(snapshotAge = max(0.0, now - statusAt), detector = d, channels = aged, matches = emptyList())
+        return start.copy(snapshotAge = max(0.0, now - maxOf(statusAt, channelsAt)), detector = d, channels = aged, matches = emptyList())
     }
 
     /** A signed control frame for the car computer, or null before any frame came from it. */

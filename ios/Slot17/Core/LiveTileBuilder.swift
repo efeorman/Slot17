@@ -183,9 +183,9 @@ struct SoftwareNoteSeen {
 /// When to send an update: at once for what matters, otherwise sparingly. The tile's clocks count
 /// up on the device by themselves, so time passing never needs an update.
 struct LiveTilePolicy {
-    /// Ordinary changes (another dB, another channel, another burst) at most this often. Apple asks
-    /// for "only the most significant states" on CarPlay; the server can change it (`tile_gap_s`).
-    var minInterval: TimeInterval = 10
+    /// Ordinary changes (another dB, another channel, another burst) at most this often. Matches
+    /// `display/app-config.json`'s `tile_gap_s` (3 s) when running without a server; the server can change it.
+    var minInterval: TimeInterval = 3
     /// A periodic update just to move the stale date on, so the tile can say "not updating" honestly.
     static let keepAlive: TimeInterval = 20
     /// The tile shows "Not updating" if nothing arrives for this long.

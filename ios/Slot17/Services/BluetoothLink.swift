@@ -247,6 +247,8 @@ final class BluetoothLink: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
         guard characteristic.uuid == Self.frames else { return }
         if characteristic.isNotifying {
+            // CoreBluetooth finishes MTU negotiation after didConnect; re-read here so logs report the negotiated MTU.
+            mtu = peripheral.maximumWriteValueLength(for: .withoutResponse) + 3
             state = .connected
             note("Bluetooth connected to the car computer (MTU \(mtu.map(String.init) ?? "default"))")
         } else if let error {

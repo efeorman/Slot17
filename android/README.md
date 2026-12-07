@@ -48,4 +48,6 @@ Pi has internet: the whole state, the Pi screen's actions and the Pi log; an act
 Bluetooth within 8 s also goes through the server, and setting up again needs no server once the phone has the key.
 1.12.0: Bluetooth without a server, with a pairing code. 1.12.1: a long value beside a label no longer squeezes the
 label (a user's Samsung showed "On the car computer" one letter wide, drawn through its value), and the system's
-navigation bar stays hidden until a swipe up from the bottom edge.
+navigation bar stays hidden until a swipe up from the bottom edge. 1.12.2: the Bluetooth feed applies immediate
+channel and status frames on top of the 2-second car state instead of holding meters and detector state behind the
+older snapshot.

@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 
 /// The Bluetooth link's frames, as shared/parity/ble-frames.json says the car computer makes them (1.4.0).
@@ -190,6 +191,40 @@ final class BluetoothTests: XCTestCase {
         XCTAssertFalse(feed.live(5), "the detector stopped")
         XCTAssertEqual(feed.piState(base: nil, now: 7)?.snapshotAge ?? 0, 2, accuracy: 1e-9)
         XCTAssertNil(feed.fullState(5 + LinkTracker.carStale + 0.1))
+    }
+
+    private func resign(_ raw: Data, counter: UInt32) -> Data {
+        var head = [UInt8](raw.dropLast(BluetoothFormat.tagBytes))
+        head[6] = UInt8(counter & 0xFF)
+        head[7] = UInt8((counter >> 8) & 0xFF)
+        head[8] = UInt8((counter >> 16) & 0xFF)
+        head[9] = UInt8((counter >> 24) & 0xFF)
+        let tag = Array(HMAC<SHA256>.authenticationCode(for: head, using: SymmetricKey(data: key))).prefix(BluetoothFormat.tagBytes)
+        return Data(head + tag)
+    }
+
+    func testNewerChannelsAndStatusOverlayThePeriodicWholeState() throws {
+        let (stateFrames, _) = try message("state")
+        let rawFrames = try XCTUnwrap(fixture["frames"] as? [[String: Any]])
+        let rawStatus = try XCTUnwrap(hexData(try XCTUnwrap(rawFrames[0]["hex"] as? String)))
+        let rawChannels = try XCTUnwrap(hexData(try XCTUnwrap(rawFrames[2]["hex"] as? String)))
+        var feed = BluetoothFeed(key: key)
+        for f in stateFrames { _ = feed.receive(f, now: 5) }
+        XCTAssertFalse(feed.live(5), "carState says stopped")
+        XCTAssertEqual(feed.piState(base: nil, now: 5)?.channels.count, 0)
+
+        // Immediate channels and status frames arrive after carState (higher counters, same boot).
+        XCTAssertEqual(feed.receive(resign(rawChannels, counter: 9), now: 6), .state)
+        let afterChannels = try XCTUnwrap(feed.piState(base: nil, now: 6.5))
+        XCTAssertEqual(afterChannels.channels.map(\.ch), [154, 9], "newer immediate channels must not wait for next 2 s carState")
+        XCTAssertEqual(afterChannels.channels[0].age, 0.1 + 0.5, accuracy: 1e-9)
+        XCTAssertEqual(afterChannels.snapshotAge, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(afterChannels.doctor?.items.count, 2, "carState metadata stays intact")
+
+        XCTAssertEqual(feed.receive(resign(rawStatus, counter: 10), now: 7), .state)
+        XCTAssertTrue(feed.live(7), "newer immediate status updates liveness right away")
+        XCTAssertEqual(feed.piState(base: nil, now: 7.2)?.detector.state, "running")
+        XCTAssertEqual(feed.piState(base: nil, now: 7.2)?.snapshotAge ?? -1, 0.2, accuracy: 1e-9)
     }
 
     func testAFileComesInPiecesAndReads() throws {

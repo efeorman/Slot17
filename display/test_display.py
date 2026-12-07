@@ -1104,6 +1104,12 @@ class BluetoothPublisherTests(unittest.TestCase):
         self.assertEqual(set(m), {"id", "ch", "strength_db", "age_s", "rule"})
         self.assertAlmostEqual(m["age_s"], 0.5)
         self.assertEqual(self.sent[-1]["bluetooth"]["state"], "connected")
+        # Channels and status are fed before matches so the phone already has the fresh channel row
+        # when the matches frame triggers a beep and Live Activity update.
+        match_step = self.link.fed[-2:]
+        self.assertIn("channels", match_step[0])
+        self.assertIn("matches", match_step[1])
+        self.assertEqual([c["ch"] for c in match_step[0]["channels"]], [154])
 
     def test_the_state_follows_the_keepalive(self):
         heartbeat(self.hb, self.s1)

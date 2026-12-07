@@ -419,9 +419,15 @@ struct BluetoothFeed {
     func fullState(_ now: Double) -> PiState? { now - carStateAt <= LinkTracker.carStale ? carState : nil }
 
     /// The detector as Bluetooth last told it: from the whole state (it has the reasons, such as why it stopped),
-    /// else from the status frames of a car computer before 1.6.0.
+    /// overlaid by any newer status frame, else from the status frames of a car computer before 1.6.0.
     func currentDetector(_ now: Double) -> DetectorState? {
-        if let state = fullState(now) { return state.detector }
+        if let state = fullState(now) {
+            if statusAt > carStateAt, var d = detector {
+                if d.state == state.detector.state { d.reasons = state.detector.reasons }
+                return d
+            }
+            return state.detector
+        }
         return now - statusAt <= LinkTracker.carStale ? detector : nil
     }
 
@@ -437,27 +443,42 @@ struct BluetoothFeed {
     /// Seconds since Bluetooth last brought the car's own data: a whole state, the status or the channels.
     func dataAge(_ now: Double) -> Double { now - max(carStateAt, statusAt, channelsAt) }
 
-    /// What the screens show when only Bluetooth brings data. From a 1.6.0 car computer its whole state, aged since
-    /// it came; from an older one the last server state with Bluetooth's detector and channels on top.
+    /// What the screens show when Bluetooth brings data. From a 1.6.0 car computer its whole state overlaid with
+    /// any newer immediate status/channels frames (sent on every match, while the whole state goes every 2 s);
+    /// from an older one the last server state with Bluetooth's detector and channels on top.
     func piState(base: PiState?, now: Double) -> PiState? {
         if var state = fullState(now) {
-            let age = max(0, now - carStateAt)
-            state.snapshotAge = age
-            state.channels = state.channels.map { row in
-                var aged = row
-                aged.age += age
-                return aged
+            let newest = max(carStateAt, statusAt, channelsAt)
+            state.snapshotAge = max(0, now - newest)
+            if statusAt > carStateAt, var d = detector {
+                if d.state == state.detector.state { d.reasons = state.detector.reasons }
+                state.detector = d
+            }
+            if channelsAt > carStateAt {
+                let channelAge = max(0, now - channelsAt)
+                state.channels = channels.map { row in
+                    var aged = row
+                    aged.age += channelAge
+                    return aged
+                }
+            } else {
+                let stateAge = max(0, now - carStateAt)
+                state.channels = state.channels.map { row in
+                    var aged = row
+                    aged.age += stateAge
+                    return aged
+                }
             }
             state.matches = []
             return state
         }
         guard let detector else { return nil }
         var state = base ?? PiState(snapshotAge: 0, detector: detector, channels: [], matches: [])
-        state.snapshotAge = max(0, now - statusAt)
+        state.snapshotAge = max(0, now - max(statusAt, channelsAt))
         state.detector = detector
         state.channels = channels.map { row in
             var aged = row
-            aged.age += now - channelsAt
+            aged.age += max(0, now - channelsAt)
             return aged
         }
         state.matches = []

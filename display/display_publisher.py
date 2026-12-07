@@ -1750,13 +1750,15 @@ class Publisher:
             link.was_subscribed = False
             return
         changed = state != link.sent_detector
+        # Send status and channels before matches so the phone already has the updated channel row
+        # (for repeatNeeded, meters, and the Live Activity) the instant the matches frame arrives.
+        if new or changed or now_mono - link.last_feed >= KEEPALIVE_S:
+            link.last_feed, link.sent_detector = now_mono, state
+            link.feed({"status": self.detector_state(now_mono), "channels": self.channels.snapshot(now_mono)})
         if new:
             link.feed({"matches": [{"id": m["id"], "ch": m["ch"], "strength_db": m["strength_db"],
                                     "age_s": round(max(0.0, now_mono - m["seen"]), 3), "rule": m.get("rule")}
                                    for m in new]})
-        if new or changed or now_mono - link.last_feed >= KEEPALIVE_S:
-            link.last_feed, link.sent_detector = now_mono, state
-            link.feed({"status": self.detector_state(now_mono), "channels": self.channels.snapshot(now_mono)})
         listening = link.subscribed()
         joined, link.was_subscribed = listening and not link.was_subscribed, listening
         if listening and (joined or changed or self.state_due or now_mono - link.last_state >= BLUETOOTH_STATE_EVERY_S):

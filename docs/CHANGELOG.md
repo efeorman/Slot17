@@ -2,6 +2,31 @@
 
 What changed, why, and what was tried and left out. Newest first. Figures come from our own car, receiver and drives; yours will differ.
 
+## 1.9.15: immediate Bluetooth channel and status updates, and Live Activity refresh on Bluetooth (7 December 2026)
+
+Why: over Bluetooth, the Pi's publisher already pushed compact `CHANNELS` and `STATUS` frames immediately whenever the
+detector updated, while full `carState` snapshots go out every 2 seconds. In both apps, once any `carState` had been
+received, `BluetoothFeed.piState()` returned that snapshot verbatim, so the meters and detector status waited up to 2 s
+behind the immediate frames. On iPhone, `bluetooth.changed` also did not call `updateLiveTile`, leaving the Live
+Activity (Lock Screen, Dynamic Island and CarPlay) waiting for the next poll, and without a display server the built-in
+Live Activity minimum interval defaulted to 10 s instead of the server's 3 s.
+
+- **iPhone app 1.10.2 & Android app 1.12.2 (`Bluetooth.swift`, `Bluetooth.kt`):** `BluetoothFeed.piState()` and
+  `currentDetector()` overlay newer immediate `CHANNELS` (`channelsAt > carStateAt`) and `STATUS`
+  (`statusAt > carStateAt`, preserving `carState.detector.reasons` while the detector state is unchanged) onto the last
+  `carState` snapshot.
+- **Publisher (`display/display_publisher.py`):** `_feed_bluetooth()` pushes fresh `status` and `channels` before
+  `matches` when new matches arrive, so the app's Bluetooth feed already holds the latest channel strengths when the
+  match notification is handled.
+- **iPhone app 1.10.2 (`AppModel.swift`, `LiveTileBuilder.swift`, `BluetoothLink.swift`):** `bluetooth.changed` triggers
+  `updateLiveTile(Mono.now())` while listening (still gated by `LiveTilePolicy`), the offline `LiveTilePolicy`
+  `minInterval` default is aligned from 10 s to 3 s (matching `display/app-config.json`'s `tile_gap_s`), and the
+  Bluetooth link re-reads the negotiated ATT MTU after notification enablement so logs report the real negotiated size
+  instead of the pre-exchange 23 bytes.
+- **Not changed:** the detector, its thresholds and window size, the Live Activity's strict urgency rules, and the
+  server's clock-offset check (`GET /api/clock`). Signed updates bring the publisher change to the Pi; install the new
+  apps on the phones.
+
 ## 1.9.14: a Raspberry Pi 4 analyses its two RTL-SDRs without joining them (6 December 2026)
 
 Why: a Raspberry Pi 4 user with two RTL-SDRs saw the doctor's **Speed** line at 60 to 61 %: the detector analysed

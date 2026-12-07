@@ -161,7 +161,11 @@ final class AppModel: ObservableObject {
         bluetooth.deliver = { [weak self] matches, at in self?.bluetoothMatches(matches, receivedAt: at) }
         bluetooth.answered = { [weak self] in self?.bluetoothAnswers($0) }
         bluetooth.fileArrived = { [weak self] in self?.bluetoothFile($0) }
-        bluetooth.changed = { [weak self] in self?.refresh() }
+        bluetooth.changed = { [weak self] in
+            guard let self else { return }
+            self.refresh()
+            if self.listening { self.updateLiveTile(Mono.now()) }
+        }
         bluetooth.note = { [weak self] in self?.note($0) }
         support.client = client
         support.sendOp = { [weak self] kind, fields, apply in self?.sendOp(kind: kind, fields: fields, update: apply) }

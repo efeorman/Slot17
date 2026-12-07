@@ -318,11 +318,11 @@ final class LiveTilePolicyTests: XCTestCase {
         XCTAssertTrue(p.shouldSend(state(), now: 120), "moves the stale date on")
     }
 
-    func testOrdinaryChangesWaitTenSeconds() {
+    func testOrdinaryChangesWaitThreeSeconds() {
         var p = LiveTilePolicy()
         p.didSend(state(db: 30), now: 100)
-        XCTAssertFalse(p.shouldSend(state(db: 31), now: 109.9))
-        XCTAssertTrue(p.shouldSend(state(db: 31), now: 110))
+        XCTAssertFalse(p.shouldSend(state(db: 31), now: 102.9))
+        XCTAssertTrue(p.shouldSend(state(db: 31), now: 103))
     }
 
     func testAnotherChannelIsAnOrdinaryChange() {
@@ -331,7 +331,7 @@ final class LiveTilePolicyTests: XCTestCase {
         var other = state()
         other.channel = 60
         XCTAssertFalse(p.shouldSend(other, now: 101), "no beep came with it, so it can wait")
-        XCTAssertTrue(p.shouldSend(other, now: 110))
+        XCTAssertTrue(p.shouldSend(other, now: 103))
     }
 
     func testTheServerCanChangeTheSpacing() {
