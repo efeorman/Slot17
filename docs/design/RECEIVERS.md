@@ -257,6 +257,11 @@ The C stand-in's checks on the Pi:
   the one the drives so far were measured with.
 - The whole detector recognised bursts on channels 1, 49, 99, 100, 150 and 198 (both ends of the band, both
   sides of each DC spike, and both sides of the handover) and on no other channel.
+- **1.9.16: the shortest candidate.** detect.py needs 4.0 ms in whole columns: seven of the joined grid's 0.64 ms
+  (4.48 ms) but only five of these 0.8 ms. 1.9.14 so passed pulses of 3.2 to 4 ms that the join never did: a Pi 4
+  user's band edge gave 16,562 such candidates in 100 minutes, none recognised. The Pi 4 grid now needs 4.48 ms,
+  six columns (`rtl_split.MIN_BURST_S`); on synthetic bands it passes no pulse of 3.6 ms or less, and whole
+  control bursts at 5 to 7 dB as often as the joined grid.
 
 **The updater's time.** A signed release is tested in a copy within 70 s on the Pi (`p0/update.py`); since 1.9.3 a slower computer gets one and a half times what its own last check suggests, up to 300 s.
 The tests that run the whole detector on stand-in receivers, and the pair's calibration on synthetic captures,

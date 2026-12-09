@@ -2,6 +2,27 @@
 
 What changed, why, and what was tried and left out. Newest first. Figures come from our own car, receiver and drives; yours will differ.
 
+## 1.9.16: the Raspberry Pi 4 mode makes no candidates of pulses shorter than a TETRA burst (9 December 2026)
+
+Why: after 1.9.14 a Raspberry Pi 4 user's detector found over 16,000 candidates in one session of about 100
+minutes and recognised none; the sessions of 1.9.13 before it had 2 to 84. Of 16,581 candidates, 16,562 lasted
+exactly 4.0 ms, and over 90 % were on channels 195 to 199 (384.875 to 385.0 MHz) and on channel 100, the two ends of
+stick B's share. They wrote 1.1 GB of recordings and kept the checking busy. The best of the others matched a
+training word at 0.65 to 0.72, each at another frequency offset (up to 8 kHz): not radios.
+
+- The cause was 1.9.14's grid, not the receiver. detect.py counts a burst's length in whole columns and needs 4.0 ms.
+  The joined grid's columns are 0.64 ms, so 4.0 ms takes seven of them (4.48 ms); the Pi 4 mode's are 0.8 ms, and
+  five of them are exactly 4.0 ms. Pulses of 3.2 to 4 ms that the joined grid never passed came through. The 1.9.14
+  entry's "the same thresholds" was true of the level and not of the length.
+- From 1.9.16 a candidate in the Raspberry Pi 4 mode needs the joined grid's 4.48 ms, which is six of its columns
+  (`rtl_split.MIN_BURST_S`). Every other receiver and computer keeps detect.MIN_BURST_S as it was.
+- Measured on synthetic bands (8 channels, 5 start positions, 16 dB): bursts cut to 3.0, 3.2, 3.4 and 3.6 ms became
+  candidates 10, 22, 32 and 40 times of 40 with five columns, 0 times with six, and 0, 0, 0 and 5 times joined. At
+  4.4 ms and longer all three agree (40 of 40). Whole control bursts at 5, 6 and 7 dB became candidates 26, 43 and
+  48 times of 48 with six columns, against 22, 40 and 48 joined; at 4 dB 2 against 8, below what can be recognised.
+- Tests: `test_rtl_split.ShortPulses` (3.4 ms pulses beside two whole bursts: candidates only for the whole bursts,
+  split and joined, and most pulses with 1.9.14's five columns, so the test reaches the case).
+
 ## 1.9.15: immediate Bluetooth channel and status updates, and Live Activity refresh on Bluetooth (7 December 2026)
 
 Why: over Bluetooth, the Pi's publisher already pushed compact `CHANNELS` and `STATUS` frames immediately whenever the

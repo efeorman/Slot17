@@ -328,6 +328,9 @@ def detect(ch, threshold_db=DEFAULT_THRESHOLD_DB, downlink_channels=None,
     # a real radio uses ONE channel, an ignition spike lights up dozens at the
     # same instant. See impulse.py.
     channel_bursts = {}
+    # The shortest candidate. A grid can set its own: the Raspberry Pi 4's split grid (rtl_split.py) keeps what the
+    # joined grid's 0.64 ms columns let through, because its 0.8 ms columns would round 4.0 ms differently (1.9.16).
+    min_burst_s = getattr(ch, "min_burst_s", MIN_BURST_S)
 
     for row in range(ch.power.shape[0]):
         f_hz = float(ch.channel_hz[row])
@@ -339,7 +342,7 @@ def detect(ch, threshold_db=DEFAULT_THRESHOLD_DB, downlink_channels=None,
             continue
 
         dur = (stops - starts) * ch.frame_s
-        keep = (dur >= MIN_BURST_S) & (dur <= MAX_BURST_S)
+        keep = (dur >= min_burst_s) & (dur <= MAX_BURST_S)
         if own is not None:
             begin = starts * ch.frame_s
             keep &= (begin >= own[0]) & (begin < own[1])

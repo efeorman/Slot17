@@ -204,6 +204,67 @@ class Grid(unittest.TestCase):
             lay.stick_of(None)
 
 
+def band_with_pulses(pulses, snr=16, seconds=0.35, seed=11):
+    """A band with TETRA bursts cut short: (channel, start in s, length in s), as from the Pi 4 user's band edge."""
+    import tetra_gen
+    fs = 6_000_000
+    n = int(fs * seconds)
+    rng = np.random.default_rng(seed)
+    iq = ((rng.standard_normal(n, dtype=np.float32) + 1j * rng.standard_normal(n, dtype=np.float32)) * 30
+          ).astype(np.complex64)
+    cal, t = CZ.load_calibration(), np.arange(n) / fs
+    for k, (ch, start, length) in enumerate(pulses):
+        tx = tetra_gen.make_transmission(seconds, 75000, kind="cub", frames=[0], seed=seed + 7 * k + ch,
+                                         first_frame_offset_s=start)
+        tx = resample_poly(tx, 80, 1)[:n].astype(np.complex64)
+        t0 = np.flatnonzero(np.abs(tx) > 0.05 * np.abs(tx).max())[0] / fs
+        tx[(t < t0) | (t >= t0 + length)] = 0
+        offset = (380.0125e6 + ch * 25000) * (1 + cal * 1e-6) - C.OUT_CENTRE
+        tx *= np.exp(2j * np.pi * offset * np.arange(n) / fs).astype(np.complex64)
+        iq += tx * np.sqrt(1800 * 10 ** (snr / 10) * tetra_gen.snr_bandwidth_hz() / fs)
+    return iq
+
+
+@FULL_ONLY                                   # the updater's copy keeps its time; the full checks run it
+class ShortPulses(unittest.TestCase):
+    """1.9.16: 0.8 ms columns would pass 4.0 ms as five of them, where the joined grid needs seven of 0.64 ms (4.48
+    ms). On a Pi 4 user's band edge 1.9.14 made 16,562 candidates in 100 minutes of pulses that 1.9.13 never had."""
+
+    @classmethod
+    def setUpClass(cls):
+        CZ.use_calibration(None)
+        cls.pulsed = (20, 60, 99, 100, 150, 170, 197, 198)
+        cls.whole = (40, 130)                         # whole bursts beside them still count
+        pulses = [(ch, 0.05 + 0.033 * i + 0.00029 * (i % 3), 3.4e-3) for i, ch in enumerate(cls.pulsed)]
+        pulses += [(ch, 0.075 + 0.033 * i, 1.0) for i, ch in enumerate(cls.whole)]
+        iq, window, _ = joined_and_split(band_with_pulses(pulses))
+        cls.joined = slowmode.channelise(iq, float(C.OUT_FS), C.OUT_CENTRE)
+        cls.split = window.grid()
+
+    def found(self, grid):
+        return sorted(h["tetra_channel"] for h in
+                      detect.detect(grid, threshold_db=6.0, downlink_channels=set(), require_periodic=False))
+
+    def test_the_joined_grids_shortest_candidate(self):
+        self.assertAlmostEqual(S.MIN_BURST_S, 7 * 0.00064)
+        self.assertAlmostEqual(self.split.min_burst_s, S.MIN_BURST_S)
+        self.assertFalse(hasattr(self.joined, "min_burst_s"), "every other grid keeps detect.MIN_BURST_S")
+
+    def test_pulses_of_3_4_ms_are_no_candidates_split_or_joined(self):
+        self.assertEqual(self.found(self.joined), sorted(self.whole))
+        self.assertEqual(self.found(self.split), sorted(self.whole))
+
+    def test_five_columns_would_have_let_them_through(self):
+        self.split.min_burst_s = detect.MIN_BURST_S          # 1.9.14's rule, to show the test reaches the case
+        try:
+            found = self.found(self.split)
+            self.assertTrue(set(self.whole) <= set(found))
+            # a 3.4 ms pulse covers four or five columns, depending on where it starts
+            self.assertGreaterEqual(len(set(found) & set(self.pulsed)), 6, found)
+        finally:
+            self.split.min_burst_s = S.MIN_BURST_S
+
+
 class Tuning(unittest.TestCase):
     def test_exactly_75_khz_from_a_sticks_rate(self):
         x = np.zeros(70000, np.complex64)

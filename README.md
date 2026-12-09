@@ -551,7 +551,7 @@ The public repository runs these tests by itself, on every push to `main` and ev
 
 | Command | What it covers |
 |---|---|
-| `python -B p0/preflight.py --offline --tests` | The detector: 458 tests. Before every detector start the Pi runs them only if its code changed since they last passed, and every 20th start (not on a computer that needs over 2 minutes for them, such as a Pi 4); otherwise a smoke test of a few seconds (`--tests-if-changed`). On the Pi, real-time checks that are the only failures are a note that the computer is slow; `--strict`, as in CI and before a release, makes them failures |
+| `python -B p0/preflight.py --offline --tests` | The detector: 461 tests. Before every detector start the Pi runs them only if its code changed since they last passed, and every 20th start (not on a computer that needs over 2 minutes for them, such as a Pi 4); otherwise a smoke test of a few seconds (`--tests-if-changed`). On the Pi, real-time checks that are the only failures are a note that the computer is slow; `--strict`, as in CI and before a release, makes them failures |
 | `python -m unittest display/test_hardening.py` | Server and Pi limits |
 | `python -m unittest display/test_app_backend.py` | What the app uses on the server |
 | `python -m unittest display/test_display.py` | Display logic |

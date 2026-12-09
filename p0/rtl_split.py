@@ -18,6 +18,11 @@ detector analysed 61 % of the time (Engineering Log, 6 December 2026). Here noth
       - the recognition gets the stick that holds the candidate's channel (`source`): only the stretches it checks
         are converted, at the stick's rate and centre, and examine.tune_rational brings them to exactly 75 kHz.
       - the input level (`health`): both sticks' samples added together, which has the power the joined stream had.
+  * The shortest candidate (`MIN_BURST_S`): what the joined grid lets through, 4.48 ms, not detect.MIN_BURST_S
+    itself. detect.py counts whole columns: 4.0 ms is seven of the joined grid's 0.64 ms columns (4.48 ms) but five
+    of these 0.8 ms ones (4.0 ms), so 1.9.14 also passed pulses of 3.2 to 4 ms that the join never had. On a Pi 4
+    user's band edge that was 16,562 candidates in 100 minutes, none of them TETRA, with the checking busy and 1.1 GB
+    of recordings (7 December 2026). From 1.9.16 a candidate here needs six columns, 4.8 ms.
   * Each stick's DC spike, at its own centre (12.5 kHz from channels 49/50 and 149/150), which the join left out:
     the window's own mean I and Q of each stick are taken off instead of 127.5, measured over DC_BLOCKS stretches
     of one FFT length each. Not over every nth sample: a steady carrier at a multiple of the rate / n folds onto
@@ -28,10 +33,13 @@ detector analysed 61 % of the time (Engineering Log, 6 December 2026). Here noth
 Only with the RTL pair and only in the Raspberry Pi 4 mode (watch.py). A Raspberry Pi 5 and every other computer
 keep the join; an Airspy or an RSP has nothing to join.
 """
+import math
+
 import numpy as np
 from scipy import fft as sfft
 
 import channelize as CZ
+import detect
 import examine
 
 FORMAT = "rtl_pair_u8"
@@ -42,6 +50,9 @@ PAIR = 2                       # FFT frames averaged into one column (0.8 ms)
 CHUNK = 32                     # frames transformed at a time: in the cache (a multiple of four: slowmode.join_int16)
 DC_BLOCKS = 16                 # the DC estimate: 16 stretches of one FFT length, spread over the window (2 %)
 JOINED_FFT = 1920              # the joined grid's FFT at 6 MSPS (240 channels of 8 bins): the power's reference
+JOINED_FRAME_S = PAIR * JOINED_FFT / 6e6   # the joined grid's column, 0.64 ms
+# The shortest candidate the joined grid lets through: detect.MIN_BURST_S in whole 0.64 ms columns, 7 = 4.48 ms.
+MIN_BURST_S = math.ceil(detect.MIN_BURST_S / JOINED_FRAME_S - 1e-9) * JOINED_FRAME_S
 
 
 def pack(raw_a, raw_b):
@@ -218,9 +229,11 @@ class Window:
             powers.append(pchan.T)
             chans_all.append(chans)
             hz_all.append(base + chans * CZ.CHANNEL_HZ)
-        return CZ.Channelised(np.ascontiguousarray(np.concatenate(powers)), np.concatenate(hz_all).astype(float),
-                              np.concatenate(chans_all).astype(int), lay.frame_s, lay.centre_hz, float(lay.rate),
-                              occupancy_hz=np.concatenate(occupancy).astype(np.float32), cal_ppm=cal_ppm)
+        ch = CZ.Channelised(np.ascontiguousarray(np.concatenate(powers)), np.concatenate(hz_all).astype(float),
+                            np.concatenate(chans_all).astype(int), lay.frame_s, lay.centre_hz, float(lay.rate),
+                            occupancy_hz=np.concatenate(occupancy).astype(np.float32), cal_ppm=cal_ppm)
+        ch.min_burst_s = MIN_BURST_S                    # six 0.8 ms columns, not five (1.9.16)
+        return ch
 
     def _powers(self, cal_ppm):
         """Each stick's |FFT|^2 in its channels' bins, frames averaged in pairs: per stick [columns, bins], from the
