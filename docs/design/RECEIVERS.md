@@ -53,6 +53,18 @@ the detector starts, and until then the first try counted, so a whole drive coul
 - **Without internet at the first start:** the Pi image carries `librtlsdr0`, `rtl-sdr` and `file`, and the setup
   skips the package manager when everything is already installed.
 
+## Bias-T (1.9.17)
+
+Power up the antenna cable, for an LNA or an active antenna fed through it, is off at every start unless
+`~/.config/slot17-receiver.json` says `"bias_t": true` (every device of the receiver) or, for the RTL pair,
+`"bias_t": {"a": true, "b": false}` per stick (a stick left out is off). It belongs to the receiver the file names,
+like its gain; any other value stops the start with a message (`receiver.bias_t_for`). Two sticks with one serial
+can swap A and B between starts, so one on and one off is refused for them. A librtlsdr without
+`rtlsdr_set_bias_tee` can't switch it: off is then as before, on is refused. The Airspy gets the same calls in the
+same order, `airspy_set_rf_bias` with 1; the RSPs `rsp1aTunerParams.biasTEnable`. The doctor shows a Bias-T line
+when it is on or invalid, and session.json records it. A calibration or setup run keeps it (and `"slow_computer"`);
+choosing another receiver drops it.
+
 ## The Airspy Mini
 
 Unchanged. Its code moved from `watch.py` into `p0/receiver_airspy.py` without a change of order or setting:
@@ -76,7 +88,7 @@ SelectDevice, UnlockDeviceApi, GetDeviceParams, parameters, Init; at the end Uni
 - 6 MSPS, zero IF, 5 MHz bandwidth. 6 MSPS is still the RSP1B's native 14-bit range (2 to 6.048 MSPS). Zero IF
   puts the DC spike on 382.5 MHz, between channels 99 and 100; DC and IQ correction stay on.
 - AGC off and a fixed gain: the noise floor and "Rising" compare levels over minutes, so the gain must not move.
-- Bias-T off (no power up the antenna cable), the broadcast notch filters off, ppm 0 (the frequency is corrected
+- Bias-T off (no power up the antenna cable) unless `"bias_t"` turns it on (below), the broadcast notch filters off, ppm 0 (the frequency is corrected
   from `calibration.json`, as for the Airspy).
 - Only API 3.15 is accepted. Before anything is written, the parameters the API hands over are checked for
   values that would mean the structures are laid out differently.
@@ -136,7 +148,7 @@ the joined stream is 0.5 ms behind the sticks). The session's start is dated 0.5
 
 **Each stick, once per session:** sample rate, ppm correction (librtlsdr corrects the tuner and the sample rate
 from it), centre frequency, manual tuner gain (the nearest the tuner offers), the RTL2832's AGC off, bias-T
-off, buffers reset; then `rtlsdr_read_async` on a thread of its own. Stick A is the one whose USB serial sorts
+off unless `"bias_t"` turns it on for that stick, buffers reset; then `rtlsdr_read_async` on a thread of its own. Stick A is the one whose USB serial sorts
 first. Many sticks share the factory serial 00000001; then which is A can change between starts. Up to 3 ppm apart,
 both sticks get the mean of their corrections, and calibration saves one setting for both (TCXO sticks are
 about 1 ppm apart; two measured at 0.4 and 0.6 ppm used to be saved as 0 and 1, and then every start refused).

@@ -40,7 +40,7 @@ def make_callback(sink):
 class Receiver:
     """One Airspy session: open, configure, stream, and end it once."""
 
-    def __init__(self, kind="airspy", fs=6_000_000, centre_hz=382.5e6, gain=None, sink=None):
+    def __init__(self, kind="airspy", fs=6_000_000, centre_hz=382.5e6, gain=None, sink=None, bias_t=(False,)):
         import airspy_ctypes as A            # loads libairspy now, where watch.py always loaded it
         g = gain or {}
         self.A = A
@@ -48,6 +48,7 @@ class Receiver:
         self.fs = int(fs)
         self.centre_hz = centre_hz
         self.gain = (int(g.get("lna", 12)), int(g.get("mixer", 12)), int(g.get("vga", 12)))
+        self.bias_t = bool(bias_t and bias_t[0])     # off unless "bias_t": true (receiver.bias_t_for, 1.9.17)
         self.cb = make_callback(sink) if sink is not None else None
         self.dev = ctypes.c_void_p()
         self.initialized = self.opened = self.streaming = False
@@ -68,7 +69,7 @@ class Receiver:
             raise A.AirspyError(f"receiver does not advertise {self.fs} samples/s")
         lna, mixer, vga = self.gain
         for name, value in (("sample_type", A.SAMPLE_INT16_IQ), ("samplerate", self.fs),
-                            ("lna_agc", 0), ("mixer_agc", 0), ("rf_bias", 0), ("packing", 0),
+                            ("lna_agc", 0), ("mixer_agc", 0), ("rf_bias", int(self.bias_t)), ("packing", 0),
                             ("lna_gain", lna), ("mixer_gain", mixer), ("vga_gain", vga)):
             A.check(getattr(A.lib, "airspy_set_" + name)(self.dev, value), name)
         return self.info
@@ -90,7 +91,7 @@ class Receiver:
 
     def session_fields(self):
         """What session.json has always said about the Airspy's settings."""
-        return {"lna_agc": False, "mixer_agc": False, "rf_bias": False, "packing": False}
+        return {"lna_agc": False, "mixer_agc": False, "rf_bias": self.bias_t, "packing": False}
 
     def close(self):
         A = self.A

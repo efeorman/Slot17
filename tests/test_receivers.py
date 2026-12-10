@@ -255,6 +255,91 @@ class Settings(unittest.TestCase):
             self.assertNotEqual(run("--set", "nope").returncode, 0)
 
 
+class BiasT(unittest.TestCase):
+    """1.9.17: power up the antenna cable only when the settings file says so, and never by a guess."""
+
+    def bias(self, kind, data):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "r.json"
+            if data is not None:
+                path.write_text(json.dumps(data))
+            return receiver.bias_t_for(kind, path)
+
+    def test_off_unless_the_file_says_so(self):
+        self.assertEqual(self.bias("airspy", None), (False,))
+        self.assertEqual(self.bias("airspy", {"kind": "airspy"}), (False,))
+        self.assertEqual(self.bias("airspy", {"kind": "airspy", "bias_t": True}), (True,))
+        self.assertEqual(self.bias("rsp1b", {"kind": "rsp1b", "bias_t": True}), (True,))
+        self.assertEqual(self.bias("rtlsdr2", {"kind": "rtlsdr2", "bias_t": True}), (True, True))
+        self.assertEqual(self.bias("rtlsdr2", {"kind": "rtlsdr2", "bias_t": False}), (False, False))
+        self.assertEqual(self.bias("rtlsdr2", {"kind": "rtlsdr2", "bias_t": {"a": True}}), (True, False))
+        self.assertEqual(self.bias("rtlsdr2", {"kind": "rtlsdr2", "bias_t": {"b": True, "a": False}}), (False, True))
+        # Like a gain, it belongs to the receiver the file names: a session with another (--receiver) has none.
+        self.assertEqual(self.bias("airspy", {"kind": "rtlsdr2", "bias_t": True}), (False,))
+
+    def test_anything_else_is_refused(self):
+        for kind, value in (("airspy", "yes"), ("airspy", 1), ("airspy", {"a": True}), ("rtlsdr2", {"a": 1}),
+                            ("rtlsdr2", {"c": True}), ("rtlsdr2", {}), ("rtlsdr2", [True, False]), ("rsp1b", None)):
+            with self.assertRaises(receiver.ReceiverError, msg=(kind, value)) as e:
+                self.bias(kind, {"kind": kind, "bias_t": value})
+            self.assertIn("'bias_t' takes true or false", str(e.exception))
+        # setup.sh reads the kind from --show: a refused bias_t must not hide it.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "r.json"
+            path.write_text(json.dumps({"kind": "rtlsdr2", "bias_t": "yes"}))
+            run = subprocess.run([sys.executable, "-B", str(ROOT / "p0/receiver.py"), "--show"], capture_output=True,
+                                 text=True, env=dict(os.environ, SLOT17_RECEIVER_SETTINGS=str(path)))
+            shown = json.loads(run.stdout)
+            self.assertEqual((run.returncode, shown["kind"]), (0, "rtlsdr2"))
+            self.assertTrue(shown["bias_t"].startswith("refused:"))
+
+    def test_setup_and_calibration_keep_it(self):
+        """Until 1.9.17 a calibration (update_gain) and a setup run (save) wrote the file anew with only the kind
+        and gain: a "slow_computer" set by hand was dropped, and a bias_t would have been, leaving an LNA unpowered."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "r.json"
+            path.write_text(json.dumps({"kind": "rtlsdr2", "gain": {"ppm_a": 1}, "bias_t": {"a": True},
+                                        "slow_computer": True}))
+            receiver.update_gain("rtlsdr2", {"ppm_a": 2, "ppm_b": 3}, path)
+            self.assertEqual(json.loads(path.read_text()), {"kind": "rtlsdr2", "gain": {"ppm_a": 2, "ppm_b": 3},
+                                                            "bias_t": {"a": True}, "slow_computer": True})
+            receiver.save("rtlsdr2", path)                    # setup run again: everything kept
+            self.assertEqual(receiver.bias_t_for("rtlsdr2", path), (True, False))
+            self.assertEqual(json.loads(path.read_text())["gain"], {"ppm_a": 2, "ppm_b": 3})
+            receiver.save("airspy", path)                     # another receiver: its gain and bias-T go
+            self.assertEqual(json.loads(path.read_text()), {"kind": "airspy", "slow_computer": True})
+            self.assertEqual(receiver.bias_t_for("airspy", path), (False,))
+
+    def airspy_settings(self, bias_t):
+        calls, fake = AirspyUnchanged.fake(self)
+        with patch.dict(sys.modules, {"airspy_ctypes": fake}), \
+                patch("diagnostics.receiver_info", return_value={"firmware": "x"}):
+            import receiver_airspy
+            rx = receiver_airspy.Receiver("airspy", fs=6_000_000, centre_hz=382.5e6, gain={}, **bias_t)
+            rx.bind(Sink())
+            rx.open()
+            rx.close()
+        return [c[0] for c in calls], dict(c[:2] for c in calls if c[0].startswith("airspy_set_")), rx
+
+    def test_the_airspy_same_calls_in_the_same_order(self):
+        off_names, off, rx_off = self.airspy_settings({})
+        on_names, on, rx_on = self.airspy_settings({"bias_t": (True,)})
+        self.assertEqual(off_names, on_names)
+        self.assertEqual((off["airspy_set_rf_bias"], on["airspy_set_rf_bias"]), (0, 1))
+        self.assertEqual({k: v for k, v in on.items() if k != "airspy_set_rf_bias"},
+                         {k: v for k, v in off.items() if k != "airspy_set_rf_bias"})
+        self.assertFalse(rx_off.session_fields()["rf_bias"])
+        self.assertTrue(rx_on.session_fields()["rf_bias"])
+
+    def test_an_rsp(self):
+        for bias_t, want in (((False,), 0), ((True,), 1)):
+            rx, lib, _ = rsp(bias_t=bias_t)
+            rx.open()
+            rx.close()
+            self.assertEqual(lib.rx.rsp1aTunerParams.biasTEnable, want)
+            self.assertEqual(rx.session_fields()["bias_t"], bool(want))
+
+
 class OnlyTheChosenReceiverIsLoaded(unittest.TestCase):
     def loaded(self, kind):
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import receiver; receiver.backend(sys.argv[2]); "

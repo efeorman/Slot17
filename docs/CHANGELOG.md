@@ -2,6 +2,26 @@
 
 What changed, why, and what was tried and left out. Newest first. Figures come from our own car, receiver and drives; yours will differ.
 
+## 1.9.17: bias-T can be switched on, for an LNA fed through the antenna cable (10 December 2026)
+
+Why: users with an LNA that takes its power up the antenna cable asked whether Slot17 switches the bias-T on. It
+switched it off at every start, on every receiver, also after `rtl_biast -b 1`, so such an LNA had no power.
+
+- `"bias_t": true` in `~/.config/slot17-receiver.json` switches it on: for the Airspy Mini, the RSP1B or RSP1A, or
+  both RTL-SDRs of the pair; for the pair also per stick, `"bias_t": {"a": true, "b": false}`. Off stays the
+  default. Any other value stops the start with a message instead of a guess: about 4.5 V on an antenna or splitter
+  that shorts DC can do damage. It applies to the receiver the file names, like its gain.
+- Two sticks with one serial can swap A and B between starts, so one on and the other off is refused, as two ppm
+  corrections too far apart already were; both on works. A librtlsdr without `rtlsdr_set_bias_tee` can't switch it,
+  and with bias-T on the start says so.
+- The Airspy gets the same calls in the same order; only `airspy_set_rf_bias` takes 1 instead of 0.
+- The doctor shows a **Bias-T** line when it is on (a note) or set to a value the detector refuses (a problem).
+  session.json records it, per stick for the pair, and the detector's log says so at the start.
+- Fixed with it: a calibration (`calibrate.py`) and a setup run wrote the settings file anew with only the receiver
+  and its gain, which dropped a `"slow_computer"` set by hand and would have dropped `"bias_t"`. Both are kept now;
+  choosing another receiver drops the old one's gain and bias-T and keeps `"slow_computer"`.
+- Tests: `test_receivers.BiasT`, `test_rtlsdr.BiasT` (one through the whole detector), `scripts/test_doctor.BiasT`.
+
 ## 1.9.16: the Raspberry Pi 4 mode makes no candidates of pulses shorter than a TETRA burst (9 December 2026)
 
 Why: after 1.9.14 a Raspberry Pi 4 user's detector found over 16,000 candidates in one session of about 100

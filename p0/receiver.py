@@ -23,6 +23,10 @@ Every backend offers the same small interface, used by watch.py:
     python receiver.py --show                 # what is configured
     python receiver.py --set rsp1b            # what setup.sh does
     python receiver.py --usb "$(lsusb)"       # which known receivers an `lsusb` listing shows
+
+Bias-T (power up the antenna cable, for an LNA or an active antenna fed through it) is off unless the settings file
+says otherwise (1.9.17): "bias_t": true for every device of the receiver, or for the RTL pair {"a": true, "b": false}
+per stick. Anything else is refused rather than guessed: 4.5 V on an antenna that shorts DC can do damage.
 """
 import argparse
 import importlib
@@ -53,6 +57,11 @@ KINDS = {
     "rtlsdr2": {"name": "RTL-SDR pair", "module": "receiver_rtlsdr", "usb": ("0bda:2838", "0bda:2832"),
                 "devices": 2, "gain": {"tuner_gain_db10": 297, "rate_khz": 2560, "ppm_a": 0, "ppm_b": 0}},
 }
+
+
+# Settings that belong to the computer, not to the receiver: kept when setup changes the receiver (1.9.17).
+COMPUTER_SETTINGS = ("slow_computer",)
+BIAS_T = "bias_t"
 
 
 class ReceiverError(RuntimeError):
@@ -99,17 +108,44 @@ def gain_for(kind, path=None):
     return gain
 
 
+def bias_t_for(kind, path=None):
+    """Whether each of this kind's devices powers its antenna cable: a tuple of booleans, one per device (sticks A
+    and B for the RTL pair). Off unless the settings file says "bias_t": true, or for the RTL pair a per-stick
+    {"a": true, "b": false} (a stick left out is off). Anything else is refused: power up the cable isn't a guess."""
+    devices = KINDS[kind].get("devices", 1)
+    path = Path(path or SETTINGS)
+    if not path.exists():
+        return (False,) * devices
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ReceiverError(f"{path} can't be read ({exc})") from exc
+    # Like a gain, it belongs to the receiver the file names: a session started with another (--receiver) has none.
+    value = data.get(BIAS_T, False) if isinstance(data, dict) and data.get("kind") == kind else False
+    if isinstance(value, bool):
+        return (value,) * devices
+    if devices == 2 and isinstance(value, dict) and value and set(value) <= {"a", "b"} \
+            and all(isinstance(v, bool) for v in value.values()):
+        return (value.get("a", False), value.get("b", False))
+    per_stick = ', or {"a": true, "b": false} per stick' if devices == 2 else ""
+    raise ReceiverError(f"{path}: '{BIAS_T}' takes true or false{per_stick}, not {json.dumps(value)}")
+
+
 def save(kind, path=None):
-    """Write the kind, whole or not at all (setup.sh calls this through --set). A gain tuned for the same kind
-    is kept; one for another kind is dropped with it."""
+    """Write the kind, whole or not at all (setup.sh calls this through --set). A gain and a bias-T set for the
+    same kind are kept; for another kind they are dropped with it (power up the cable of a receiver it wasn't set
+    for would be a guess). What belongs to the computer, such as "slow_computer", is always kept (1.9.17)."""
     if kind not in KINDS:
         raise ReceiverError(f"unknown receiver {kind!r}; known: {', '.join(KINDS)}")
     path = Path(path or SETTINGS)
     data = {"kind": kind}
     try:
         old = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        if isinstance(old, dict) and old.get("kind") == kind and isinstance(old.get("gain"), dict):
-            data["gain"] = old["gain"]
+        if isinstance(old, dict):
+            same = old.get("kind") == kind
+            data.update({k: v for k, v in old.items() if k != "kind" and (same or k in COMPUTER_SETTINGS)})
+            if not isinstance(data.get("gain", {}), dict):
+                del data["gain"]
     except (OSError, ValueError):
         pass                                 # an unreadable file is replaced
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -135,7 +171,8 @@ def _write(path, data):
 
 def update_gain(kind, values, path=None):
     """Change some of this kind's tuned values in the settings file (calibrate.py sets an RTL pair's ppm_a and
-    ppm_b), keeping the rest; whole or not at all. Only for the kind the file already names."""
+    ppm_b), keeping the rest, the file's other settings ("bias_t", "slow_computer") included: until 1.9.17 a
+    calibration dropped them. Whole or not at all. Only for the kind the file already names."""
     if kind not in KINDS:
         raise ReceiverError(f"unknown receiver {kind!r}; known: {', '.join(KINDS)}")
     known = KINDS[kind]["gain"]
@@ -150,7 +187,7 @@ def update_gain(kind, values, path=None):
         raise ReceiverError(f"{path} can't be read ({exc})") from exc
     gain = dict(data.get("gain") or {}) if isinstance(data.get("gain"), dict) else {}
     gain.update(values)
-    data = {"kind": kind, "gain": gain}
+    data = dict(data, kind=kind, gain=gain)
     _write(path, data)
     return gain
 
@@ -224,8 +261,12 @@ def main(argv=None):
             return 0 if count is not None and (count == need if need > 1 else count >= need) else 1
         if args.show:
             kind = configured()
+            try:                                 # setup reads the kind from this: a bad bias_t mustn't hide it
+                bias = list(bias_t_for(kind))
+            except ReceiverError as exc:
+                bias = f"refused: {exc}"
             print(json.dumps({"kind": kind, "name": name(kind), "file": str(SETTINGS),
-                              "set": SETTINGS.exists()}))
+                              "set": SETTINGS.exists(), "bias_t": bias}))
         elif args.set:
             print(f"receiver: {name(args.set)} ({save(args.set)})")
         else:

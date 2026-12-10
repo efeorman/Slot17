@@ -445,6 +445,7 @@ Environment=SLOT17_CHECK_THREADS=2
 
 | Problem | What to do |
 |---|---|
+| An LNA that takes its power up the antenna cable gives **no signal, or less than without it** | Slot17 switches the receiver's bias-T off at every start, also after `rtl_biast -b 1`. Since 1.9.17 `"bias_t": true` in `~/.config/slot17-receiver.json` switches it on; see [Getting more out of the antenna](#getting-more-out-of-the-antenna) |
 | `ssh: Could not resolve hostname slot17.local` | Your computer and the Pi must be on the same network. Wait two minutes after power-up. Then use its address instead of `slot17.local`: your router's or hotspot's list of connected devices shows it, or `hostname -I` on the Pi with a keyboard and screen |
 | After updating itself to 1.9.3 or 1.9.4 the Pi **no longer starts the detector** and the app hears nothing from it; `journalctl -u tetra-detector.service` shows `FAIL: test_the_service_budget` | A start-up check read `deploy/tetra-detector.service`, which updates never replace. 1.9.8 fixes it. On the Pi, run once: `sed -i 's/^TimeoutStartSec=.*/TimeoutStartSec=600/' ~/Slot17/deploy/tetra-detector.service`, then `sudo systemctl start tetra-detector.service` or switch the Pi off and on. With the detector running again, it updates as usual. From 1.9.9 on, a Pi whose start check fails fetches the fix by itself, and from 1.9.10 the app and the doctor say which check failed |
 | On a Raspberry Pi 4, `slot17-setup.log` says **the checks failed** and names real-time checks such as `test_bursts_across_both_halves_are_recognised` | The images of 1.9.1 and 1.9.2 stopped when a real-time check didn't keep up, although nothing was wrong. Over SSH, run the install line: `curl -fsSL https://github.com/efeorman/Slot17/releases/latest/download/install.sh \| bash -s -- car`. It installs the newest release, which says so and goes on. Or write the newest image |
@@ -532,6 +533,8 @@ Every dB the band's quiet level rises is a dB of reach lost, and in a car it is 
 
 Parked with the ignition on, change one thing, wait a minute and read the floor: move the antenna away from the Pi, the phone and the chargers; unplug a charger; add ferrites to the receiver's USB lead and the power lead. What lowers the number is worth keeping.
 
+**An LNA (preamplifier)** helps most at the antenna, before the cable loses signal, and more with an RTL-SDR than with an Airspy or RSP. It amplifies strong signals outside the band as well, so turn the receiver's gain down by about as much as the LNA adds (for a pair of RTL-SDRs `"tuner_gain_db10"` in the `"gain"` of `~/.config/slot17-receiver.json`, in tenths of a dB), or choose one with a filter. An LNA with its own power works as it is. One that takes its power up the antenna cable needs the receiver's bias-T, which Slot17 switches off at every start unless that file says `"bias_t": true`, for example `{"kind": "rtlsdr2", "bias_t": true}` (since 1.9.17; for the pair also per stick, `"bias_t": {"a": true, "b": false}`). Restart the detector afterwards; `bash ~/Slot17/setup.sh doctor` shows a **Bias-T** line while it is on. Never switch it on with an antenna or splitter that shorts DC on that cable.
+
 ## Tests
 
 The detector's tests run on any computer with Python 3.10 or newer, without a receiver; the table says where a check needs Linux or more. The tests use saved and generated signals and fake hardware. They never open a receiver or send a real message.
@@ -551,7 +554,7 @@ The public repository runs these tests by itself, on every push to `main` and ev
 
 | Command | What it covers |
 |---|---|
-| `python -B p0/preflight.py --offline --tests` | The detector: 461 tests. Before every detector start the Pi runs them only if its code changed since they last passed, and every 20th start (not on a computer that needs over 2 minutes for them, such as a Pi 4); otherwise a smoke test of a few seconds (`--tests-if-changed`). On the Pi, real-time checks that are the only failures are a note that the computer is slow; `--strict`, as in CI and before a release, makes them failures |
+| `python -B p0/preflight.py --offline --tests` | The detector: 470 tests. Before every detector start the Pi runs them only if its code changed since they last passed, and every 20th start (not on a computer that needs over 2 minutes for them, such as a Pi 4); otherwise a smoke test of a few seconds (`--tests-if-changed`). On the Pi, real-time checks that are the only failures are a note that the computer is slow; `--strict`, as in CI and before a release, makes them failures |
 | `python -m unittest display/test_hardening.py` | Server and Pi limits |
 | `python -m unittest display/test_app_backend.py` | What the app uses on the server |
 | `python -m unittest display/test_display.py` | Display logic |

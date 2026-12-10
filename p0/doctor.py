@@ -165,12 +165,34 @@ def receiver_kind(p):
 
 
 def check_receiver(p):
-    """The receiver, its driver, and on a Pi 5 its USB ports."""
+    """The receiver, its driver, its bias-T when set, and on a Pi 5 its USB ports."""
     rows = receiver_rows(p)
     kind = receiver_kind(p)
     if kind in RECEIVERS:
+        rows += bias_t_rows(p, kind)
         rows += check_usb(p, kind)
     return rows
+
+
+def bias_t_rows(p, kind):
+    """Bias-T, only when the settings file sets it (1.9.17; as p0/receiver.py's bias_t_for reads it): on is a note,
+    because power then goes up the antenna cable; a value the detector refuses is a problem. Off says nothing."""
+    data = _json(p.read(RECEIVER_SETTINGS)) if p.exists(RECEIVER_SETTINGS) else None
+    value = data.get("bias_t", False) if isinstance(data, dict) else False
+    pair = kind == "rtlsdr2"
+    if value is False or (isinstance(value, dict) and pair and value and set(value) <= {"a", "b"}
+                          and all(v is False for v in value.values())):
+        return []
+    if value is True:
+        on = "both sticks" if pair else "the receiver"
+    elif pair and isinstance(value, dict) and value and set(value) <= {"a", "b"} \
+            and all(isinstance(v, bool) for v in value.values()):
+        on = " and ".join(f"stick {k.upper()}" for k in ("a", "b") if value.get(k))
+    else:
+        return [("Bias-T", PROBLEM, f"\"bias_t\" in {RECEIVER_SETTINGS} is {json.dumps(value)}; the detector won't start "
+                                    "with it. It takes true or false" + (', or {"a": true, "b": false} per stick' if pair else ""))]
+    return [("Bias-T", NOTE, f"on for {on}: about 4.5 V goes up the antenna cable, for an LNA or active antenna fed "
+                             "through it. An antenna or splitter that shorts DC must not be on that cable")]
 
 
 def receiver_rows(p):

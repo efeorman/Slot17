@@ -68,6 +68,7 @@ REALTIME_TESTS = (
     "test_rtlsdr.WholeDetectorOnAnRtlPair.test_bursts_across_both_halves_are_recognised",
     "test_rtl_split.WholeDetector.test_bursts_on_both_sticks_are_recognised_without_a_join",
     "test_rtl_split.WholeDetector.test_a_raspberry_pi_5_still_joins",
+    "test_rtlsdr.BiasT.test_watch_passes_the_setting_on",
 )
 
 

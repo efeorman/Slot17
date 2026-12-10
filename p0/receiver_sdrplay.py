@@ -12,7 +12,8 @@ What it is set to, for the detector's 200 channels of 380 to 385 MHz:
     380.0125 + n x 0.025 MHz raster; the API's DC offset and IQ imbalance correction stay on (its defaults).
   * AGC off: matches, the noise floor and 'Rising' compare levels over minutes, so the gain must not move.
   * Fixed gain: LNA state and IF gain reduction (receiver.py has the defaults; --lna-state, --if-gain-reduction).
-  * No bias-T (no power to the antenna), no notch filters (they are for AM/FM and DAB broadcast, far below).
+  * No bias-T (no power to the antenna) unless "bias_t": true in the settings file (1.9.17), no notch filters
+    (they are for AM/FM and DAB broadcast, far below).
   * ppm 0: the frequency error is corrected in software from calibration.json, as for the Airspy.
 
 Samples arrive as two arrays (I and Q) per callback, thousands of times a second. Each callback only copies
@@ -49,7 +50,7 @@ class Receiver:
     """One SDRplay session: find the device, configure it, stream, and end it once."""
 
     def __init__(self, kind="rsp1b", fs=SAMPLE_RATE, centre_hz=382.5e6, gain=None, sink=None, lib=None,
-                 transfer="isoch", clock=None, sleep=None):
+                 transfer="isoch", clock=None, sleep=None, bias_t=(False,)):
         if kind not in WANTED_HW:
             raise ReceiverError(f"{kind!r} is not an SDRplay receiver this module drives")
         if int(fs) != SAMPLE_RATE:
@@ -67,6 +68,7 @@ class Receiver:
         if transfer not in ("isoch", "bulk"):
             raise ReceiverError(f"transfer mode {transfer!r} is neither isoch nor bulk")
         self.transfer = transfer
+        self.bias_t = bool(bias_t and bias_t[0])     # off unless "bias_t": true (receiver.bias_t_for, 1.9.17)
         self.clock, self.sleep = clock or time.monotonic, sleep or time.sleep
         self.gain = (self.lna_state, self.gr_db)
         self.sink = sink
@@ -202,7 +204,7 @@ class Receiver:
         c.dcOffset.IQenable = 1
         c.decimation.enable = 0
         c.decimation.decimationFactor = 1
-        ch.rsp1aTunerParams.biasTEnable = 0
+        ch.rsp1aTunerParams.biasTEnable = int(self.bias_t)
         self.info = {"model": S.HW_NAMES.get(self.device.hwVer, str(self.device.hwVer)),
                      "serial": self.device.SerNo.decode("ascii", "replace"),
                      "api_version": round(version.value, 2), "hw_ver": int(self.device.hwVer),
@@ -230,7 +232,7 @@ class Receiver:
 
     def session_fields(self):
         return {"agc": False, "if_mode": "zero", "if_bandwidth_hz": 5_000_000, "dc_correction": True,
-                "iq_correction": True, "bias_t": False, "transfer": self.transfer}
+                "iq_correction": True, "bias_t": self.bias_t, "transfer": self.transfer}
 
     def close(self):
         """Uninit, ReleaseDevice, Close: each once, each attempted even when an earlier one failed. Uninit stops

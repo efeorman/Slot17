@@ -336,6 +336,59 @@ class Session(unittest.TestCase):
             self.assertFalse(rx.opened)
 
 
+class BiasT(unittest.TestCase):
+    """1.9.17: bias-T per stick from the settings file; off by default (Session above)."""
+
+    def test_per_stick(self):
+        rx = R.Receiver("rtlsdr2", gain=GAIN, lib=FakeRtl(), bias_t=(True, False))
+        info = rx.open()
+        lib = rx.lib
+        # Device 1 has the lower serial, so it is A.
+        self.assertEqual((lib.sticks[1]["bias"], lib.sticks[0]["bias"]), (1, 0))
+        self.assertEqual([s["bias_t"] for s in info["sticks"]], [True, False])
+        self.assertEqual(rx.session_fields()["bias_t"], [True, False])
+        rx.close()
+
+    def test_one_serial_and_one_stick_powered_is_refused(self):
+        """With one serial either stick can be A, so power could go up the wrong cable."""
+        rx = R.Receiver("rtlsdr2", gain=GAIN, lib=FakeRtl(sticks=(("00000001", 5), ("00000001", 5))),
+                        bias_t=(False, True))
+        with self.assertRaises(receiver.ReceiverError) as e:
+            rx.open()
+        self.assertIn("rtl_eeprom -s 00000002", str(e.exception))
+        self.assertFalse(any(c[0] == "open" for c in rx.lib.calls))
+        rx.close()
+        rx = R.Receiver("rtlsdr2", gain=GAIN, lib=FakeRtl(sticks=(("00000001", 5), ("00000001", 5))),
+                        bias_t=(True, True))
+        rx.open()                                    # both on: it doesn't matter which is A
+        self.assertEqual([st["bias"] for st in rx.lib.sticks], [1, 1])
+        rx.close()
+
+    def test_a_librtlsdr_that_cant_switch_it(self):
+        class NoBiasCall(FakeRtl):
+            def __getattribute__(self, name):
+                if name == "rtlsdr_set_bias_tee":
+                    raise AttributeError(name)
+                return super().__getattribute__(name)
+        rx = R.Receiver("rtlsdr2", gain=GAIN, lib=NoBiasCall())
+        rx.open()                                    # off: nothing to switch, as before
+        rx.close()
+        rx = R.Receiver("rtlsdr2", gain=GAIN, lib=NoBiasCall(), bias_t=(True, True))
+        with self.assertRaises(receiver.ReceiverError) as e:
+            rx.open()
+        self.assertIn("can't switch it", str(e.exception))
+        rx.close()
+
+    def test_watch_passes_the_setting_on(self):
+        lib = FakeRtl()
+        code, session, _, _, _, out = WholeDetectorOnAnRtlPair().run_watch(
+            0.05, lib, settings={"kind": "rtlsdr2", "bias_t": {"b": True}})
+        self.assertEqual(code, 0, out[-1500:])
+        self.assertEqual(session["bias_t"], [False, True])
+        self.assertEqual((lib.sticks[1]["bias"], lib.sticks[0]["bias"]), (0, 1))
+        self.assertIn("Receiver: bias-T on (stick B): power goes up the antenna cable", out)
+
+
 class Clock:
     def __init__(self, t=100.0):
         self.t = t
@@ -688,10 +741,10 @@ class WholeDetectorOnAnRtlPair(unittest.TestCase):
 
     CHANNELS = (1, 49, 99, 100, 150, 198)            # the band's ends, beside each DC spike, the handover
 
-    def run_watch(self, minutes, lib, extra=()):
+    def run_watch(self, minutes, lib, extra=(), settings=None):
         with tempfile.TemporaryDirectory() as tmp, \
                 patch.object(L, "load", return_value=lib), \
-                patch.object(receiver, "SETTINGS", Path(tmp) / "none.json"), \
+                patch.object(receiver, "SETTINGS", Path(tmp) / "receiver.json"), \
                 patch.object(watch.autocal, "PATH", Path(tmp) / "learned.json"), \
                 patch.object(watch.slowmode, "wanted", return_value=None), \
                 patch.object(watch.paths, "ROOT", tmp), patch.object(watch.paths, "CAPTURES", str(Path(tmp) / "captures")), \
@@ -700,6 +753,8 @@ class WholeDetectorOnAnRtlPair(unittest.TestCase):
                 patch.object(sys, "argv", ["watch.py", "--minutes", str(minutes), "--no-notify", "--receiver", "rtlsdr2",
                                            "--heartbeat", str(Path(tmp) / "hb.json"), *extra]), \
                 redirect_stdout(StringIO()) as out:
+            if settings is not None:
+                (Path(tmp) / "receiver.json").write_text(json.dumps(settings))
             code = watch.main()
             session = next((Path(tmp) / "captures").glob("*"))
             events = [json.loads(line) for line in (session / "events.jsonl").read_text().splitlines()]

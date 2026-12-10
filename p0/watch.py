@@ -1028,6 +1028,11 @@ def main():
             gain["tuner_gain_db10"] = args.rtl_gain
         backend = receivers.backend(kind)
         extra = {"transfer": args.sdrplay_transfer} if sdrplay else {}
+        bias_t = receivers.bias_t_for(kind)           # off unless the settings file says so (1.9.17)
+        if any(bias_t):
+            extra["bias_t"] = bias_t
+            where = " (" + ", ".join(f"stick {s}" for s, b in zip("AB", bias_t) if b) + ")" if len(bias_t) == 2 else ""
+            print(f"Receiver: bias-T on{where}: power goes up the antenna cable", flush=True)
         rx = backend.Receiver(kind, fs=fs, centre_hz=centre * 1e6, gain=gain, **extra)
     except receivers.ReceiverError as exc:
         print(f"Receiver: {exc}", flush=True)

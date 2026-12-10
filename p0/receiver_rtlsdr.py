@@ -13,7 +13,8 @@ refuses to start only beyond that, and says how to give them distinct serials.
 Each stick, once per session as with the Airspy:
   sample rate, ppm correction (librtlsdr corrects the tuner and the sample rate from it), centre frequency,
   manual tuner gain (the nearest the tuner offers), the RTL2832's own AGC off, bias-T off (no power to the
-  antenna), buffers reset; then rtlsdr_read_async on a thread of its own, until close().
+  antenna) unless "bias_t" in the settings file turns it on for that stick (1.9.17), buffers reset; then
+  rtlsdr_read_async on a thread of its own, until close().
 
 Three threads besides the detector's: a reader per stick, which only copies each USB transfer into that
 stick's waiting room (no arithmetic in the callback), and one joining thread, which takes the same number of
@@ -90,17 +91,19 @@ class Stick:
         self.thread = self.callback = None
         self.rc = None
         self.tuner = self.gain_db10 = self.rate = self.centre = self.ppm = None
+        self.bias_t = False
 
     def describe(self):
         return {"label": self.label, "serial": self.serial, "manufacturer": self.manufacturer,
                 "product": self.product, "tuner": self.tuner, "gain_db10": self.gain_db10, "ppm": self.ppm,
-                "centre_hz": self.centre, "sample_rate_hz": self.rate}
+                "centre_hz": self.centre, "sample_rate_hz": self.rate, "bias_t": self.bias_t}
 
 
 class Receiver:
     """Two RTL-SDRs, found, configured, streamed and joined, once per session."""
 
-    def __init__(self, kind="rtlsdr2", fs=OUT_FS, centre_hz=382.5e6, gain=None, sink=None, lib=None, clock=None):
+    def __init__(self, kind="rtlsdr2", fs=OUT_FS, centre_hz=382.5e6, gain=None, sink=None, lib=None, clock=None,
+                 bias_t=(False, False)):
         if kind != "rtlsdr2":
             raise ReceiverError(f"{kind!r} is not a receiver this module drives")
         if int(fs) != OUT_FS:
@@ -112,6 +115,9 @@ class Receiver:
         self.gain_db10 = int(g.get("tuner_gain_db10", 297))
         self.rate = int(g.get("rate_khz", 2560)) * 1000
         self.ppm = (int(g.get("ppm_a", 0)), int(g.get("ppm_b", 0)))
+        self.bias_t = tuple(bool(b) for b in bias_t) if bias_t else (False, False)   # sticks A, B (1.9.17)
+        if len(self.bias_t) != 2:
+            raise ReceiverError(f"bias_t {bias_t!r}: one setting per stick, A and B")
         if self.rate not in C.RATES:
             raise ReceiverError(f"rate_khz {self.rate // 1000}: choose {' or '.join(str(r // 1000) for r in C.RATES)}")
         if not 0 <= self.gain_db10 <= 500:
@@ -178,10 +184,18 @@ class Receiver:
                     "it back in.")
             shared = int(round((self.ppm[0] + self.ppm[1]) / 2))
             self.ppm = (shared, shared)
+        if serials[0] == serials[1] and self.bias_t[0] != self.bias_t[1]:
+            # Power up the wrong stick's cable could harm an antenna that shorts DC, and with one serial either stick
+            # can be A. Unlike a ppm, there is no mean to take.
+            raise ReceiverError(
+                f"both RTL-SDRs have serial {serials[0]!r}, so which is A can change from one start to the next, and "
+                f"bias_t is on for stick {'A' if self.bias_t[0] else 'B'} only. Set \"bias_t\": true for both, or give "
+                "one another serial, with only that one plugged in: rtl_eeprom -s 00000002, then unplug it and plug "
+                "it back in.")
         room = int(ROOM_S * self.rate) * 2
         self.sticks = [Stick(label, index, strings, room) for label, (strings, index) in zip("AB", found)]
-        for st, centre, ppm in zip(self.sticks, self.stitcher.centres, self.ppm):
-            self._configure(st, centre, ppm)
+        for st, centre, ppm, bias in zip(self.sticks, self.stitcher.centres, self.ppm, self.bias_t):
+            self._configure(st, centre, ppm, bias)
         self.info = {"model": name(self.kind), "sticks": [st.describe() for st in self.sticks],
                      "sample_rates": [self.fs], "rate_per_stick": self.rate, "handover_hz": self.centre_hz,
                      "same_serial": serials[0] == serials[1]}
@@ -189,7 +203,7 @@ class Receiver:
             self.info["shared_ppm"] = shared
         return self.info
 
-    def _configure(self, st, centre, ppm):
+    def _configure(self, st, centre, ppm, bias=False):
         lib, what = self.lib, f"RTL-SDR {st.label} ({st.serial})"
         rc = lib.rtlsdr_open(ctypes.byref(st.dev), st.index)
         if rc == -6:                                 # LIBUSB_ERROR_BUSY: usb_claim_interface failed
@@ -217,7 +231,11 @@ class Receiver:
         L.check(lib.rtlsdr_set_tuner_gain(st.dev, gain), f"{what}: rtlsdr_set_tuner_gain({gain})")
         L.check(lib.rtlsdr_set_agc_mode(st.dev, 0), f"{what}: rtlsdr_set_agc_mode(off)")
         if hasattr(lib, "rtlsdr_set_bias_tee"):
-            L.check(lib.rtlsdr_set_bias_tee(st.dev, 0), f"{what}: rtlsdr_set_bias_tee(off)")
+            L.check(lib.rtlsdr_set_bias_tee(st.dev, int(bias)), f"{what}: rtlsdr_set_bias_tee({'on' if bias else 'off'})")
+        elif bias:
+            raise ReceiverError(f"{what}: bias_t is on, but this librtlsdr can't switch it (no rtlsdr_set_bias_tee). "
+                                "bash setup.sh car --receiver rtlsdr2 installs one that can")
+        st.bias_t = bool(bias)
         L.check(lib.rtlsdr_reset_buffer(st.dev), f"{what}: rtlsdr_reset_buffer")
         st.rate = int(lib.rtlsdr_get_sample_rate(st.dev))
         st.centre = int(lib.rtlsdr_get_center_freq(st.dev))
@@ -254,7 +272,8 @@ class Receiver:
         return {"tuner_gain_db10": self.gain_db10, "agc": False}
 
     def session_fields(self):
-        return {"agc": False, "bias_t": False, "rate_per_stick": self.rate, "ppm": list(self.ppm),
+        return {"agc": False, "bias_t": list(self.bias_t) if any(self.bias_t) else False,
+                "rate_per_stick": self.rate, "ppm": list(self.ppm),
                 "stick_centres_hz": list(self.stitcher.centres), "handover_hz": self.centre_hz,
                 **({"sticks_apart": True} if self.split else {})}
 

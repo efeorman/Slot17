@@ -374,6 +374,35 @@ class ClosedFolders(unittest.TestCase):
             self.assertEqual(doctor.guess_role(doctor.Probe()), "car")
 
 
+class BiasT(unittest.TestCase):
+    """1.9.17: a Bias-T line only when the settings file sets it; on is a note, a refused value a problem."""
+
+    def rows(self, data, kind="rtlsdr2"):
+        m = Machine()
+        m.files[str(doctor.RECEIVER_SETTINGS)] = json.dumps(dict(data, kind=kind))
+        m.files[str(doctor.RTLSDR_LIBRARIES[0])] = "lib"
+        m.answers["lsusb"] = (0, "Bus 001 Device 003: ID 0bda:2838 Realtek\nBus 001 Device 004: ID 0bda:2838 Realtek")
+        return {name: (level, text) for name, level, text in doctor.check_receiver(m)}
+
+    def test_off_says_nothing(self):
+        for data in ({}, {"bias_t": False}, {"bias_t": {"a": False, "b": False}}):
+            self.assertNotIn("Bias-T", self.rows(data), data)
+
+    def test_on_is_a_note(self):
+        level, text = self.rows({"bias_t": {"b": True}})["Bias-T"]
+        self.assertEqual(level, doctor.NOTE)
+        self.assertIn("on for stick B:", text)
+        self.assertIn("on for both sticks", self.rows({"bias_t": True})["Bias-T"][1])
+        self.assertIn("on for the receiver", self.rows({"bias_t": True}, kind="airspy")["Bias-T"][1])
+
+    def test_a_value_the_detector_refuses_is_a_problem(self):
+        for data, kind in (({"bias_t": "on"}, "rtlsdr2"), ({"bias_t": {"a": True}}, "airspy"),
+                           ({"bias_t": {"c": True}}, "rtlsdr2")):
+            level, text = self.rows(data, kind)["Bias-T"]
+            self.assertEqual(level, doctor.PROBLEM, data)
+            self.assertIn("won't start", text)
+
+
 class ReceiverKinds(unittest.TestCase):
     """The receiver line follows the receiver setup chose (p0/receiver.py); the Airspy's is unchanged."""
 

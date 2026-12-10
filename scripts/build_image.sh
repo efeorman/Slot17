@@ -124,6 +124,8 @@ REALTIME = (
     # 1.9.14: the RTL pair kept apart in the Raspberry Pi 4 mode, and joined on a Pi 5
     "test_rtl_split.WholeDetector.test_bursts_on_both_sticks_are_recognised_without_a_join",
     "test_rtl_split.WholeDetector.test_a_raspberry_pi_5_still_joins",
+    # 1.9.17: the bias-T setting through the whole detector
+    "test_rtlsdr.BiasT.test_watch_passes_the_setting_on",
 )
 pre = subprocess.run([sys.executable, "-B", "p0/preflight.py", "--offline"], capture_output=True, text=True)
 out = pre.stdout
