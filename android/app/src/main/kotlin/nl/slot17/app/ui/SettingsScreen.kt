@@ -8,6 +8,7 @@ import android.content.ClipDescription
 import android.os.PersistableBundle
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -267,7 +268,11 @@ fun LinkDialog(model: AppModel, close: () -> Unit) {
         dismissButton = { TextButton(close) { Text("Cancel") } })
 }
 
-
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 /**
  * The Bluetooth route (1.4.0): the car computer's switch and name, this phone's link to it, and which route brought
  * matches first. [nowMs] is read so the "last frame" line moves on by itself.
@@ -279,7 +284,8 @@ private fun BluetoothCard(bt: BluetoothRoute, @Suppress("UNUSED_PARAMETER") nowM
         if (result.resultCode == Activity.RESULT_OK) bt.chooserResult(result.data)
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) bt.startPairing()
+    if (granted) context.findActivity()?.let { bt.startPairing(it) }
+
     }
     LaunchedEffect(bt.chooser) {
         bt.chooser?.let {
@@ -295,7 +301,9 @@ private fun BluetoothCard(bt: BluetoothRoute, @Suppress("UNUSED_PARAMETER") nowM
     val setUp = {
         val asked = Build.VERSION.SDK_INT >= 31 &&
             context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
-        if (asked) permission.launch(Manifest.permission.BLUETOOTH_CONNECT) else bt.startPairing()
+    if (asked) permission.launch(Manifest.permission.BLUETOOTH_CONNECT) else context.findActivity()?.let { bt.startPairing(it) } ?: Unit
+
+
     }
     Card("Bluetooth to the car computer") {
         Hint("Everything also comes straight from the car computer over Bluetooth: alerts, its state, the Pi screen. With this phone connected, sightings, stop, power off, the Pi log and the other actions go over Bluetooth too, so it all works without internet. Switching Bluetooth on and support packages go through the server; without a server, set Bluetooth up with a pairing code, below.")

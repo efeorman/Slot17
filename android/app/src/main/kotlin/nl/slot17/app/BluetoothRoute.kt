@@ -1,6 +1,8 @@
 package nl.slot17.app
 
 import android.content.Context
+import android.app.Activity
+import java.lang.ref.WeakReference
 import android.content.Intent
 import android.content.IntentSender
 import androidx.compose.runtime.getValue
@@ -62,6 +64,7 @@ class BluetoothRoute(
         private set
     /** The companion chooser to show; the Settings screen launches it and clears this. */
     var chooser by mutableStateOf<IntentSender?>(null)
+    private var pairingActivity: WeakReference<Activity>? = null
     var wanted by mutableStateOf<Boolean?>(null)
         private set
     private var lastRefusalNote = Double.NEGATIVE_INFINITY
@@ -147,7 +150,8 @@ class BluetoothRoute(
      * Step 1 of setting up: the car computer's key, through the server. Step 2 is the chooser. From 1.6.0 a phone
      * that has the key skips step 1, so setting up again works in a car without internet.
      */
-    fun startPairing() {
+        fun startPairing(activity: Activity) {
+        pairingActivity = WeakReference(activity)
         if (phone.key != null && phone.keyId != null && (link.state != BluetoothLink.State.WRONG_CAR || phone.code != null)) {
             note("Bluetooth set-up started with the key this phone already has")
             if (phone.address != null) {
@@ -157,7 +161,8 @@ class BluetoothRoute(
                 start()
             } else {
                 pairing = ActionState("bluetooth-again", "Choose the car computer in the list Android shows…", Level.IDLE, true)
-                link.choose(show = { chooser = it }, chosen = ::chosen, failed = { pairing = ActionState("bluetooth-again", it, Level.BAD) })
+    link.choose(activity = activity, show = { chooser = it }, chosen = ::chosen, failed = { pairing = ActionState("bluetooth-again", it, Level.BAD) })
+
             }
             return
         }
@@ -205,7 +210,13 @@ class BluetoothRoute(
             return
         }
         pairing = ActionState(id, "Choose the car computer in the list Android shows…", Level.IDLE, true)
-        link.choose(show = { chooser = it }, chosen = ::chosen, failed = { pairing = ActionState(id, it, Level.BAD) })
+                val act = pairingActivity?.get()
+        if (act == null || act.isFinishing || act.isDestroyed) {
+            pairing = ActionState(id, "Screen closed before chooser opened; tap Set up again", Level.BAD)
+            return
+        }
+        link.choose(activity = act, show = { chooser = it }, chosen = ::chosen, failed = { pairing = ActionState(id, it, Level.BAD) })
+
     }
 
     // --- without a server (27 November 2026) --------------------------------------------------------
