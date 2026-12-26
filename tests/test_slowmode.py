@@ -10,6 +10,8 @@ import json
 import platform
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -204,8 +206,56 @@ class Faults(unittest.TestCase):
                          [{"fault": slowmode.FAULT, "total": 48, "steady": True}])
 
 
+class LossRecord(unittest.TestCase):
+    """The real analysis loop: a lost block is written down with the computer's condition, a stretch passed over isn't."""
+
+    def losses(self, slow):
+        fs = 600_000
+        st = watch.Stats()
+        st.fs = fs
+        ring = watch.Ring(4 * fs)
+        sink = watch.Sink(ring, st)
+        ctx = watch.Ctx(stats=st, fs=fs, want_samples=fs // 4, overlap_s=0.0, history=None, recorder=None, verbose=False,
+                        slow=slow, t_start=0.0, events=collections.deque(maxlen=99))
+        block = np.ones(fs // 2, np.int16)                      # a quarter of a second
+        done = threading.Event()
+        seen = []
+
+        def window(*_a, **_k):
+            seen.append(1)
+            done.set()
+        with patch.object(watch, "process_window", window), patch.object(watch, "STARTUP_GRACE_S", 0.0):
+            worker = threading.Thread(target=watch._analysis_worker, args=(ring, ctx), daemon=True)
+            watch._stop.clear()
+            worker.start()
+            try:
+                time.sleep(0.05)
+                for action in (None, "skip", None, "drop", None, "skip", None):
+                    if action:
+                        getattr(sink, action)(6000)
+                    for _ in range(3):
+                        done.clear()
+                        sink.push(block)
+                        done.wait(0.3)
+            finally:
+                watch._stop.set()
+                worker.join(5)
+                watch._stop.clear()
+        self.assertGreater(len(seen), 5)
+        return [entry["dropped_total"] for entry in st.losses], st
+
+    def test_a_pi_4_records_a_real_loss_and_not_what_it_passed_over(self):
+        noted, st = self.losses(slowmode.Session("Raspberry Pi 4 Model B", 0.25))
+        self.assertEqual(noted, [12_000], "one record, at the one real loss")
+        self.assertEqual((watch.faulty_drops(st), st.speed_skipped), (6000, 12_000))
+
+    def test_another_computer_records_each_loss_once(self):
+        noted, _ = self.losses(None)
+        self.assertEqual(noted, [6000, 12_000, 18_000])
+
+
 class Share(unittest.TestCase):
-    def test_reported_below_the_threshold_after_the_first_minute_and_kept(self):
+    def test_reported_below_the_threshold_after_the_first_minute(self):
         st = Faults().stats()
         s = slowmode.Session("Raspberry Pi 4 Model B", 0.25)
         s.update(0.0, 0, st)
@@ -221,6 +271,28 @@ class Share(unittest.TestCase):
         self.assertGreater(st.slow_share, 50)
         record = s.record(200.0, 177 + 4 * 111, st)
         self.assertAlmostEqual(record["share_last_minute"], 1.0, places=2)
+        self.assertTrue(record["fell_behind_this_session"])
+
+    def test_the_note_follows_the_last_ten_minutes_not_the_whole_session(self):
+        def raised(shares):
+            """(minute, raised) at each change, for [(minutes, share analysed), ...]."""
+            st, s, t, w, out = Faults().stats(), slowmode.Session("Raspberry Pi 4 Model B", 0.25), 0, 0.0, []
+            for minutes, share in shares:
+                for _ in range(minutes * 60):
+                    s.update(float(t), int(w), st)
+                    now = getattr(st, "slow_share", None) is not None
+                    if now != (out[-1][1] if out else False):
+                        out.append((t / 60, now))
+                    t, w = t + 1, w + 4 * share
+            return out
+        # Slow for its first 5 minutes, then keeping up: over within a quarter of an hour, not for the whole day.
+        up, down = raised([(5, 0.5), (120, 1.0)])
+        self.assertTrue(up[1] and up[0] <= 1.1 and not down[1] and down[0] < 15.5, (up, down))
+        # Six good hours, then half: said within two minutes. Over the whole session it took forty.
+        (minute, on), = raised([(360, 1.0), (30, 0.5)])
+        self.assertTrue(on and 360 < minute < 362, minute)
+        # Just enough at times: no flapping between the two limits.
+        self.assertLessEqual(len(raised([(30, 0.90)] + [(1, 0.94), (1, 0.98)] * 60)), 1)
 
     def test_keeping_up_says_nothing(self):
         st = Faults().stats()

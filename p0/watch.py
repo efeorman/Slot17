@@ -264,8 +264,8 @@ class Stats:
         # Dropped samples put checking on one thread for a while: see pipeline.DROP_HOLD_S.
         self.drop_noted = 0           # the `dropped` total the checker last saw
         self.drop_noted_mono = None   # when it saw that total change
-        self.threads_resumed = False  # the threads came back once after a spell without loss
-        self.threads_given_up = False  # samples were lost again after that: one thread until the end
+        self.threads_resumed = False  # the threads came back after the last loss
+        self.drop_hold_s = None       # how long this loss keeps one thread; doubles when loss follows their return
         self.glitches = 0
         self.impulsive = 0       # coincidence advisories; recognition decides
         self.window_errors = 0   # windows lost to an exception
@@ -281,6 +281,11 @@ class Stats:
         # one of them healthy. See QUIET_INPUT_WINDOWS.
         self.quiet_windows = 0
         self.quiet_windows_max = 0
+        # When each counted fault's total last changed (current_faults), and the last losses with the computer's
+        # condition at that moment (note_loss): a user's drops after six hours could not be explained afterwards.
+        self.fault_changed = {}
+        self.losses = deque(maxlen=20)
+        self.loss_noted = 0           # the lost samples note_loss has recorded
         self._drop_warned = False
         self._last_dropped = 0
         self._last_el = 0.0
@@ -518,6 +523,11 @@ def _reporting_faults(st):
     return faults
 
 
+COUNTED_FAULTS = ("dropped samples", "overflow windows", "callback errors", "window errors", "event errors",
+                  "confirmation errors", "telemetry errors", "heartbeat errors", "recording events dropped",
+                  "recording data errors", "recording event errors")
+
+
 def _recorded_faults(st, recorder, host=None):
     """Name what is wrong right now, so a phone message can say more than "degraded".
 
@@ -561,6 +571,56 @@ def _recorded_faults(st, recorder, host=None):
         reasons.append({"fault": slowmode.FAULT, "total": int(st.slow_share), "steady": True})
     reasons.extend(host_faults(host))
     return reasons
+
+
+# A counted fault (lost samples, a window skipped, ...) whose total has not changed for this long is past: the
+# detector is working normally again and says so. Its counters never go back, so until 1.12.0 one USB block lost in
+# hour six (65,536 samples, 11 ms at 6 MSPS) showed "Detector degraded" until the power went off (reported by a
+# Pi 4 user, December 2026). The totals stay in the heartbeat and the summary, which still lists every fault of the session.
+#
+# A fault that comes back after it was past stays current twice as long each time, up to FAULT_PAST_MAX_S: losses
+# every 20 minutes are one fault that goes on, not a "degraded" and a "normal again" on the phone six times an
+# hour. After FAULT_FORGET_S without a change the time starts at FAULT_PAST_S again.
+FAULT_PAST_S = 600.0
+FAULT_PAST_MAX_S = 3600.0
+FAULT_FORGET_S = 14400.0
+
+
+def current_faults(st, reasons, now):
+    """(faults of now, faults that are past), from degraded_reasons: a counter is current for FAULT_PAST_S after it
+    last grew, longer when it keeps coming back. States (a steady fault, one without a total, the computer's own health) are current while listed."""
+    seen = getattr(st, "fault_changed", None)
+    if seen is None:
+        seen = st.fault_changed = {}
+    current, past = [], []
+    for reason in reasons:
+        name, total = reason["fault"], reason.get("total")
+        if reason.get("steady") or total is None or name not in COUNTED_FAULTS:
+            current.append(reason)
+            continue
+        if name not in seen:
+            seen[name] = (total, now, FAULT_PAST_S)
+        elif seen[name][0] != total:
+            quiet, hold = now - seen[name][1], seen[name][2]
+            if quiet >= FAULT_FORGET_S:
+                hold = FAULT_PAST_S
+            elif quiet >= hold:
+                hold = min(FAULT_PAST_MAX_S, 2 * hold)
+            seen[name] = (total, now, hold)
+        (current if now - seen[name][1] < seen[name][2] else past).append(reason)
+    return current, past
+
+
+def note_loss(st, elapsed_s, host=None):
+    """One loss of samples, with what the computer was doing: kept in the summary, so in a support package."""
+    host = host or {}
+    try:
+        load = round(os.getloadavg()[0], 2)
+    except (AttributeError, OSError):
+        load = None
+    st.losses.append({"elapsed_s": round(elapsed_s, 1), "dropped_total": int(st.dropped),
+                      "cpu_temp_c": host.get("cpu_temp_c"), "power_raw": (host.get("power") or {}).get("raw"),
+                      "load_1min": load, "window_s": round(float(getattr(st, "last_window_seconds", 0.0) or 0.0), 3)})
 
 
 def describe_fault(reason):
@@ -608,6 +668,7 @@ def build_summary(final, *, stats, ring, ctx, recorder, started_mono,
             "dropped_samples": int(stats.dropped),
             "startup_dropped_samples": int(getattr(stats, "startup_dropped", 0)),
             "startup_grace_s": STARTUP_GRACE_S, "overflow_windows": stats.overflow,
+            "losses": list(getattr(stats, "losses", ())),
             "discontinuous_windows": stats.discontinuous_windows, "callback_errors": stats.callback_errors,
             "max_window_seconds": stats.max_window_seconds, "recorder": snap,
             "samples_received": ring.write,
@@ -727,7 +788,8 @@ def write_heartbeat(path, ctx, ring, now_t):
     data['quiet_windows'] = int(getattr(st, 'quiet_windows', 0))
     data['quiet_input_alarm_windows'] = QUIET_INPUT_WINDOWS
     data['window_s'] = WINDOW_S
-    data["degraded_reasons"] = degraded_reasons(st, data["recorder"], data["host_health"])
+    data["degraded_reasons"], data["past_faults"] = current_faults(
+        st, degraded_reasons(st, data["recorder"], data["host_health"]), mono)
     data["degraded"] = bool(data["degraded_reasons"])
     if st.last_success_mono is not None:
         fresh = 0 <= mono - st.last_success_mono < 10
@@ -880,6 +942,12 @@ def _analysis_worker(ring, ctx):
         ctx.window_start_utc = ((ctx.stats.capture_start_utc or ctx.t_start)
                                 + ctx.stats.clock_offset + t_abs)
         read += want
+        # The Pi 4 mode passes stretches over on purpose, many an hour: only a real loss is recorded there.
+        lost = faulty_drops(ctx.stats) if slow else int(ctx.stats.dropped)
+        if lost > ctx.stats.loss_noted:
+            ctx.stats.loss_noted = lost
+            sampler = getattr(ctx, "host_sampler", None)
+            note_loss(ctx.stats, t_abs, sampler.latest if sampler else None)
         if crossed_gap:
             ctx.stats.discontinuous_windows += 1
             ctx.history = BurstHistory()

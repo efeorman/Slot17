@@ -472,7 +472,8 @@ def _standby(c):
         raise ValueError
     return {"standby": c.get("standby") is True, "radios": _int(c.get("radios", 0), 0, 64), "trend": trend,
             "pulses_60s": _int(c.get("pulses_60s", 0), 0, 10**5), "since_s": _num(c.get("since_s", 0), 0, 10**6, 1),
-            "pulse_age_s": _opt(_num, c.get("pulse_age_s"), 0, 10**6)}
+            "pulse_age_s": _opt(_num, c.get("pulse_age_s"), 0, 10**6),
+            "close_age_s": _opt(_num, c.get("close_age_s"), 0, 10**6)}
 
 
 def clean_state(p):

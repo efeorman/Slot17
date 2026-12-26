@@ -33,7 +33,7 @@ Airspy Mini -> Pi 5 detector -> publisher -> display server (VPS) -> iPhone app 
 ### Live screen and dashboard
 - **Meters:** the strongest channels as 10-segment bars, with channel, dB and age.
 - **Meter colours:** grey-blue is weak, yellow is silent, red is chime level, red with a white outline and STRONG is urgent level. Never green, because green reads as safe.
-- **Standby (1.11.0):** violet, with a STANDBY badge, for a channel whose only signals are the 4-second pulses of radios switched on but not talking: how many radios, for how long, and "rising" when they get louder. Never STRONG and never a bell. From 1.12.0 only pulses of 25 dB and more show, for 13 s after the last.
+- **Standby (1.11.0):** violet, with a STANDBY badge, for a channel whose only signals are the 4-second pulses of radios switched on but not talking: how many radios, for how long, and "rising" when they get louder. Never STRONG and never a bell. They show for 13 s after the last pulse, from 10 dB (25 dB in 1.12.0); under 25 dB they come after every match in the list, and the iPhone tile changes for them at most once a minute.
 - **Connection chain:** phone, server, Pi and receiver each show their own state, so a fault can be placed.
 - **Headline:** one line of overall status, such as "Detector running" or "No data from the car".
 - **Sighting buttons:** Police, Ambulance, Fire, Other, and Saw nothing.
@@ -48,7 +48,7 @@ Airspy Mini -> Pi 5 detector -> publisher -> display server (VPS) -> iPhone app 
 | Link warning | No data for 30 s, once per outage |
 | Receiver warning | The receiver input very low for 60 s |
 | Blip | A widget tap was recorded (1.4.0) |
-| Standby tick | Off unless chosen: **Strong new radio** (1.12.0) when the car computer marks a pulse that earns one: a channel newly there with 35 dB, or 25 dB after 20 dB from the same radio; once a minute per channel, 12 s apart. Soft, never over a chime or urgent beep, follows mute and the aircraft switch; silent with a car computer before 1.12.0 |
+| Standby tick | Off unless chosen: **Very close** (1.13.0), a double pip when the car computer marks a pulse of 50 dB (`close_age_s`), new radio or not, once a minute per channel, 12 s apart; **Strong new radio** (1.12.0) also a single pip when it marks a pulse that earns one: a channel newly there with 35 dB, or 25 dB after 20 dB from the same radio; once a minute per channel, 12 s apart. Soft, never over a chime or urgent beep, follows mute and the aircraft switch; silent with a car computer before 1.12.0 |
 
 Nothing sounds below the chime level, or if the signal reaches the phone over 10 s late. A near-silent audio loop keeps iOS running the app. The app measures that sound really left its mixer, but cannot know that the car played it. The modes are over the music, music dips, or like a navigation voice.
 

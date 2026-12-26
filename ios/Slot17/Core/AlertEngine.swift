@@ -158,14 +158,19 @@ enum SoundKind: String, Codable {
     case marked
     /// A soft pip for an idle radio (1.11.0), when the operator chose one. Not an alert, never logged as one.
     case standby
+    /// Two soft rising pips: an idle radio very close, a pulse of 50 dB (1.13.0). Not an alert either.
+    case standbyClose
 }
 
 /// When idle radios make a sound. They are not radios in use: a beep on every pulse is what users of other
 /// detectors hear all day, so it is a choice here, and Off stays the default. From 1.12.0 the car computer decides
 /// which pulse earns a pip (a strong radio newly there, display_publisher's TICK_ rules); "New radio" and "Every
 /// pulse" of 1.11.0 asked for about 150 pips on a 12-minute city drive and are read as Strong new radio.
+/// From 1.13.0 a radio very close (a pulse of 50 dB, new or already shown) gets a double pip, with Very close alone
+/// or with Strong new radio: a user saw police during 60 dB pulses that 1.12.0 left silent.
 enum StandbySound: String, Codable, CaseIterable, Identifiable {
     case off = "Off"
+    case veryClose = "Very close"
     case strongNew = "Strong new radio"
     var id: String { rawValue }
 
@@ -187,7 +192,8 @@ enum StandbySound: String, Codable, CaseIterable, Identifiable {
 
 /// Decides, step by step from the meter rows, when an idle radio sounds. Pure, so tests can drive it.
 /// The car computer marks each channel's last pulse that earns a pip (`pulse_age_s`): a strong radio newly in the
-/// list, at most once a minute per channel and 12 s apart. A pip when that mark is new.
+/// list, at most once a minute per channel and 12 s apart. A pip when that mark is new. From 1.13.0 a pulse of 50 dB
+/// also marks `close_age_s`; when the new mark is that one, the double pip.
 struct StandbyTicker {
     /// Never two pips closer than this.
     static let minGap: Double = 0.6
@@ -205,19 +211,30 @@ struct StandbyTicker {
     /// True when a pip should play now. Run it at every step, also with the sound off, so that switching it on
     /// never sounds for radios already shown.
     mutating func step(_ rows: [MeterRow], mode: StandbySound, now: Double) -> Bool {
-        var due = false
+        sound(rows, mode: mode, now: now) != nil
+    }
+
+    /// The pip to play now: `.standbyClose` for a radio very close (Very close and Strong new radio), `.standby` for
+    /// a strong new one (Strong new radio), or nil.
+    mutating func sound(_ rows: [MeterRow], mode: StandbySound, now: Double) -> SoundKind? {
+        var due = false, close = false
         for row in rows {
             guard let age = row.pulseAge, age <= Self.present else { continue }
             let ch = row.ch
             // A new mark is at least a second younger than the last one aged since it was seen: a late push makes an
             // age look up to a second younger than it is, and after a gap in the connection the next mark still counts.
             let newer = age <= Self.freshAge && (lastAge[ch].map { age <= $0.age + (now - $0.at) - Self.newerBy } ?? true)
-            if mode == .strongNew && newer { due = true }
+            let veryClose = row.closeAge.map { abs($0 - age) < 0.05 } ?? false
+            if newer && veryClose && mode != .off {
+                close = true
+            } else if newer && mode == .strongNew {
+                due = true
+            }
             lastAge[ch] = (age, now)
         }
-        guard due, now - pipAt >= Self.minGap else { return false }
+        guard due || close, now - pipAt >= Self.minGap else { return nil }
         pipAt = now
-        return true
+        return close ? .standbyClose : .standby
     }
 }
 
@@ -280,19 +297,69 @@ final class AlertEngine {
     private var lastCall: [Int: Double] = [:]
     private var lastCallAny = -Double.greatestFiniteMagnitude
 
+    /// What the newest sound of each kind changed above, so that one that was not heard can give it back.
+    private struct Spent {
+        let channel: Int
+        let at: Double
+        let beep: Double?
+        let call: Double?
+        let any: Double
+        let urgent: Double
+        let callAny: Double
+    }
+    private var spent: [SoundKind: Spent] = [:]
+
+    private func spend(_ kind: SoundKind, _ channel: Int, _ now: Double) {
+        spent[kind] = Spent(channel: channel, at: now, beep: lastBeep[channel], call: lastCall[channel],
+                            any: lastAny, urgent: lastUrgent, callAny: lastCallAny)
+    }
+
+    /// The newest sound of this kind started and was never heard: its pauses end, so the next match can sound.
+    /// A sound refused at once never used them up; one that failed a moment later did until 1.12.0, which kept
+    /// the channel silent for another 30 s.
+    func soundFailed(_ kind: SoundKind) {
+        guard let s = spent.removeValue(forKey: kind) else { return }
+        if kind == .call {
+            if lastCall[s.channel] == s.at { lastCall[s.channel] = s.call }
+            if lastCallAny == s.at { lastCallAny = s.callAny }
+            return
+        }
+        if lastBeep[s.channel] == s.at { lastBeep[s.channel] = s.beep }
+        if lastAny == s.at { lastAny = s.any }
+        if kind == .urgent, lastUrgent == s.at { lastUrgent = s.urgent }
+    }
+
     var waitingCount: Int { waiting.count }
 
     func resetContext() {
-        waiting.removeAll()
+        clearWaiting()
         lastDelay = nil
     }
 
-    func clearWaiting() { waiting.removeAll() }
+    func clearWaiting() { forget(waiting); waiting.removeAll() }
 
-    /// Takes new matches. Each is remembered by its MatchKey, so one that comes by both routes plays once.
+    /// Dropped without a decision: another copy, such as Bluetooth's, may still come in time and be decided.
+    private func forget(_ dropped: [Waiting]) {
+        for w in dropped {
+            let key = MatchKey.of(w.match)
+            if seen.remove(key) != nil { seenOrder.removeAll { $0 == key } }
+        }
+    }
+
+    /// Takes new matches. Each is remembered by its MatchKey, so one that comes by both routes plays once. A server
+    /// copy still waiting for a clock sample takes the age of a Bluetooth copy, which needs none.
     func ingest(_ matches: [MatchRow], frame: Frame?, channels: [ChannelRow], scope: String?, receivedAt: Double? = nil) {
-        for match in matches where !seen.contains(MatchKey.of(match)) {
-            remember(MatchKey.of(match))
+        for match in matches {
+            let key = MatchKey.of(match)
+            if seen.contains(key) {
+                if receivedAt != nil, let i = waiting.firstIndex(where: { $0.receivedAt == nil && MatchKey.of($0.match) == key }) {
+                    var timed = waiting[i].match
+                    timed.age = match.age
+                    waiting[i] = Waiting(match: timed, frame: nil, channels: channels, scope: scope, receivedAt: receivedAt)
+                }
+                continue
+            }
+            remember(key)
             waiting.append(Waiting(match: match, frame: frame, channels: channels, scope: scope, receivedAt: receivedAt))
             if waiting.count > Self.waitingLimit { waiting.removeFirst() }
         }
@@ -311,7 +378,7 @@ final class AlertEngine {
 
     func flush(_ c: Context) -> [AlertDecision] {
         guard c.live else {
-            if !c.mayHold { waiting.removeAll() }
+            if !c.mayHold { clearWaiting() }
             return []
         }
         // A server match without a clock sample has no age yet. With Bluetooth live it must not be decided on that.
@@ -323,7 +390,8 @@ final class AlertEngine {
             let ub = isUrgent(b.element.match.strength, c.settings)
             return ua == ub ? a.offset < b.offset : ua
         }.map(\.element)
-        waiting = c.mayHold ? untimed : []
+        waiting = untimed
+        if !c.mayHold { clearWaiting() }
         return batch.map { decide($0, c) }
     }
 
@@ -375,6 +443,7 @@ final class AlertEngine {
             }
             if c.now - lastAny < 1 { return silent("another sound played under 1 s ago") }
             if let refused = c.play(.call) { return silent(refused) }
+            spend(.call, p.match.ch, c.now)
             lastCall[p.match.ch] = c.now
             lastCallAny = c.now
             return finish(.played(.call))
@@ -388,6 +457,7 @@ final class AlertEngine {
             kind = .chime
         }
         if let refused = c.play(kind) { return silent(refused) }
+        spend(kind, p.match.ch, c.now)
         lastBeep[p.match.ch] = c.now
         lastAny = c.now
         if urgent { lastUrgent = c.now }

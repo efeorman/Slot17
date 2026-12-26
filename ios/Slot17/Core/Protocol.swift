@@ -113,6 +113,9 @@ struct ChannelRow: Decodable, Identifiable {
     var pulses60: Int? = nil
     /// The newest pulse's age, in seconds.
     var pulseAge: Double? = nil
+    /// The age of the last pulse that came very close (50 dB, car computer 1.13.0); equal to `pulseAge` when the
+    /// newest mark is that one.
+    var closeAge: Double? = nil
     var id: Int { ch }
 
     enum CodingKeys: String, CodingKey {
@@ -127,6 +130,7 @@ struct ChannelRow: Decodable, Identifiable {
         case sinceS = "since_s"
         case pulses60 = "pulses_60s"
         case pulseAge = "pulse_age_s"
+        case closeAge = "close_age_s"
     }
 }
 

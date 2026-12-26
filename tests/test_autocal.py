@@ -80,6 +80,16 @@ class Learning(unittest.TestCase):
         feed(lrn, 4.09 - 9.61)
         self.assertAlmostEqual(lrn.estimate()["ppm"], 4.09, places=2)
 
+    def test_a_wrong_hand_value_no_longer_refuses_the_matches_that_put_it_right(self):
+        """A user, December 2026: 9.865 ppm by hand, the receiver at 4.09, every match 2.2 kHz out: 0 matches on 1.10.0."""
+        lrn = learner(applied=9.865, source="hand")
+        ctx = type("Ctx", (), {"autocal": lrn, "correction_source": "hand"})()
+        first = hit(104, (4.09 - 9.865) * (380.0125e6 + 104 * 25000) * 1e-6)
+        self.assertFalse(pipeline.off_channel(first, pipeline.known_residual_hz(ctx)))
+        feed(lrn, 4.09 - 9.865)
+        self.assertAlmostEqual(lrn.estimate()["ppm"], 4.09, places=2)
+        self.assertFalse(pipeline.off_channel(first, pipeline.known_residual_hz(ctx)))
+
     def test_too_few_channels_or_bursts_say_nothing(self):
         lrn = learner()
         feed(lrn, 4.0, channels=(20, 50), per=12)

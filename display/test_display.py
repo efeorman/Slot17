@@ -427,6 +427,29 @@ class CallAndRisingTests(unittest.TestCase):
             ch.add(dict(pulse, tetra_channel=k + 1, burst_mono=110.0, train=10 + k), "s", 110.1)
         self.assertIn(60, [r["ch"] for r in ch.snapshot(110.2)])          # matches are kept when there are too many
 
+    def test_the_standby_level_is_settable_and_changes_no_pip(self):
+        with patch.dict(os.environ):
+            for text, level in ((None, 10), ("18", 18), ("25", 25), ("9", 10), ("40", 10), ("nan", 10), ("x", 10)):
+                os.environ.pop("SLOT17_STANDBY_SHOW_DB", None)
+                if text is not None:
+                    os.environ["SLOT17_STANDBY_SHOW_DB"] = text
+                self.assertEqual(pub._standby_show_db(), level, text)
+        levels = [16, 19, 22, 26, 36, 17, 55, 28, 21] * 6
+
+        def replay(show):
+            ch, rows, pips = pub.Channels(), 0, []
+            with patch.object(pub, "STANDBY_SHOW_DB", show):
+                for i, db in enumerate(levels):
+                    t = 100 + 4.08 * i
+                    ch.add(dict(self.PULSE, tetra_channel=20 + i % 4, peak_snr_db=db, burst_mono=t), "s", t)
+                    snap = ch.snapshot(t + 0.1)
+                    rows += len(snap)
+                    pips += [(r["ch"], round(t - r[k], 1), k) for r in snap for k in ("pulse_age_s", "close_age_s") if r[k] < 900]
+            return rows, {(c, k) + (a,) for c, a, k in pips}
+        (few, before), (many, after) = replay(25.0), replay(15.0)
+        self.assertGreater(many, few)
+        self.assertEqual({(c, k) for c, k, _ in before}, {(c, k) for c, k, _ in after})
+
     def test_weak_and_followed_pulses_change_no_screen(self):
         """1.12.0: under STANDBY_SHOW_DB, or found by the follow look, a pulse makes no row, moves no bar and nudges
         no screen. On 21 December 1.11.0 showed a violet row for 715 of 718 s; most of its pulses were under 25 dB."""
@@ -437,10 +460,10 @@ class CallAndRisingTests(unittest.TestCase):
         self.assertFalse(ch.take_nudge())
         ch.add(dict(self.PULSE, peak_snr_db=pub.STANDBY_SHOW_DB, burst_mono=108.16), "s", 108.2)
         self.assertTrue(ch.take_nudge())
-        self.assertEqual(ch.snapshot(108.3)[0]["strength_db"], 25.0)
-        ch.add(dict(self.PULSE, peak_snr_db=12.0, burst_mono=112.24, radios=2), "s", 112.3)
+        self.assertEqual(ch.snapshot(108.3)[0]["strength_db"], pub.STANDBY_SHOW_DB)
+        ch.add(dict(self.PULSE, peak_snr_db=pub.STANDBY_SHOW_DB - 2, burst_mono=112.24, radios=2), "s", 112.3)
         row = ch.snapshot(112.4)[0]
-        self.assertEqual((row["strength_db"], row["id"], row["radios"]), (25.0, "s/w1-p60", 2),
+        self.assertEqual((row["strength_db"], row["id"], row["radios"]), (pub.STANDBY_SHOW_DB, "s/w1-p60", 2),
                          "a weak pulse keeps the shown row's radio count current, nothing else")
 
     def test_a_standby_row_goes_13_s_after_its_last_pulse(self):
@@ -517,6 +540,35 @@ class CallAndRisingTests(unittest.TestCase):
         ch.add(dict(p, peak_snr_db=36.0, burst_mono=190.0), "s", 190.1)
         self.assertAlmostEqual(mark(60, 190.2), 0.2, places=2, msg="back after 13 s gone and a minute since its pip")
 
+    def test_a_radio_coming_very_close_earns_its_own_mark_also_while_showing(self):
+        """1.13.0 (a user: police seen during 60 dB pulses that never sounded): a pulse of CLOSE_DB marks
+        `close_age_s` and `pulse_age_s` together, new radio or not; once a minute per channel, CLOSE_GAP_S apart."""
+        ch = pub.Channels()
+        p = self.PULSE
+
+        def ages(c, now):
+            r = next(r for r in ch.snapshot(now) if r["ch"] == c)
+            return r["pulse_age_s"], r["close_age_s"]
+
+        ch.add(dict(p, peak_snr_db=36.0, burst_mono=100.0), "s", 100.1)
+        self.assertEqual(ages(60, 100.2), (0.2, pub.NO_TICK_AGE_S), "a strong new radio: the pip, not very close")
+        ch.add(dict(p, peak_snr_db=44.0, burst_mono=104.08), "s", 104.1)
+        ch.add(dict(p, peak_snr_db=58.0, burst_mono=108.16), "s", 108.2)
+        self.assertEqual(ages(60, 108.3), (0.14, 0.14), "already showing, 8 s after its pip: very close")
+        ch.add(dict(p, peak_snr_db=60.0, burst_mono=112.24), "s", 112.3)
+        self.assertEqual(ages(60, 112.4), (4.24, 4.24), "not again within the minute")
+        ch.add(dict(p, tetra_channel=61, train=2, peak_snr_db=52.0, burst_mono=114.0), "s", 114.1)
+        self.assertEqual(ages(61, 114.2), (pub.NO_TICK_AGE_S, pub.NO_TICK_AGE_S), "5.8 s after another very close one")
+        ch.add(dict(p, tetra_channel=61, train=2, peak_snr_db=52.0, burst_mono=122.16), "s", 122.2)
+        self.assertEqual(ages(61, 122.3), (0.14, 0.14), "12 s after it")
+        ch.add(dict(p, tetra_channel=62, train=3, peak_snr_db=70.0, followed=True, burst_mono=140.0), "s", 140.1)
+        self.assertNotIn(62, [r["ch"] for r in ch.snapshot(140.2)], "a followed pulse never sounds, however loud")
+        ch.add(dict(p, peak_snr_db=55.0, burst_mono=168.2), "s", 168.3)
+        self.assertEqual(ages(60, 168.4), (0.2, 0.2), "a minute after its last: very close again")
+        ch.add(dict(p, tetra_channel=63, train=4, peak_snr_db=40.0, burst_mono=171.0), "s", 171.1)
+        self.assertEqual(ages(63, 171.2), (pub.NO_TICK_AGE_S, pub.NO_TICK_AGE_S),
+                         "a new strong radio 2.8 s after a very close one: no pip")
+
     def test_a_drive_like_21_december_gives_four_pips(self):
         """Shaped like the first 1.11.0 drive (21 December), whose 244 pulses gave four
         pips under these rules where "Every pulse" asked for about 150: (channel, train, dB, followed, t)."""
@@ -562,6 +614,11 @@ class CallAndRisingTests(unittest.TestCase):
         self.assertEqual({k: clean[k] for k in ("standby", "radios", "trend", "pulses_60s", "since_s", "pulse_age_s")},
                          {"standby": True, "radios": 2, "trend": "falling", "pulses_60s": 1, "since_s": 10.0,
                           "pulse_age_s": 1.0})
+        self.assertEqual(clean["close_age_s"], pub.NO_TICK_AGE_S, "a row whose radio never came very close")
+        row = pub.Channels._row({"ch": 1, "id": None, "freq_mhz": 380.0, "strength_db": None, "seen": None,
+                                 "hits": [], "activity": None, "approx_time": False, "first": 90.0,
+                                 "sb": dict(sb, close=99.0)}, 100.0)
+        self.assertEqual(srv.clean_state(dict(state, channels=[row]))["channels"][0]["close_age_s"], 1.0)
         row = pub.Channels._row({"ch": 1, "id": None, "freq_mhz": 380.0, "strength_db": None, "seen": None,
                                  "hits": [], "activity": None, "approx_time": False, "first": 90.0,
                                  "sb": dict(sb, tick=None)}, 100.0)
@@ -1301,6 +1358,36 @@ class BluetoothPublisherTests(unittest.TestCase):
         self.assertIn("channels", match_step[0])
         self.assertIn("matches", match_step[1])
         self.assertEqual([c["ch"] for c in match_step[0]["channels"]], [154])
+
+    def test_a_phone_that_begins_to_listen_gets_the_matches_of_the_last_ten_seconds(self):
+        heartbeat(self.hb, self.s1)
+        self.pub.step(now_mono=50)
+
+        def write(first, count, mono):
+            with open(self.s1 / "events.jsonl", "a") as fh:
+                for i in range(first, first + count):
+                    fh.write(event(100 + i % 90, f"e{i}", snr=30, mono=mono) + "\n")
+
+        def ids(lines):
+            return [m["id"].rsplit("/", 1)[-1] for c in lines for m in c.get("matches", [])]
+        write(0, 3, 50.5)
+        self.pub.step(now_mono=51)
+        write(3, 25, 58.5)
+        self.pub.step(now_mono=59)
+        self.link.fed.clear()
+        self.link.listening = True              # the app opens: the first three are 11.5 s old by now
+        self.pub.step(now_mono=62)
+        fed = [c for c in self.link.fed if "matches" in c or "channels" in c]
+        self.assertIn("channels", fed[0], "the channel rows first")
+        self.assertEqual(ids(fed), [f"e{i}" for i in range(3, 28)])
+        self.assertTrue(all(3.4 < m["age_s"] < 3.6 for c in fed for m in c.get("matches", [])), "their true age")
+        self.assertTrue(all(len(json.dumps(c)) < pub.BLUETOOTH_LINE_BYTES for c in fed), "each fits a line to the link")
+        # While it keeps listening nothing is sent twice.
+        self.link.fed.clear()
+        write(28, 1, 62.5)
+        self.pub.step(now_mono=63)
+        self.pub.step(now_mono=64)
+        self.assertEqual(ids(self.link.fed), ["e28"])
 
     def test_the_state_follows_the_keepalive(self):
         heartbeat(self.hb, self.s1)

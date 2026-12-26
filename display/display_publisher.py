@@ -208,7 +208,26 @@ STANDBY_S = 13.0        # a standby row stays this long after its last pulse (p0
 # about 150 pips, many in pairs 1.006 s apart (two CLCH places 71 slots apart). The pulses are real radios, but most
 # were weak ones far down the street or kilometres off: since 1.10.2 the finder hears about ten times more of them.
 # Replayed on that drive and the 19 December one:
-STANDBY_SHOW_DB = 25.0  # a pulse shows a standby row from this level, and only one the ordinary search found: a pulse
+# From 1.13.0 the screens show the weak ones too, silently and behind every match: they are the earliest word of a
+# radio that is not talking yet. The pips keep their levels.
+STANDBY_SHOW_MAX_DB, STANDBY_SHOW_MIN_DB = 25.0, 10.0
+
+
+def _standby_show_db():
+    """From which level an idle radio's pulse shows a row: SLOT17_STANDBY_SHOW_DB, 10 to 25, else 10 (25 in 1.12.0).
+    Only what is on the screens: the pips keep their own levels below. Replayed on eight drives of 21 to 25 December,
+    a row stood on the screen before the first match of 5 of 30 channels that later became loud (25 dB), 13 of 30 at
+    15 dB and 15 of 30 at 10 dB, a median 21 s earlier (by chance 1, 3 and 5 %), with a standby row on the screen 10,
+    33 and 49 % of the time."""
+    try:
+        value = float(os.environ.get("SLOT17_STANDBY_SHOW_DB", ""))
+    except ValueError:
+        return STANDBY_SHOW_MIN_DB
+    return value if STANDBY_SHOW_MIN_DB <= value <= STANDBY_SHOW_MAX_DB else STANDBY_SHOW_MIN_DB
+
+
+STANDBY_SHOW_DB = _standby_show_db()
+                        # a pulse shows a standby row from this level, and only one the ordinary search found: a pulse
                         # found by the follow look keeps its radio's train going but never shows or sounds (5 rows on
                         # 21 December instead of 69)
 TICK_LOUD_DB = 35.0     # a standby pip for a channel newly in the list with one pulse this loud,
@@ -219,6 +238,14 @@ TICK_CHANNEL_S = 60.0   # at most one per channel a minute
 TICK_GAP_S = 12.0       # and none within this of another (4 pips on 21 December, 37 an hour on 19 December)
 NO_TICK_AGE_S = 999.0   # `pulse_age_s` of a row with no pip-worthy pulse: older than any app's STANDBY_S, so no app
                         # sounds for it (an app before 1.12.0 would read a missing one as "the row's own age")
+# A radio very close (1.13.0). 1.12.0 pipped only when a radio first showed; one already showing that grew to 60 dB
+# stayed silent, and a user saw police two or three times during such pulses (21 December). 50 dB is
+# also where police stood apart from noise on 17 December, and 35 did not. A pulse this loud earns a mark of its own,
+# `close_age_s`, whether the radio is new or not; the apps play a double pip for it. On our drives: 23 in 4.1 h on
+# 19 December (2.7 an hour at 55 dB), none on 18 or 21 December.
+CLOSE_DB = 50.0
+CLOSE_CHANNEL_S = 60.0  # at most one per channel a minute, apart from the pips for a new radio,
+CLOSE_GAP_S = 12.0      # and none within this of another very close one
 TRENDS = ("rising", "steady", "falling")
 CALL_HOLD_S = 10.0     # a channel shows "in a call" this long after its last call-pattern match
 
@@ -241,6 +268,8 @@ class Channels:
         self.tick_live = {}         # channel: until when its pip-worthy pulses count as one appearance
         self.last_tick = {}         # channel: its last pip
         self.last_tick_any = -1e30
+        self.last_close = {}        # channel: its last very close mark
+        self.last_close_any = -1e30
 
     def add(self, event, session, now_mono):
         ch = event.get("tetra_channel")
@@ -283,7 +312,8 @@ class Channels:
         return match
 
     def _tick_due(self, ch, train, seen, db):
-        """True when this ordinary pulse earns a standby pip: a channel newly in the pip list with a pulse of
+        """"close", "pip" or None: what this ordinary pulse earns. "close" for a pulse of CLOSE_DB, new radio or not,
+        once a minute per channel and CLOSE_GAP_S apart; "pip" for a channel newly in the pip list with a pulse of
         TICK_LOUD_DB, or TICK_REPEAT_DB after TICK_BEFORE_DB from the same radio, once a minute per channel and
         TICK_GAP_S apart. Every ordinary pulse is remembered for the "after", weak ones too."""
         before = self.trains.setdefault((ch, train), deque())
@@ -295,13 +325,18 @@ class Channels:
             self.trains = {k: v for k, v in self.trains.items() if v and seen - v[-1][0] <= TICK_BEFORE_S}
         due = db >= TICK_LOUD_DB or (db >= TICK_REPEAT_DB and prior is not None and prior >= TICK_BEFORE_DB)
         if not due:
-            return False
+            return None
         appears = self.tick_live.get(ch, -1e30) < seen
         self.tick_live[ch] = seen + STANDBY_S
+        if (db >= CLOSE_DB and seen - self.last_close.get(ch, -1e30) >= CLOSE_CHANNEL_S
+                and seen - self.last_close_any >= CLOSE_GAP_S):
+            # It counts as this channel's pip too, so that no pip for a new radio follows it within the minute.
+            self.last_close[ch] = self.last_close_any = self.last_tick[ch] = self.last_tick_any = seen
+            return "close"
         if not appears or seen - self.last_tick.get(ch, -1e30) < TICK_CHANNEL_S or seen - self.last_tick_any < TICK_GAP_S:
-            return False
+            return None
         self.last_tick[ch] = self.last_tick_any = seen
-        return True
+        return "pip"
 
     def _pulse(self, row, pulse, event):
         """An idle radio's pulse (p0/pulse.py) is never a match: it doesn't count as one of the minute's. From 1.12.0
@@ -315,7 +350,7 @@ class Channels:
         radios = radios if isinstance(radios, int) and radios >= 0 else 1
         trend = event.get("trend") if event.get("trend") in TRENDS else None
         ordinary = event.get("followed") is not True
-        tick = ordinary and self._tick_due(ch, event.get("train"), seen, db)
+        tick = self._tick_due(ch, event.get("train"), seen, db) if ordinary else None
         sb = row.get("sb") if row else None
         if not (ordinary and db >= STANDBY_SHOW_DB):
             if sb is not None and sb["seen"] is not None and seen >= sb["seen"]:
@@ -329,14 +364,16 @@ class Channels:
                                     "strengths": deque(), "last_call": None, "first": seen, "sb": None}
         if sb is None:
             sb = row["sb"] = {"seen": None, "id": None, "approx_time": False, "pulses": deque(), "radios": 0,
-                              "trend": None, "tick": None}
+                              "trend": None, "tick": None, "close": None}
         sb["pulses"].append((seen, db))
         while sb["pulses"] and seen - sb["pulses"][0][0] > HOLD_S:
             sb["pulses"].popleft()
         if sb["seen"] is None or seen >= sb["seen"]:
             sb.update(seen=seen, id=pulse["id"], approx_time=pulse["approx_time"], radios=radios, trend=trend)
         if tick:
-            sb["tick"] = seen
+            sb["tick"] = seen           # an app of 1.12.0 pips for both
+        if tick == "close":
+            sb["close"] = seen
 
     def take_nudge(self):
         """True once after a pulse that shows: the screens should hear of it now, not at the next keepalive."""
@@ -374,7 +411,9 @@ class Channels:
         match in the last IN_USE_S), `radios` (standby radios on the channel now), `trend` (theirs: rising, steady,
         falling), `since_s` (how long the channel has been in the list) and `pulse_age_s`. From 1.12.0 a standby row
         shows only pulses of STANDBY_SHOW_DB and goes STANDBY_S after the last, and `pulse_age_s` is the age of the
-        channel's last pulse that earned a pip (NO_TICK_AGE_S if none): an app sounds when it is new."""
+        channel's last pulse that earned a pip (NO_TICK_AGE_S if none): an app sounds when it is new. From 1.13.0
+        `close_age_s` is the age of the last one that came very close (CLOSE_DB); when it equals `pulse_age_s` the
+        newest mark is a very close one."""
         standby, present = Channels._view(r, now_mono)
         sb = r.get("sb") or {}
         if standby:
@@ -384,7 +423,7 @@ class Channels:
         else:
             shown = {k: r[k] for k in ("id", "strength_db", "seen", "approx_time", "activity")}
         pulses = [t for t, _ in sb.get("pulses") or () if now_mono - t <= HOLD_S]
-        tick = sb.get("tick")
+        tick, close = sb.get("tick"), sb.get("close")
         return {"ch": r["ch"], "id": shown["id"], "freq_mhz": r["freq_mhz"],
                 "strength_db": shown["strength_db"], "age_s": round(max(0.0, now_mono - shown["seen"]), 2),
                 "hits_60s": max(1, len(r["hits"])), "activity": shown["activity"],
@@ -393,7 +432,8 @@ class Channels:
                 "standby": standby, "radios": int(sb.get("radios") or 0) if present else 0,
                 "trend": sb.get("trend") if present else None, "pulses_60s": len(pulses),
                 "since_s": round(max(0.0, now_mono - r.get("first", shown["seen"])), 1),
-                "pulse_age_s": round(max(0.0, now_mono - tick), 2) if tick is not None else NO_TICK_AGE_S}
+                "pulse_age_s": round(max(0.0, now_mono - tick), 2) if tick is not None else NO_TICK_AGE_S,
+                "close_age_s": round(max(0.0, now_mono - close), 2) if close is not None else NO_TICK_AGE_S}
 
 
 def quiet_limit(hb):
@@ -1100,6 +1140,8 @@ BLUETOOTH_LINE_BYTES = 4096                      # one command: a pipe write thi
 BLUETOOTH_STOP_S = 3.0
 # 1.6.0: everything the server gets also goes over Bluetooth, for a phone without internet, and the phone's
 # operations come back the same way. Answers stay in the state for a few minutes, the newest 16.
+BLUETOOTH_RECENT_S = 10.0      # a phone that begins to listen gets the matches of this long: an alert's longest age
+BLUETOOTH_MATCHES = 20         # in one line to the link, which takes BLUETOOTH_LINE_BYTES at most
 BLUETOOTH_STATE_EVERY_S = 2.0
 BLUETOOTH_ANSWERS_S = 300.0
 BLUETOOTH_ANSWERS = 16
@@ -1852,6 +1894,7 @@ class Publisher:
         self.tail, self.channels = Tail(), Channels()
         self.session = None
         self.pending = deque(maxlen=PENDING_MATCHES)
+        self.recent = deque(maxlen=64)      # the last matches, for a phone that begins to listen over Bluetooth (1.13.0)
         self.seq = 0
         self.last_push = -1e9
         self.last_hb_poll = -1e9
@@ -2031,22 +2074,29 @@ class Publisher:
         """
         link = self.bluetooth
         link.poll(now_mono)
+        while self.recent and now_mono - self.recent[0]["seen"] > BLUETOOTH_RECENT_S:
+            self.recent.popleft()
         if not link.running():
+            self.recent.extend(new)
             link.was_subscribed = False
             return
+        listening = link.subscribed()
+        joined, link.was_subscribed = listening and not link.was_subscribed, listening
+        # A phone that opened, or came back in range, just after a match has missed it. The server keeps its last
+        # matches for such a phone; without internet only this brings them. Each app plays a match once at most.
+        due = [*self.recent, *new] if joined else new
+        self.recent.extend(new)
         changed = state != link.sent_detector
         # Send status and channels before matches so the phone already has the updated channel row
         # (for repeatNeeded, meters, and the Live Activity) the instant the matches frame arrives.
-        if new or changed or nudged or now_mono - link.last_feed >= KEEPALIVE_S:
+        if due or joined or changed or nudged or now_mono - link.last_feed >= KEEPALIVE_S:
             link.last_feed, link.sent_detector = now_mono, state
             link.feed({"status": self.detector_state(now_mono), "channels": self.channels.snapshot(now_mono)})
-        if new:
+        for i in range(0, len(due), BLUETOOTH_MATCHES):
             link.feed({"matches": [{"id": m["id"], "ch": m["ch"], "strength_db": m["strength_db"],
                                     "age_s": round(max(0.0, now_mono - m["seen"]), 3), "rule": m.get("rule"),
                                     "call": m.get("call") is True}
-                                   for m in new]})
-        listening = link.subscribed()
-        joined, link.was_subscribed = listening and not link.was_subscribed, listening
+                                   for m in due[i:i + BLUETOOTH_MATCHES]]})
         if listening and (joined or changed or self.state_due or now_mono - link.last_state >= BLUETOOTH_STATE_EVERY_S):
             link.last_state, self.state_due = now_mono, False
             self._feed_state(now_mono)

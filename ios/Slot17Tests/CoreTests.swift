@@ -298,6 +298,16 @@ final class StatusTests: XCTestCase {
         let picked = Meters.pick([row(1, 60, 40), row(2, 15, 5), row(3, 30, 5), row(4, 99, 61), row(5, nil, 2)])
         XCTAssertEqual(picked.map(\.ch), [3, 2, 5, 1])
     }
+
+    /// 1.13.0: idle radios show from 10 dB, and a weak one never takes a match's place.
+    func testAWeakIdleRadioComesAfterEveryMatch() {
+        let row = { (ch: Int, db: Double, age: Double, standby: Bool) in
+            MeterRow(ch: ch, freqMHz: 380, strength: db, age: age, hits60: 1, approxTime: false, standby: standby)
+        }
+        let picked = Meters.pick([row(1, 24.9, 1, true), row(2, 11, 50, false), row(3, 25, 2, true), row(4, 12, 1, false),
+                                  row(5, 14, 1, true)])
+        XCTAssertEqual(picked.map(\.ch), [3, 4, 2, 1, 5])
+    }
 }
 
 final class SightingTests: XCTestCase {

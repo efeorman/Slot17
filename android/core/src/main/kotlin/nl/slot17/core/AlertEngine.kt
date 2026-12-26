@@ -1,5 +1,6 @@
 package nl.slot17.core
 
+import kotlin.math.abs
 import kotlin.math.max
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
@@ -121,11 +122,14 @@ data class AlertSettings(
 /**
  * When idle radios make a sound. They are not radios in use, and a tick on every pulse can come hundreds of times an
  * hour, so it is a choice here, and Off stays the default. From 1.12.0 the car computer decides which pulse earns a pip
- * (a strong radio newly there); "New radio" and "Every pulse" of 1.11.0 are read as Strong new radio.
+ * (a strong radio newly there); "New radio" and "Every pulse" of 1.11.0 are read as Strong new radio. From 1.13.0 a
+ * radio very close (a pulse of 50 dB, new or already shown) gets a double pip, with Very close alone or with Strong new
+ * radio: a user saw police during 60 dB pulses that 1.12.0 left silent.
  */
 @Serializable(with = StandbySoundSerializer::class)
 enum class StandbySound(val title: String) {
     OFF("Off"),
+    VERY_CLOSE("Very close"),
     STRONG_NEW("Strong new radio");
 
     companion object {
@@ -151,7 +155,8 @@ object StandbySoundSerializer : KSerializer<StandbySound> {
 /**
  * Decides, step by step from the meter rows, when an idle radio sounds. Port of StandbyTicker in AlertEngine.swift.
  * The car computer marks each channel's last pulse that earns a pip (pulse_age_s): a strong radio newly in the list,
- * at most once a minute per channel and 12 s apart. A pip when that mark is new.
+ * at most once a minute per channel and 12 s apart. A pip when that mark is new. From 1.13.0 a pulse of 50 dB also
+ * marks close_age_s; when the new mark is that one, the double pip.
  */
 class StandbyTicker {
     /** Each channel's last mark and when it was seen, to age it by the time since. */
@@ -159,8 +164,13 @@ class StandbyTicker {
     private var pipAt = Double.NEGATIVE_INFINITY
 
     /** True when a pip should play now. Run it at every step, also with the sound off. */
-    fun step(rows: List<MeterRow>, mode: StandbySound, now: Double): Boolean {
+    fun step(rows: List<MeterRow>, mode: StandbySound, now: Double): Boolean = sound(rows, mode, now) != null
+
+    /** The pip to play now: STANDBY_CLOSE for a radio very close (Very close and Strong new radio), STANDBY for a
+     * strong new one (Strong new radio), or null. */
+    fun sound(rows: List<MeterRow>, mode: StandbySound, now: Double): SoundKind? {
         var due = false
+        var close = false
         for (row in rows) {
             val age = row.pulseAge ?: continue
             if (age > PRESENT) continue
@@ -168,12 +178,14 @@ class StandbyTicker {
             // A new mark is at least a second younger than the last one aged since it was seen: a late push makes an
             // age look up to a second younger than it is, and after a gap in the connection the next mark still counts.
             val newer = age <= FRESH_AGE && (lastAge[ch]?.let { (last, at) -> age <= last + (now - at) - NEWER_BY } ?: true)
-            if (mode == StandbySound.STRONG_NEW && newer) due = true
+            val veryClose = row.closeAge?.let { abs(it - age) < 0.05 } ?: false
+            if (newer && veryClose && mode != StandbySound.OFF) close = true
+            else if (newer && mode == StandbySound.STRONG_NEW) due = true
             lastAge[ch] = age to now
         }
-        if (!due || now - pipAt < MIN_GAP) return false
+        if (!(due || close) || now - pipAt < MIN_GAP) return null
         pipAt = now
-        return true
+        return if (close) SoundKind.STANDBY_CLOSE else SoundKind.STANDBY
     }
 
     companion object {
@@ -205,7 +217,9 @@ enum class SoundKind {
     /** A short blip: a widget tap was recorded. Not an alert. */
     @SerialName("marked") MARKED,
     /** A soft pip for an idle radio (1.11.0), when the operator chose one. Not an alert, never logged as one. */
-    @SerialName("standby") STANDBY;
+    @SerialName("standby") STANDBY,
+    /** Two soft rising pips: an idle radio very close, a pulse of 50 dB (1.13.0). Not an alert either. */
+    @SerialName("standbyClose") STANDBY_CLOSE;
 
     /** The sounds the app had before remote settings existed; used until the server says otherwise. */
     val builtIn: SoundSpec
@@ -222,6 +236,9 @@ enum class SoundKind {
             MARKED -> SoundSpec("sine", 0.5, 0.005, 0.05, notes = listOf(listOf(1175.0, 0.0, 0.08), listOf(1568.0, 0.09, 0.12)))
             // One short, soft pip, below every alert: it may come every 4 seconds.
             STANDBY -> SoundSpec("sine", 0.28, 0.004, 0.04, notes = listOf(listOf(880.0, 0.0, 0.06)))
+            // The same pip twice, the second higher: a radio on standby very close. Still below every alert.
+            STANDBY_CLOSE -> SoundSpec("sine", 0.28, 0.004, 0.04,
+                notes = listOf(listOf(880.0, 0.0, 0.06), listOf(1175.0, 0.13, 0.06)))
         }
 
     companion object {
@@ -296,6 +313,34 @@ class AlertEngine {
     private val lastCall = HashMap<Int, Double>()
     private var lastCallAny = Double.NEGATIVE_INFINITY
 
+    /** What the newest sound of each kind changed above, so that one that was not heard can give it back. */
+    private class Spent(val channel: Int, val at: Double, val beep: Double?, val call: Double?, val any: Double,
+                        val urgent: Double, val callAny: Double)
+    private val spent = HashMap<SoundKind, Spent>()
+
+    private fun spend(kind: SoundKind, channel: Int, now: Double) {
+        spent[kind] = Spent(channel, now, lastBeep[channel], lastCall[channel], lastAny, lastUrgent, lastCallAny)
+    }
+
+    /**
+     * The newest sound of this kind started and was never heard: its pauses end, so the next match can sound.
+     * A sound refused at once never used them up; one that failed a moment later must not either.
+     */
+    fun soundFailed(kind: SoundKind) {
+        val s = spent.remove(kind) ?: return
+        fun back(map: HashMap<Int, Double>, was: Double?) {
+            if (map[s.channel] == s.at) { if (was == null) map.remove(s.channel) else map[s.channel] = was }
+        }
+        if (kind == SoundKind.CALL) {
+            back(lastCall, s.call)
+            if (lastCallAny == s.at) lastCallAny = s.callAny
+            return
+        }
+        back(lastBeep, s.beep)
+        if (lastAny == s.at) lastAny = s.any
+        if (kind == SoundKind.URGENT && lastUrgent == s.at) lastUrgent = s.urgent
+    }
+
     val waitingCount: Int get() = waiting.size
 
     fun resetContext() {
@@ -303,13 +348,24 @@ class AlertEngine {
         lastDelay = null
     }
 
-    fun clearWaiting() = waiting.clear()
+    /** Dropped without a decision: another copy, such as Bluetooth's, may still come in time and be decided. */
+    fun clearWaiting() {
+        for (w in waiting) MatchKey.of(w.match).let { if (seen.remove(it)) seenOrder.remove(it) }
+        waiting.clear()
+    }
 
-    /** Takes new matches. Each is remembered by its [MatchKey], so one that comes by both routes plays once. */
+    /**
+     * Takes new matches. Each is remembered by its [MatchKey], so one that comes by both routes plays once. A server
+     * copy still waiting for a clock sample takes the age of a Bluetooth copy, which needs none.
+     */
     fun ingest(matches: List<MatchRow>, frame: Frame?, channels: List<ChannelRow>, scope: String?, receivedAt: Double? = null) {
         for (match in matches) {
             val key = MatchKey.of(match)
-            if (key in seen) continue
+            if (key in seen) {
+                val i = if (receivedAt == null) -1 else waiting.indexOfFirst { it.receivedAt == null && MatchKey.of(it.match) == key }
+                if (i >= 0) waiting[i] = Waiting(waiting[i].match.copy(age = match.age), null, channels, scope, receivedAt)
+                continue
+            }
             remember(key)
             waiting.addLast(Waiting(match, frame, channels, scope, receivedAt))
             if (waiting.size > WAITING_LIMIT) waiting.removeFirst()
@@ -327,7 +383,7 @@ class AlertEngine {
 
     fun flush(c: Context): List<AlertDecision> {
         if (!c.live) {
-            if (!c.mayHold) waiting.clear()
+            if (!c.mayHold) clearWaiting()
             return emptyList()
         }
         // A server match without a clock sample has no age yet. With Bluetooth live it must not be decided on that.
@@ -337,7 +393,8 @@ class AlertEngine {
         val batch = waiting.withIndex().sortedWith(compareBy({ !isUrgent(it.value.match.strength, c.settings) }, { it.index }))
             .map { it.value }
         waiting.clear()
-        if (c.mayHold) waiting.addAll(untimed)
+        waiting.addAll(untimed)
+        if (!c.mayHold) clearWaiting()
         return batch.map { decide(it, c) }
     }
 
@@ -388,6 +445,7 @@ class AlertEngine {
             }
             if (c.now - lastAny < 1) return silent("another sound played under 1 s ago")
             c.play(SoundKind.CALL)?.let { return silent(it) }
+            spend(SoundKind.CALL, p.match.ch, c.now)
             lastCall[p.match.ch] = c.now
             lastCallAny = c.now
             return finish(AlertDecision.Outcome.Played(SoundKind.CALL))
@@ -401,6 +459,7 @@ class AlertEngine {
             kind = SoundKind.CHIME
         }
         c.play(kind)?.let { return silent(it) }
+        spend(kind, p.match.ch, c.now)
         lastBeep[p.match.ch] = c.now
         lastAny = c.now
         if (urgent) lastUrgent = c.now

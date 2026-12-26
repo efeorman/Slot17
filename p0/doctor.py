@@ -346,7 +346,9 @@ def check_heartbeat(p):
                  + ". Restarting does not help; see Troubleshooting in the README")]
     if not second.get("ready"):
         return [("Detector", NOTE, "running, not ready yet")]
-    return [("Detector", OK, f"running, {second.get('windows', '?')} windows analysed")]
+    past = [f"{r.get('fault')} {r.get('total')}" for r in (second.get("past_faults") or []) if isinstance(r, dict)]
+    earlier = f"; earlier this session, not growing now: {', '.join(past)}" if past else ""
+    return [("Detector", OK, f"running, {second.get('windows', '?')} windows analysed{earlier}")]
 
 
 def bluetooth_on(p):

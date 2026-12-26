@@ -482,10 +482,12 @@ class BluetoothFeed(key: ByteArray? = null) {
             val rows = if (channelsAt > carStateAt) {
                 val channelAge = max(0.0, now - channelsAt)
                 withStandby(channels, s.channels, channelsAt - carStateAt)
-                    .map { it.copy(age = it.age + channelAge, pulseAge = it.pulseAge?.plus(channelAge)) }
+                    .map { it.copy(age = it.age + channelAge, pulseAge = it.pulseAge?.plus(channelAge),
+                        closeAge = it.closeAge?.plus(channelAge)) }
             } else {
                 val stateAge = max(0.0, now - carStateAt)
-                s.channels.map { it.copy(age = it.age + stateAge, pulseAge = it.pulseAge?.plus(stateAge)) }
+                s.channels.map { it.copy(age = it.age + stateAge, pulseAge = it.pulseAge?.plus(stateAge),
+                    closeAge = it.closeAge?.plus(stateAge)) }
             }
             return s.copy(snapshotAge = max(0.0, now - newest), detector = det, channels = rows, matches = emptyList())
         }
@@ -506,7 +508,8 @@ class BluetoothFeed(key: ByteArray? = null) {
             return compact.map { row ->
                 val full = known[row.ch]
                 if (full == null) row else row.copy(radios = full.radios, trend = full.trend,
-                    sinceS = full.sinceS, pulses60 = full.pulses60, pulseAge = full.pulseAge?.plus(max(0.0, older)))
+                    sinceS = full.sinceS, pulses60 = full.pulses60, pulseAge = full.pulseAge?.plus(max(0.0, older)),
+                    closeAge = full.closeAge?.plus(max(0.0, older)))
             }
         }
     }

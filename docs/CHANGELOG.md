@@ -2,6 +2,108 @@
 
 What changed, why, and what was tried and left out. Newest first. Figures come from our own car, receiver and drives; yours will differ.
 
+## 1.13.0: weak idle radios on the screen, sounds that were lost, and "degraded" that means now (26 December 2026)
+
+iPhone app 1.13.0 (build 34), Android app 1.14.0 (34).
+
+**Idle radios show from 10 dB, silently.** 1.12.0 showed only those from 25 dB, to keep the screens calm, and so hid the
+earliest sign of a radio that is not talking yet. Replayed on eight drives of 21 to 25 December (6.1 h, 30 channels that
+later became loud): a row stood on the screen before the first match for 5 of 30 at 25 dB, 13 at 15 dB and 15 at 10 dB, a
+median 21 s earlier; by chance it would be 1, 3 and 5 %. A standby row is on the screen 49 % of the time instead of 10 %.
+
+- Under 25 dB an idle radio comes after every match and every strong idle radio, so it never takes a match's place.
+- No sound changed: the pips keep their own levels.
+- *iPhone tile:* a weak one changes it at most once a minute and is never sent at once, because iOS slows a tile down after
+  many updates. Replayed: 150 updates an hour, 152 before, 199 without this rule.
+- `SLOT17_STANDBY_SHOW_DB=25` gives 1.12.0's level back.
+
+**Sounds that were asked for and never heard.**
+
+- *iPhone:* in Voice prompt and Lower music the app re-activates its audio for each sound, and on CarPlay iOS may stop
+  the audio engine just then. The sound was given up and only the log said so; it hit alerts within two seconds of
+  opening the app, and a sound test takes the same path. The engine is now replaced and the sound started again for as
+  long as iOS keeps changing things, up to 1.5 s after it was asked for, so nothing plays late. A sound iOS cuts off
+  halfway can be heard starting twice.
+- *iPhone and Android:* a beep that was not heard gives its pauses back (30 s for the channel), is taken off the alert
+  list, and on the iPhone off the tile at once.
+- *iPhone and Android:* a sound test is separate from alerts. A failed test could mark a real alert as failed.
+- *Android:* a sound was logged as played before it had started, and a refusal was swallowed. The app now checks that the
+  phone took the sound, reports it as played only once sound was drawn from it, and names the output it went to.
+- *Web page:* a test waits for audio the browser had suspended, instead of playing into it.
+- The test buttons say what happened, everywhere: sent to which output, or why not.
+
+**The web page now follows the apps' rules.** It used one clock for all sounds, so a chime just before silenced a
+50 dB urgent beep, and a call tone silenced the next chime. An urgent beep is also no longer held back by a red
+threshold set above it.
+
+**"Detector degraded" for the rest of the day after one lost block.** The counters behind it never go back. A counted
+fault is now current for ten minutes after it last grew, and longer each time it comes back (up to an hour), so that a
+loss every 20 minutes stays one fault instead of a "degraded" and a "normal again" on the phone all day. After that the
+detector reads as running, and the summary and the doctor still list it. A state (a stopped recorder, a silent receiver, heat, low voltage) shows for as long as it
+lasts. A second loss no longer leaves one checking thread for the whole session: the wait doubles, up to 40 minutes.
+Each loss records the temperature, power state, load and window time, to find out why it happened. On a Raspberry Pi 4
+"share of the time analysed" is judged over the last ten minutes: it was judged over the whole session and never went
+away, so one slow start marked the day, and after six good hours a slowdown to half took 40 minutes to show.
+
+**Bluetooth without internet: an alert that came just before the app opened.** The Pi sent each match once, to whoever
+listened at that moment. A phone that begins to listen now gets the matches of the last ten seconds with their true
+age, as the server already gave. In a simulation of the whole path with the real publisher, frames and app rules, an
+urgent signal 1 to 6 s before the app opened, or during 6 s out of range, sounded 0 of 15 times and now 15 of 15.
+
+**Two routes, one decision.** A match dropped without a decision, because the link was not live, no longer counts as
+handled, so its copy by the other route can still sound; and a server copy that waits for a clock sample takes the age
+of the Bluetooth copy. The limit of ten seconds and once per match stay.
+
+**Android app:** a missing import kept 1.12.0's source from compiling.
+
+Measured and left alone: on eight of our sessions (6.1 h, 30 channels that reached 35 dB) lowering the chime from 35 to
+25 dB gives 21 sounds an hour instead of 11 and an earlier one for 12 of 30, 39 s in the middle. At 28 dB it is 16 an
+hour and 7 of 30. No default changed: it is a setting. No detection threshold changed.
+
+Tests: the whole Pi, browser and server suites, both apps' rules, their screens, and the sound code of both apps.
+
+## Also in 1.13.0: no false "recording data errors", a wrong hand calibration no longer hides every match, and a double pip for a radio very close
+
+Why: a user's 21-minute drive on 1.10.0 showed the detector "degraded: recording data errors" (9 of about 19,200
+recordings) while detection was fine. One window can hold two candidates on one channel, the energy search's and a
+burst the second look proposes (1.10.0), and both were named `wNNNNNNNN-chNN`. Written in one batch, the second
+overwrote the first's `.tmp`, the first rename moved it into place and the second rename failed; in two batches
+the second silently replaced the first. Either way one recording was lost and the index described the wrong file.
+
+- The second candidate on a channel in a window gets its own event id and recording, `wNNNNNNNN-chNN-2`; the first
+  keeps the plain one, and a match is finished first, so it keeps it.
+- The recorder refuses a name already taken (`duplicate_name` in `recordings.jsonl`, counted with the skipped
+  recordings and as `duplicate_names`), keeping the first file; it is no fault.
+
+Tests: `tests/test_recording_names.py` (the whole window fails on 1.12.0 exactly as reported), the recorder's and the
+window tests, 121 OK.
+
+**A wrong hand calibration no longer hides every match.** The same user's package showed three days of 0 matches and
+0 pulses on 1.10.0 (876 and 2,408 candidates) after 2 and 16 matches before. Their `calibration.local.json`, written by
+the setup's calibration before 1.9.2 from three readings that disagreed (9.9, 18.7 and -11.2 ppm), was 2.2 kHz out. A
+hand value counted as known at once, so the off-channel rule (1.10.0) refused every match more than 1.5 kHz from its
+channel, and the learner, which only sees accepted matches, could never put it right. No fault said so.
+
+- A hand value now counts for refusing a match only once the session's own matches agree with it (`known_residual_hz`);
+  until then matches are kept, as on a receiver with no correction, and the learner corrects it within the drive. A
+  value learned on an earlier drive still counts at once.
+- The pulse search still looks where the hand value says until the matches tell, so a right one costs nothing.
+
+**A radio on standby very close gets a double pip.** 1.12.0 pipped only when a strong radio first showed; one already
+showing that grew to 60 dB stayed silent, and the same user saw police two or three times during such pulses. 50 dB
+is also where police stood apart from noise on 17 December, and 35 did not.
+
+- A pulse of 50 dB (`CLOSE_DB`) earns a mark, `close_age_s`, new radio or not: at most once a minute per channel and
+  12 s apart, apart from the pips for a new radio. It sets `pulse_age_s` too, so an app of 1.12.0 pips for it.
+- The apps and the web page: Sound for radios on standby is Off, **Very close** (only the double pip) or Strong new
+  radio (the pip for a new radio and the double pip). Off stays the default. The double pip is the standby pip twice,
+  the second higher, at the same soft level, below every alert.
+- On our drives: 23 in 4.1 h on 19 December (2.7 an hour at 55 dB), none on 18 or 21 December.
+
+Tests: the hand value, the learner and the pulse search (`tests/test_pulse.py`, `tests/test_autocal.py`); the marks
+(`display/test_display.py`); the page's choice and sounds (`display/test_display_browser.py`); the apps' tickers
+(`AlertEngineTests.swift`, `CoreTest.kt`).
+
 ## 1.12.0: standby shows only strong radios and pips only for a new one; support packages to the team up to 10 GB without a server (21 December 2026)
 
 ### Standby

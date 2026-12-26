@@ -58,6 +58,7 @@ import nl.slot17.core.SetupCheck
 import nl.slot17.core.CheckRow
 import nl.slot17.core.SoundKind
 import nl.slot17.core.SoundSynth
+import nl.slot17.core.StandbySound
 import nl.slot17.core.StandbyTicker
 import nl.slot17.core.StatusBuilder
 import nl.slot17.core.Updates
@@ -140,6 +141,11 @@ class AppModel(private val context: Context) {
     var receiverQuiet by mutableStateOf(false)
         private set
     var mutedSeconds by mutableStateOf(0)
+        private set
+    /** What became of the last sound test, in words; empty before one. */
+    var soundTest by mutableStateOf("")
+        private set
+    var soundTestOK by mutableStateOf(true)
         private set
     var soundLine by mutableStateOf("")
         private set
@@ -266,9 +272,23 @@ class AppModel(private val context: Context) {
     init {
         loadPhonePiLogs()
         // Standby pips: a count once a minute at most, not a line each.
-        audio.onPlayed = { kind, peak ->
-            if (kind != SoundKind.STANDBY) {
-                note("sound played: ${kind.name.lowercase()}, peak ${Fmt.fixed(peak, 1)} dBFS, output ${audio.routeName}")
+        audio.onResult = { r ->
+            val name = r.kind.name.lowercase()
+            val peak = r.peakDB
+            if (r.test) {
+                note(if (r.played) "sound test played: $name, peak ${Fmt.fixed(peak, 1)} dBFS, output ${r.output}"
+                    else "PROBLEM sound test $name not played: ${r.why}")
+                soundTestOK = r.played
+                soundTest = when {
+                    !r.played -> "Test not played: ${r.why}. Try again."
+                    settings.volume < 0.05 -> "Test sent to ${r.output}, but the app's volume is at zero."
+                    else -> "Test sent to ${r.output}. Heard nothing? Turn up the media volume there."
+                }
+            } else if (!r.played) {
+                note("PROBLEM sound $name not played: ${r.why}")
+                soundFailed(r.kind, r.why)
+            } else if (r.kind != SoundKind.STANDBY && r.kind != SoundKind.STANDBY_CLOSE) {
+                note("sound played: $name, peak ${Fmt.fixed(peak, 1)} dBFS, output ${r.output}")
             } else {
                 standbyPips++
                 val now = SystemClock.elapsedRealtime() / 1000.0
@@ -629,6 +649,18 @@ class AppModel(private val context: Context) {
         if (sound != null) recomputeSummary()
     }
 
+    /** A beep that started and was never heard: its pauses end, and the list no longer says that it sounded. */
+    private fun soundFailed(kind: SoundKind, why: String) {
+        if (kind != SoundKind.URGENT && kind != SoundKind.CHIME && kind != SoundKind.CALL) return
+        engine.soundFailed(kind)
+        val now = System.currentTimeMillis()
+        val i = alerts.indexOfFirst { it.sound == kind && now - it.atMs < 15_000 }
+        if (i < 0) return
+        alerts = alerts.toMutableList().also { it[i] = it[i].copy(sound = null, reason = "the sound failed: $why") }
+        historyDirty = true
+        recomputeSummary()
+    }
+
     private fun recomputeSummary() {
         markSummary = MarkSummary.make(alerts, sightings, settings.summaryWindow)
     }
@@ -893,7 +925,8 @@ class AppModel(private val context: Context) {
                 MeterRow(it.ch, it.freqMHz, it.strength, age, it.hits60, it.approxTime ?: false,
                     frequent = it.activity == "active" && age < 15, rising = (it.rising ?: false) && age < 20, call = it.call ?: false,
                     standby = it.standby ?: false, radios = it.radios ?: 0, trend = it.trend, since = it.sinceS,
-                    pulseAge = it.pulseAge?.let { p -> floor((p + elapsed) * 2) / 2 })
+                    pulseAge = it.pulseAge?.let { p -> floor((p + elapsed) * 2) / 2 },
+                    closeAge = it.closeAge?.let { p -> floor((p + elapsed) * 2) / 2 })
             })
         } else if (overBluetooth) {
             rows = Meters.pick((bluetooth.feed.piState(state, now)?.channels ?: emptyList()).map {
@@ -901,7 +934,8 @@ class AppModel(private val context: Context) {
                 MeterRow(it.ch, it.freqMHz, it.strength, age, it.hits60, it.approxTime ?: false,
                     frequent = it.activity == "active" && age < 15, rising = (it.rising ?: false) && age < 20, call = it.call ?: false,
                     standby = it.standby ?: false, radios = it.radios ?: 0, trend = it.trend, since = it.sinceS,
-                    pulseAge = it.pulseAge?.let { p -> floor(p * 2) / 2 })
+                    pulseAge = it.pulseAge?.let { p -> floor(p * 2) / 2 },
+                    closeAge = it.closeAge?.let { p -> floor(p * 2) / 2 })
             })
         }
         rows = Meters.holdBeep(rows, alerts.firstOrNull { it.sound == SoundKind.URGENT || it.sound == SoundKind.CHIME },
@@ -912,8 +946,9 @@ class AppModel(private val context: Context) {
         val heard = if (settings.aircraftSound) rows else rows.filter { !it.air }
         val alertJustNow = alerts.take(3).any { it.sound != null && System.currentTimeMillis() - it.atMs < 1000 }
         val standbyMode = StandbySound.effective(settings.standbySound, carStateNow?.software)
-        if (standbyTicker.step(heard, standbyMode, now) && settings.sound && now >= mutedUntil && !alertJustNow) {
-            audio.play(SoundKind.STANDBY)?.let { note("standby pip not played: $it") }
+        val pip = standbyTicker.sound(heard, standbyMode, now)
+        if (pip != null && settings.sound && now >= mutedUntil && !alertJustNow) {
+            audio.play(pip)?.let { note("standby pip not played: $it") }
         }
         moreChannels = max(0, rows.size - 3)
         extraMeters = rows.drop(3).take(6)
@@ -1062,7 +1097,13 @@ class AppModel(private val context: Context) {
     fun test(kind: SoundKind) {
         if (!audio.armed) audio.arm()
         note("sound test: ${kind.name.lowercase()}")
-        audio.play(kind)?.let { note("PROBLEM sound test refused: $it") }
+        soundTestOK = true
+        soundTest = "Testing…"
+        audio.play(kind, test = true)?.let {
+            note("PROBLEM sound test refused: $it")
+            soundTestOK = false
+            soundTest = "Test not played: $it."
+        }
     }
 
     fun toggleMute() {

@@ -55,4 +55,5 @@ channel and strength stay first for 10 s, and a repeated tap in the notice is an
 asks the server over a new connection after 2.5 s, and a slow request no longer makes ages too high. 1.12.5: the tone for a
 signal in a call also plays over Bluetooth. 1.13.0: radios switched on but not talking in violet with a STANDBY badge,
 their number, how long and "rising", also in the notification; an optional soft tick for them (Settings, Sound for
-radios on standby), off unless chosen.
+radios on standby), off unless chosen. 1.14.0: idle radios from 10 dB, the weak ones after every match; a double pip for
+one very close; support packages straight to the team; a sound counts as played only once the phone took it.

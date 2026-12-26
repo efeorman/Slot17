@@ -437,8 +437,10 @@ Environment=SLOT17_CHECK_THREADS=2
 - **Checking is cheaper since 1.2.6.** Cutting one channel out of the band now takes two short filter stages instead of one long one, which halves the time of a check on a PC with exactly the same results; the recogniser tries 8 symbol timings instead of 4, which finds more weak bursts.
 - **Interference bursts are checked last.** When one burst of interference lights up many channels at once, those candidates are checked after all the others, in whatever is left of the window's time. The ones not reached are recorded as unchecked.
 - **A channel recognised in the last minute is checked first**, interference or not.
-- **If the receiver drops samples**, checking goes back to one thread by itself. After five minutes with no further loss the threads come back, once; if samples are lost again after that, it stays on one thread until the detector stops.
+- **If the receiver drops samples**, checking goes back to one thread by itself. After five minutes with no further loss the threads come back. Lost again after that, the wait doubles, up to 40 minutes; after an hour without loss it is five minutes again.
+- **"Degraded" is about now.** A fault that only counts (lost samples, a skipped window) stops showing as degraded ten minutes after it last grew, or up to an hour when it keeps coming back. `setup.sh doctor` and the session's summary still list it, and the summary's `losses` holds the computer's temperature, power state and load at each of the last 20 losses.
 - **Except in the first minute.** Samples lost in the stream's first 60 s (while a 4G stick on the same USB controller starts, in our car) are counted as `startup_dropped`, don't mark the session degraded and leave the threads alone. Set `SLOT17_STARTUP_GRACE_S` to change the 60 s; 0 treats every loss as a fault.
+- **Fewer idle radios on the screen** (optional): idle radios show silently from 10 dB. `SLOT17_STANDBY_SHOW_DB=25` as an `Environment=` line of `tetra-display-publisher.service` shows only strong ones (10 to 25). Sounds don't change with it.
 - **Measured:** on a four-core Raspberry Pi 5, three threads check 2.2 times as much as one.
 
 ## Troubleshooting

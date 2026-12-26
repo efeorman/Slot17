@@ -21,6 +21,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var chain: [ChainItem] = []
     @Published private(set) var meters: [MeterRow] = []
     @Published private(set) var moreChannels = 0
+    /// Channels in the list without the weak idle radios, for the tile's count of others (1.13.0).
+    private var activeChannels = 0
     /// The channels beyond the three meters, most important first, at most six.
     @Published private(set) var extraMeters: [MeterRow] = []
     @Published private(set) var showBars = false
@@ -28,6 +30,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var mutedSeconds = 0
     @Published private(set) var soundLine = ""
     @Published private(set) var soundOK = false
+    /// What became of the last sound test, in words; empty before one.
+    @Published private(set) var soundTest = ""
+    @Published private(set) var soundTestOK = true
     @Published private(set) var sightings: [Sighting] = []
     @Published private(set) var alerts: [AlertRecord] = []
     @Published private(set) var logLines: [String] = []
@@ -622,9 +627,20 @@ final class AppModel: ObservableObject {
 
     private func soundResult(_ result: AudioAlerts.Result) {
         switch result {
-        case .played(let kind, let peak):
+        case .played(let kind, let peak, true):
+            // The mixer gave signal for the sound's whole length. Whether a speaker made it, the app cannot know.
+            note(String(format: "sound test played: %@, peak %.1f dBFS, output %@", kind.rawValue, peak, audio.routeName))
+            soundTestOK = true
+            soundTest = settings.volume < 0.05
+                ? "Test sent to \(audio.routeName), but the app's volume is at zero."
+                : "Test sent to \(audio.routeName). Heard nothing? Turn up the volume there while it plays."
+        case .failed(let kind, let why, true):
+            note("PROBLEM sound test \(kind.rawValue) \(why)")
+            soundTestOK = false
+            soundTest = "Test not played: \(why). Try again; if it stays silent, close the app and open it again."
+        case .played(let kind, let peak, false):
             // Standby pips: a count once a minute at most, not a line each.
-            if kind == .standby {
+            if kind == .standby || kind == .standbyClose {
                 standbyPips += 1
                 let now = Mono.now()
                 if now - standbyPipsNoted >= 60 {
@@ -634,13 +650,16 @@ final class AppModel: ObservableObject {
                 return
             }
             note(String(format: "sound played: %@, peak %.1f dBFS, output %@", kind.rawValue, peak, audio.routeName))
-        case .failed(let kind, let why):
+        case .failed(let kind, let why, false):
             note("PROBLEM sound \(kind.rawValue) \(why)")
+            engine.soundFailed(kind)
             if let index = alerts.firstIndex(where: { $0.sound == kind && Date().timeIntervalSince($0.at) < 15 }) {
                 alerts[index].sound = nil
                 alerts[index].reason = "the sound failed: \(why)"
                 historyDirty = true
                 recomputeSummary()
+                refresh()
+                if listening, !asleep { updateLiveTile(Mono.now()) }    // it must not go on naming a beep nobody heard
             }
         }
     }
@@ -734,7 +753,7 @@ final class AppModel: ObservableObject {
             settings: settings, style: style, demo: demo, now: Date(),
             topHeardAt: heardAt, topBurstID: burstID, previous: liveTile?.lastSent,
             software: softwareNote(now),
-            othersActive: max(0, meters.count + moreChannels - 1),
+            othersActive: max(0, activeChannels - 1),
             carAge: carAge))
     }
 
@@ -1103,7 +1122,8 @@ final class AppModel: ObservableObject {
                                 frequent: $0.activity == "active" && age < 15,
                                 rising: ($0.rising ?? false) && age < 20, call: $0.call ?? false,
                                 standby: $0.standby ?? false, radios: $0.radios ?? 0, trend: $0.trend, since: $0.sinceS,
-                                pulseAge: $0.pulseAge.map { ($0 * 2).rounded(.down) / 2 })
+                                pulseAge: $0.pulseAge.map { ($0 * 2).rounded(.down) / 2 },
+                                closeAge: $0.closeAge.map { ($0 * 2).rounded(.down) / 2 })
             })
         } else if bars, let frame = tracker.frame, let state {
             let elapsed = tracker.elapsed(frame, now)
@@ -1115,7 +1135,8 @@ final class AppModel: ObservableObject {
                                 frequent: $0.activity == "active" && age < 15,
                                 rising: ($0.rising ?? false) && age < 20, call: $0.call ?? false,
                                 standby: $0.standby ?? false, radios: $0.radios ?? 0, trend: $0.trend, since: $0.sinceS,
-                                pulseAge: $0.pulseAge.map { (($0 + elapsed) * 2).rounded(.down) / 2 })
+                                pulseAge: $0.pulseAge.map { (($0 + elapsed) * 2).rounded(.down) / 2 },
+                                closeAge: $0.closeAge.map { (($0 + elapsed) * 2).rounded(.down) / 2 })
             })
         }
         rows = Meters.holdBeep(rows, alerts.first { $0.sound == .urgent || $0.sound == .chime }, now: Date())
@@ -1126,9 +1147,11 @@ final class AppModel: ObservableObject {
         let heard = settings.aircraftSound ? rows : rows.filter { !$0.air }
         let alertJustNow = alerts.prefix(3).contains { $0.sound != nil && Date().timeIntervalSince($0.at) < 1 }
         let standbyMode = StandbySound.effective(settings.standbySound, software: carStateNow?.software)
-        if standbyTicker.step(heard, mode: standbyMode, now: now), settings.sound, now >= mutedUntil, !alertJustNow {
-            if let refused = audio.play(.standby) { note("standby pip not played: \(refused)") }
+        if let pip = standbyTicker.sound(heard, mode: standbyMode, now: now), settings.sound, now >= mutedUntil,
+           !alertJustNow {
+            if let refused = audio.play(pip) { note("standby pip not played: \(refused)") }
         }
+        activeChannels = rows.filter { !$0.weakStandby }.count
         let more = max(0, rows.count - 3)
         if more != moreChannels { moreChannels = more }
         let extra = Array(rows.dropFirst(3).prefix(6))
@@ -1258,7 +1281,13 @@ final class AppModel: ObservableObject {
     func test(_ kind: SoundKind) {
         if !audio.armed { audio.arm() }
         note("sound test: \(kind.rawValue)")
-        if let refused = audio.play(kind) { note("PROBLEM sound test refused: \(refused)") }
+        soundTestOK = true
+        soundTest = "Testing…"
+        if let refused = audio.play(kind, test: true) {
+            note("PROBLEM sound test refused: \(refused)")
+            soundTestOK = false
+            soundTest = "Test not played: \(refused). Try again in a moment."
+        }
     }
 
     func toggleMute() {

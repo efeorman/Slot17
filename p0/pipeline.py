@@ -78,9 +78,13 @@ def _examine(iq, ctx, h, region, deadline):
 # minutes, while a 4G stick on the receiver's USB controller was starting (4, 14 and 18 buffers, then
 # none), and one such drive spent its remaining 50 minutes on one thread with 57 % of its candidates
 # never reached. So: one thread until this long has passed without further loss, then the chosen
-# number again, once. Loss after that return keeps one thread for the rest of the session, because
-# the threads may then be the cause.
+# number again. Loss after that return doubles the wait, up to DROP_HOLD_MAX_S, because the threads may
+# then be the cause. Until 1.12.0 a second loss meant one thread for the rest of the session: on a detector left
+# on all day, two lost blocks hours apart then left more candidates unchecked until the power went off. After
+# DROP_FORGET_S without loss the wait starts at DROP_HOLD_S again.
 DROP_HOLD_S = 300.0
+DROP_HOLD_MAX_S = 2400.0
+DROP_FORGET_S = 3600.0
 
 
 def confirm_workers(ctx):
@@ -97,20 +101,25 @@ def confirm_workers(ctx):
     if not dropped:
         return wanted
     now = time.monotonic()
+    hold = getattr(st, "drop_hold_s", None) or DROP_HOLD_S
     if dropped != getattr(st, "drop_noted", 0):
-        st.drop_noted, st.drop_noted_mono = dropped, now
-        if getattr(st, "threads_resumed", False) and not getattr(st, "threads_given_up", False):
-            st.threads_given_up = True
+        before = getattr(st, "drop_noted_mono", None)
+        if before is not None and now - before >= DROP_FORGET_S:
+            hold = DROP_HOLD_S
+        elif getattr(st, "threads_resumed", False):
+            hold = min(DROP_HOLD_MAX_S, 2 * hold)
             if wanted > 1 and getattr(ctx, "verbose", False):
                 print("  samples dropped again after the checking threads came back: "
-                      "one thread for the rest of this session", flush=True)
+                      f"one thread until {hold / 60:.0f} minutes pass without loss", flush=True)
+        st.drop_noted, st.drop_noted_mono = dropped, now
+        st.drop_hold_s, st.threads_resumed = hold, False
     noted = getattr(st, "drop_noted_mono", None)
-    if getattr(st, "threads_given_up", False) or noted is None or now - noted < DROP_HOLD_S:
+    if noted is None or now - noted < hold:
         return 1
     if not getattr(st, "threads_resumed", False):
         st.threads_resumed = True
         if wanted > 1 and getattr(ctx, "verbose", False):
-            print(f"  no samples dropped for {DROP_HOLD_S:.0f} s: checking candidates on {wanted} thread(s) again",
+            print(f"  no samples dropped for {hold:.0f} s: checking candidates on {wanted} thread(s) again",
                   flush=True)
     return wanted
 # Confirmation may use at most this share of a window's own length, so the per-second budget
@@ -409,6 +418,12 @@ def process_window(iq, ring, read_end, w_now, ctx, t_abs_s=0.0):
 
     residual_hz = known_residual_hz(ctx)
 
+    # A window can hold two candidates on one channel: the energy search's and a burst the second look proposes
+    # (1.10.0). Each gets its own event id, and so its own recording; the first keeps the plain one. Until 1.13.0
+    # both were wNNNNNNNN-chNN: the second recording overwrote the first, or failed its rename and counted as a
+    # recording data error, which made the detector report itself degraded.
+    taken = set()
+
     def finish(h, recording):
         if h.get('confirmed') and off_channel(h, residual_hz):
             h['confirmed'], h['off_channel'] = False, True
@@ -419,7 +434,7 @@ def process_window(iq, ring, read_end, w_now, ctx, t_abs_s=0.0):
         if h.get('confirmed'):
             ctx.last_match_s[h['tetra_channel']] = t_abs_s
         _finish_event(h, recording, ch, floors() if h.get('confirmed') else None, ctx, writer,
-                      window_id, sample_start, utc_start, t_abs_s)
+                      window_id, sample_start, utc_start, t_abs_s, taken)
 
     early = set()
 
@@ -435,7 +450,8 @@ def process_window(iq, ring, read_end, w_now, ctx, t_abs_s=0.0):
             finish(h, recordings.get(id(h)))
 
     try:
-        find_pulses(iq, ch, hits, ctx, residual_hz, window_id, t_abs_s, until=began + span * 0.9)
+        find_pulses(iq, ch, hits, ctx, known_residual_hz(ctx, trust_hand=True), window_id, t_abs_s,
+                    until=began + span * 0.9)
     except Exception as exc:                  # noqa: BLE001 - an extra must never cost a window its matches
         st.telemetry_errors += 1
         st.last_telemetry_error = f'pulse: {type(exc).__name__}: {exc}'[:240]
@@ -520,14 +536,23 @@ def owned_match(h, ctx, t_abs_s):
     return True
 
 
-def known_residual_hz(ctx):
+def known_residual_hz(ctx, trust_hand=False):
     """How far signals still sit from where the session's correction puts them, or None while the receiver's
-    frequency isn't known: no correction learned or measured yet, and too few matches this session to tell."""
+    frequency isn't known: no correction learned yet, and too few matches this session to tell.
+
+    Only a correction this receiver's own matches taught an earlier session counts as known from the start. One
+    measured by hand (calibration.local.json, written by the setup before 1.9.2) counts for refusing a match only
+    once this session's matches agree with it; the pulse search may look where it says (`trust_hand`), since a wrong
+    place there costs only pulses until the matches tell. Until 1.13.0 a hand value counted at once: a user's
+    measurement 2.2 kHz out (three readings of 9.9, 18.7 and -11.2 ppm) made the off-channel rule refuse every match
+    for three days on 1.10.0, with 0 pulses, and the learner, which only sees accepted matches, could never put it
+    right."""
     learner = getattr(ctx, "autocal", None)
     estimate = learner.estimate() if learner is not None else None
     if estimate is not None:
         return float(estimate["residual_hz"])
-    return 0.0 if getattr(ctx, "correction_source", None) in ("learned", "hand") else None
+    trusted = ("learned", "hand") if trust_hand else ("learned",)
+    return 0.0 if getattr(ctx, "correction_source", None) in trusted else None
 
 
 def off_channel(h, residual_hz):
@@ -589,7 +614,19 @@ def find_pulses(iq, ch, hits, ctx, residual_hz, window_id, t_abs_s, until=None):
             report(p)
 
 
-def _finish_event(h, recording, ch, floors, ctx, writer, window_id, sample_start, utc_start, t_abs_s):
+def event_id_for(window_id, channel, taken=None):
+    """wNNNNNNNN-chNN, or wNNNNNNNN-chNN-2, -3 ... when the window has given that one out already."""
+    base = f"{window_id}-ch{channel}"
+    event_id, n = base, 1
+    while taken is not None and event_id in taken:
+        n += 1
+        event_id = f"{base}-{n}"
+    if taken is not None:
+        taken.add(event_id)
+    return event_id
+
+
+def _finish_event(h, recording, ch, floors, ctx, writer, window_id, sample_start, utc_start, t_abs_s, taken=None):
     """Strength, time, notification and snippet for one candidate, then its event line."""
     st = ctx.stats
     fs = ctx.fs
@@ -599,7 +636,7 @@ def _finish_event(h, recording, ch, floors, ctx, writer, window_id, sample_start
         st.refinement_failures += 1
     stamp = utc_start + event_s
     h.update(schema_version=2, event_type="candidate", window_id=window_id,
-             event_id=f"{window_id}-ch{h['tetra_channel']}",
+             event_id=event_id_for(window_id, h["tetra_channel"], taken),
              window_start_sample=sample_start, window_start_utc=utc_start,
              utc=dt.datetime.fromtimestamp(stamp, dt.timezone.utc).isoformat(timespec="milliseconds"),
              local_time=dt.datetime.fromtimestamp(stamp).strftime("%H:%M:%S"),

@@ -207,6 +207,10 @@ struct LiveTilePolicy {
     static let ordinaryGap: TimeInterval = 20
     /// A channel not on the tile for this long is new: sent at once, not after the ordinary gap.
     static let newChannelAfter: TimeInterval = 60
+    /// A weak idle radio on the tile changes it at most this often, and is never sent at once: iOS counts updates and
+    /// a beep must not wait for them. Eight drives of December 2026 replayed to 150 updates an hour, 152 without weak
+    /// ones and 199 without this rule (1.13.0).
+    static let weakStandbyGap: TimeInterval = 60
     /// Smaller changes than these are not worth an update of their own: they go with the next one.
     static let readableDB = 3
     static let readableClock: TimeInterval = 15
@@ -230,8 +234,11 @@ struct LiveTilePolicy {
     static func isUrgent(_ old: LiveTileState?, _ new: LiveTileState) -> Bool {
         guard let old else { return true }
         return isProblem(old.phase) != isProblem(new.phase) || (isProblem(new.phase) && old.phase != new.phase)
-            || (old.phase != .signal && new.phase == .signal)
+            || ((old.phase != .signal || old.weakStandby) && new.phase == .signal && !new.weakStandby)
             || (new.lastAlert != nil && old.lastAlert != new.lastAlert) || old.demo != new.demo
+            // A beep taken back because it was not heard (24 December 2026: "Urgent L119" stood on the tile for a
+            // beep that never sounded). One that merely grew too old can wait.
+            || (new.lastAlert == nil && (old.lastAlert.map { (0..<60).contains(Date().timeIntervalSince($0.at)) } ?? false))
             || (new.mark != nil && old.mark != new.mark)
             || (new.software != nil && old.software != new.software)
             || (new.phase == .signal && new.tone.rank >= LiveTileState.Tone.chime.rank && new.tone.rank > old.tone.rank)
@@ -243,7 +250,7 @@ struct LiveTilePolicy {
     /// A channel at the top that the tile has not shown for a minute: the user on CarPlay saw a new radio up to
     /// 15 s late (20 December 2026). Replayed on 19 December: at once instead of a median 2.8 s and up to 10.8 s.
     func isNewChannel(_ new: LiveTileState, now: TimeInterval) -> Bool {
-        guard new.phase == .signal, let channel = new.channel else { return false }
+        guard new.phase == .signal, !new.weakStandby, let channel = new.channel else { return false }
         if sent?.phase == .signal && sent?.channel == channel { return false }
         return now - (shownAt[channel] ?? -.infinity) > Self.newChannelAfter
     }
@@ -270,7 +277,10 @@ struct LiveTilePolicy {
 
     func shouldSend(_ new: LiveTileState, now: TimeInterval) -> Bool {
         if Self.isUrgent(sent, new) || isNewChannel(new, now: now) { return true }
-        if Self.isReadableChange(sent, new) { return now - sentAt >= minInterval }
+        if Self.isReadableChange(sent, new) {
+            let weak = new.weakStandby || sent?.weakStandby == true
+            return now - sentAt >= (weak ? max(minInterval, Self.weakStandbyGap) : minInterval)
+        }
         return now - sentAt >= Self.keepAlive
     }
 
@@ -288,6 +298,11 @@ struct LiveTilePolicy {
         sentAt = -.infinity
         shownAt = [:]
     }
+}
+
+extension LiveTileState {
+    /// Shows only a weak idle radio (`MeterRow.weakStandby`).
+    var weakStandby: Bool { phase == .signal && standby == true && Double(strength ?? 0) < Meters.standbyStrongDB }
 }
 
 extension LiveTileState.Tone {

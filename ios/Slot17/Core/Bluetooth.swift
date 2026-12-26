@@ -462,6 +462,7 @@ struct BluetoothFeed {
                     var aged = row
                     aged.age += channelAge
                     aged.pulseAge = aged.pulseAge.map { $0 + channelAge }
+                    aged.closeAge = aged.closeAge.map { $0 + channelAge }
                     return aged
                 }
             } else {
@@ -470,6 +471,7 @@ struct BluetoothFeed {
                     var aged = row
                     aged.age += stateAge
                     aged.pulseAge = aged.pulseAge.map { $0 + stateAge }
+                    aged.closeAge = aged.closeAge.map { $0 + stateAge }
                     return aged
                 }
             }
@@ -502,6 +504,7 @@ struct BluetoothFeed {
                 merged.sinceS = full.sinceS
                 merged.pulses60 = full.pulses60
                 merged.pulseAge = full.pulseAge.map { $0 + max(0, older) }
+                merged.closeAge = full.closeAge.map { $0 + max(0, older) }
             }
             return merged
         }

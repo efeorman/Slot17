@@ -570,9 +570,11 @@
             <div class="opt"><div><b>Sound for radios on standby</b><span id="standbyHint"></span></div></div>
             <div class="choice" role="radiogroup" aria-label="Sound for radios on standby" id="standbyChoice">
               <button role="radio" data-v="Off" aria-checked="true">Off</button>
+              <button role="radio" data-v="Very close" aria-checked="false">Very close</button>
               <button role="radio" data-v="Strong new radio" aria-checked="false">Strong new radio</button>
             </div>
             <div class="btns"><button id="testBtn">Test chime</button><button id="testUrgentBtn">Test urgent beep</button></div>
+            <p class="hint" id="testHint" role="status"></p>
             <div class="hint" id="wakeHint"></div></div>
           <div class="card"><h2 class="cap">Meter colours</h2>
             <div class="range-row"><label for="redTh">Red (beeps) from</label><output id="redOut"></output><input type="range" id="redTh" min="10" max="45" step="1"></div>
@@ -699,7 +701,7 @@
   };
   let cfg = store.get();
   // 1.12.0: "New radio" and "Every pulse" became one choice, a pip for a strong radio newly there.
-  if (cfg.standbySound !== "Off" && cfg.standbySound !== "Strong new radio") {
+  if (!["Off", "Very close", "Strong new radio"].includes(cfg.standbySound)) {
     cfg.standbySound = ["New radio", "Every pulse"].includes(cfg.standbySound) ? "Strong new radio" : "Off";
     store.set(cfg);
   }
@@ -734,7 +736,8 @@
   let waitingMatches = [];
   let lastDelay = null, pendingChime = null;               // a red that arrived before Start
   let quietSince = 0, lastQuietTone = -1e12;               // receiver-hears-nothing warning
-  const lastBeep = {}; let lastAnyBeep = -1e12;
+  // Separate clocks, as in the apps: a chime or a call tone never holds back an urgent beep, nor a call tone a chime.
+  const lastBeep = {}; let lastAnyBeep = -1e12, lastUrgentBeep = -1e12, lastCallAny = -1e12;
   let lastAlert = null, soundsPlayed = 0;                  // the last sound played, for the alert bar and drive mode
   const recent = []; let matchCount = 0;                   // recognised bursts this page has seen
   const seen = (() => { try { return new Set(JSON.parse(sessionStorage.getItem("s17seen") || "[]")); } catch (_) { return new Set(); } })();
@@ -788,6 +791,20 @@
       o.connect(g).connect(lp); o.start(t + dt); o.stop(t + dt + 0.55);
     });
   }
+  function closePip() {                                    // two soft rising ticks: a radio on standby very close
+    if (!audio) return;
+    const vol = Math.max(0.0001, (cfg.vol / 100) * 0.28);
+    const t = audio.currentTime + 0.02;
+    [[880, 0], [1175, 0.13]].forEach(([f, dt]) => {
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.type = "sine"; o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t + dt);
+      g.gain.exponentialRampToValueAtTime(vol, t + dt + 0.004);
+      g.gain.setValueAtTime(vol, t + dt + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dt + 0.06);
+      o.connect(g).connect(output()); o.start(t + dt); o.stop(t + dt + 0.08);
+    });
+  }
   function standbyPip() {                                  // one short soft tick, far below the chime
     if (!audio) return;
     const vol = Math.max(0.0001, (cfg.vol / 100) * 0.28);
@@ -805,13 +822,15 @@
      at most once a minute per channel and 12 s apart (4 pips on a 12-minute city drive where "Every pulse" asked for
      about 150). A pip when the mark is new: 3 s old or less and at least a second younger than the last one aged since
      it was seen (a late update makes an age look up to a second younger; after a gap the next mark still counts). An
-     older car computer marks every pulse: no pip for it. Never a chime. */
+     older car computer marks every pulse: no pip for it. Never a chime. From 1.13.0 a pulse of 50 dB also marks
+     close_age_s, new radio or not, at most once a minute per channel: when it is the newest mark, a double pip, for
+     "Very close" and for "Strong new radio". */
   const standbyTick = { lastAge: {}, at: -Infinity };
   function stepStandby(rows) {
     const software = msg?.state?.software;
     const mode = software && !newerVersion("1.12.0", software) ? cfg.standbySound || "Off" : "Off";
     const now = performance.now() / 1000;
-    let due = false;
+    let due = false, close = false;
     for (const r of rows) {
       if (cfg.aircraft === false && isAir(r.ch)) continue;       // as for matches
       if (!Number.isFinite(r.pulse_age_s)) continue;
@@ -820,14 +839,16 @@
       const ch = r.ch, age = Math.floor(pa * 2) / 2, k = standbyTick;
       const last = k.lastAge[ch];
       const newer = age <= 3 && (last == null || age <= last.age + (now - last.at) - 1);
-      if (mode === "Strong new radio" && newer) due = true;
+      const veryClose = Number.isFinite(r.close_age_s) && Math.abs(r.close_age_s - r.pulse_age_s) < 0.05;
+      if (newer && veryClose && mode !== "Off") close = true;
+      else if (newer && mode === "Strong new radio") due = true;
       k.lastAge[ch] = { age, at: now };
     }
     // A chime, urgent beep or call tone in the last second keeps the tick back.
-    if (!due || now - standbyTick.at < 0.6 || !soundAllowed() || audioProblem() || performance.now() - lastAnyBeep < 1000) return;
+    if (!(due || close) || now - standbyTick.at < 0.6 || !soundAllowed() || audioProblem() || performance.now() - Math.max(lastAnyBeep, lastCallAny) < 1000) return;
     if (performance.now() < mutedUntil) return;
     standbyTick.at = now;
-    standbyPip();
+    if (close) closePip(); else standbyPip();
   }
   function warnTone() {                                     // lower and slower than the red chime
     if (!audio) return;
@@ -943,8 +964,9 @@
     if (cfg.repeat && !repeated(p)) return silent("“repeat needed” is on and this channel matched once");
     const age = Math.max(ageNow(p.x, p.frame), p.age + (performance.now() - p.at) / 1000);
     if (p.x.strength_db == null) return silent("the match had no usable strength");
-    const callTier = p.x.call === true && p.x.strength_db >= CALL_DB && p.x.strength_db < cfg.red;
-    if (p.x.strength_db < cfg.red && !callTier)
+    const urgent = isUrgent(p.x);        // decided first: the red threshold and the chime's pauses never apply to it
+    const callTier = !urgent && p.x.call === true && p.x.strength_db >= CALL_DB && p.x.strength_db < cfg.red;
+    if (!urgent && p.x.strength_db < cfg.red && !callTier)
       return silent(`${p.x.strength_db.toFixed(1)} dB is below the ${cfg.red} dB red threshold`);
     if (age > CHIME_MAX_AGE_S)
       return silent(`the match reached the phone ${age.toFixed(1)} s old (limit ${CHIME_MAX_AGE_S} s)`);
@@ -956,15 +978,17 @@
     if (!soundAllowed()) return silent("sound is not armed");
     if (callTier) {
       if (now - (lastCall[p.x.ch] ?? -1e12) < CALL_GAP_CHANNEL_MS) return silent("this channel's call tone played under 60 s ago");
-      if (now - lastAnyBeep < CALL_GAP_ANY_MS) return silent("another sound played under 15 s ago");
-      callTone(); lastCall[p.x.ch] = lastAnyBeep = now; silent(""); played("Call tone", p.x, age);
+      if (now - lastCallAny < CALL_GAP_ANY_MS) return silent("another call tone played under 15 s ago");
+      if (now - lastAnyBeep < 1000) return silent("another sound played under 1 s ago");
+      callTone(); lastCall[p.x.ch] = lastCallAny = now; silent(""); played("Call tone", p.x, age);
       return;
     }
-    if (isUrgent(p.x)) {
+    if (urgent) {
       // Skips the 30 s and 6 s chime limits, which would hide repeated strong bursts.
-      // A sound inside the gap is dropped, never queued to play late.
-      if (now - lastAnyBeep < URGENT_MIN_GAP_MS) return silent("another sound played under 1 s ago");
-      urgentBeep(); lastBeep[p.x.ch] = lastAnyBeep = now; silent(""); played("Urgent beep", p.x, age);
+      // A sound inside the gap is dropped, never queued to play late. Only another urgent beep holds it back:
+      // until 1.12.0 a chime half a second earlier silenced a 55 dB match here, and not in the apps.
+      if (now - lastUrgentBeep < URGENT_MIN_GAP_MS) return silent("another urgent beep played under 1 s ago");
+      urgentBeep(); lastBeep[p.x.ch] = lastAnyBeep = lastUrgentBeep = now; silent(""); played("Urgent beep", p.x, age);
       return;
     }
     if (now - (lastBeep[p.x.ch] ?? -1e12) < 30000) return silent("this channel chimed under 30 s ago");
@@ -987,7 +1011,7 @@
       lastDelay = p.age;
       if (!started) {
         // Hold it for the first tap, but only if it would have chimed.
-        if (p.x.strength_db != null && (p.x.strength_db >= cfg.red || (p.x.call === true && p.x.strength_db >= CALL_DB)) &&
+        if (p.x.strength_db != null && (isUrgent(p.x) || p.x.strength_db >= cfg.red || (p.x.call === true && p.x.strength_db >= CALL_DB)) &&
             p.age <= CHIME_MAX_AGE_S && !(cfg.repeat && !repeated(p)) && !(!cfg.aircraft && isAir(p.x.ch)) &&
             !(pendingChime && isUrgent(pendingChime.x) && !isUrgent(p.x))) pendingChime = p;
         continue;
@@ -1032,10 +1056,12 @@
   const klass = s => s == null ? "grey" : s >= cfg.red ? "red" : s >= cfg.yellow ? "yellow" : "green";
   const ago = s => s < 1 ? "now" : s < 90 ? `${Math.round(s)} s ago` : `${Math.round(s / 60)} min ago`;
 
-  // Three bars from everything the Pi sent: recent first, then strongest.
+  // Three bars from everything the Pi sent: recent first, then strongest. A weak idle radio (1.13.0) comes after every
+  // match of the last minute, so it never takes a match's place, as in the apps.
+  const weakStandby = r => r.standby === true && (r.strength_db ?? 0) < 25;
   function pick(channels) {
     const rows = channels.map(r => ({ ...r, age: ageNow(r) })).filter(r => r.age <= 60);
-    rows.sort((a, b) => ((b.age < 15) - (a.age < 15)) || ((b.strength_db ?? -1e9) - (a.strength_db ?? -1e9)) || (a.age - b.age));
+    rows.sort((a, b) => (weakStandby(a) - weakStandby(b)) || ((b.age < 15) - (a.age < 15)) || ((b.strength_db ?? -1e9) - (a.strength_db ?? -1e9)) || (a.age - b.age));
     return holdBeep(rows);
   }
 
@@ -1574,7 +1600,7 @@
   }
   $("dSaw").querySelector(".nothing").lastChild.textContent = "Saw nothing";
   const AGAIN = { "Urgent beep": () => urgentBeep(), "Chime": () => chime(), "Call tone": () => callTone() };
-  $("againBtn").addEventListener("click", () => { unlockAudio(); const f = lastAlert && AGAIN[lastAlert.kind]; if (f) f(); });
+  $("againBtn").addEventListener("click", () => { const f = lastAlert && AGAIN[lastAlert.kind]; if (f) testSound(f, $("soundHint")); });
   for (const id of ["recBtn", "recBtn2"]) $(id).addEventListener("click", () => mark("unknown", "recording requested from the web page"));
   $("logBtn").addEventListener("click", () => sendOp("logs", {}, actionHint($("actHint"))));
   $("logBtn2").addEventListener("click", () => sendOp("logs", {}, op => { actionHint($("actHint"))(op); if (op.state === "done") listLogs(); }));
@@ -1704,7 +1730,9 @@
     const sbMode = cfg.standbySound || "Off";
     for (const b of $("standbyChoice").querySelectorAll("button")) b.setAttribute("aria-checked", b.dataset.v === sbMode ? "true" : "false");
     $("standbyHint").textContent = sbMode === "Strong new radio"
-      ? "A soft tick when a strong radio switched on and not talking first shows, at most once a minute per channel. Not police by themselves, and not a distance."
+      ? "A soft tick when a strong radio switched on and not talking first shows, and a double tick when one is very strong (50 dB), at most once a minute per channel. Not police by themselves, and not a distance."
+      : sbMode === "Very close"
+      ? "A double tick when a radio switched on and not talking is very strong (50 dB), at most once a minute per channel. Others show in violet without a sound. Not police by themselves, and not a distance."
       : "Strong radios switched on and not talking show in violet without a sound. They are not police by themselves, and not a distance.";
     $("repeatHint").textContent = cfg.repeat
       ? "Chime only when a channel matched twice within a minute. Fewer chimes; a vehicle that transmits once stays silent."
@@ -1743,15 +1771,15 @@
   $("redTh").addEventListener("input", e => { cfg.red = +e.target.value; cfg.redByHand = true; if (cfg.yellow > cfg.red) cfg.yellow = cfg.red; store.set(cfg); syncControls(); render(); });
   $("yelTh").addEventListener("input", e => { cfg.yellow = Math.min(+e.target.value, cfg.red); cfg.yellowByHand = true; store.set(cfg); syncControls(); render(); });
   $("vol").addEventListener("input", e => { cfg.vol = +e.target.value; store.set(cfg); syncControls(); });
-  $("testBtn").addEventListener("click", () => { unlockAudio(); chime(); });
-  $("testUrgentBtn").addEventListener("click", () => { unlockAudio(); urgentBeep(); });
+  $("testBtn").addEventListener("click", () => testSound(chime, $("testHint")));
+  $("testUrgentBtn").addEventListener("click", () => testSound(urgentBeep, $("testHint")));
   $("urgentBtn").addEventListener("click", () => { cfg.urgent = !cfg.urgent; store.set(cfg); syncControls(); });
   $("soundBtn").addEventListener("click", () => { cfg.sound = !cfg.sound; store.set(cfg); syncControls(); });
   $("repeatBtn").addEventListener("click", () => { cfg.repeat = !cfg.repeat; store.set(cfg); syncControls(); });
   $("airBtn").addEventListener("click", () => { cfg.aircraft = cfg.aircraft === false; store.set(cfg); syncControls(); });
   for (const b of $("standbyChoice").querySelectorAll("button")) b.addEventListener("click", () => {
     cfg.standbySound = b.dataset.v; store.set(cfg); syncControls();
-    if (b.dataset.v !== "Off") { unlockAudio(); standbyPip(); }      // what it will sound like
+    if (b.dataset.v !== "Off") testSound(b.dataset.v === "Very close" ? closePip : standbyPip, $("testHint"));  // what it will sound like
   });
   $("demoBtn").addEventListener("click", () => {
     demo = !demo; msg = null; boot = null; lastSeq = -1; lastStamp = -Infinity; clockSync = null;
@@ -1810,17 +1838,7 @@
     }
   }
   $("stopBtn").addEventListener("click", requestStop);
-  $("startTestBtn").addEventListener("click", () => {
-    unlockAudio();
-    const problem = !cfg.sound ? "Sound is switched off in settings."
-      : !audio ? "This browser gave no audio device."
-      : audio.state !== "running" ? "The browser is still blocking audio — tap again."
-      : "";
-    $("startSoundHint").textContent = problem ||
-      "Playing the chime now. Nothing? Check the volume and, on an iPhone, the ring/silent switch.";
-    $("startSoundHint").classList.toggle("bad", !!problem);
-    if (!problem) chime();
-  });
+  $("startTestBtn").addEventListener("click", () => testSound(chime, $("startSoundHint")));
   const sizeText = n => n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.ceil(n / 1e3) + " KB";
   // The support packages on this server (1.5.0), to download.
   async function listSupport() {
@@ -1901,6 +1919,26 @@
       if (audio.state === "suspended") audio.resume().catch(() => {});
       if (!audio.onstatechange) audio.onstatechange = () => syncControls();
     } catch (_) {}
+  }
+  /* A sound the user asked for: waits for the browser's audio to start and says what came of it. Until 1.12.0 the
+     buttons played at once, into audio a phone had suspended (after a call, the lock screen or a while in the
+     background): the notes were lost or came late, and nothing said why. Never an alert: no pause is used up. */
+  let testing = 0;
+  async function testSound(play, hint) {
+    const mine = ++testing;
+    unlockAudio();
+    if (audio && audio.state !== "running") {
+      // resume() can stay unanswered for as long as the browser refuses.
+      await Promise.race([audio.resume().catch(() => {}), new Promise(done => setTimeout(done, 1000))]);
+      if (mine !== testing) return;                 // a later tap took over
+    }
+    const problem = !audio ? "This browser gave no audio device."
+      : audio.state !== "running" ? "The browser is still blocking audio — tap again." : "";
+    if (!problem) play();
+    hint.textContent = problem || (cfg.vol < 5 ? "Played, but the volume slider is at zero."
+      : (cfg.sound ? "" : "Alerts are switched off; only this test plays. ") +
+        "Playing it now. Nothing? Check the volume and, on an iPhone, the ring/silent switch.");
+    hint.classList.toggle("bad", !!problem);
   }
   /* Why the phone is silent right now, in the operator's words - or "" if it
      is fine. Shown in the settings sheet and as a banner, because "it works on

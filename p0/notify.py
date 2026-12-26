@@ -440,16 +440,15 @@ class Notifier:
         actually grown, so a fault still accumulating stays visible while a
         steady state says its piece once and then shuts up.
 
-        There is deliberately no "recovered" message. Every counter behind these
-        reasons is cumulative, so a session that has degraded once stays degraded
-        and a recovery claim would be false comfort.
+        There is deliberately no "recovered" message. A counted fault leaves the
+        list some time after its total last grew (watch.current_faults), and one
+        that comes back after that is a new episode and pushes at once.
         """
         reasons = list(reasons or ())
         # Key on the fault, never on its running total: the total moves every
         # heartbeat, and treating that as a new fault would push once a second.
         current = frozenset(r["fault"] for r in reasons)
         # A fault that has ended is forgotten, so its return counts as a new episode.
-        # Cumulative counters never end, so they are unaffected.
         self._health_reasons = self._health_reasons & current
         self._health_totals = {f: t for f, t in self._health_totals.items() if f in current}
         if not reasons:

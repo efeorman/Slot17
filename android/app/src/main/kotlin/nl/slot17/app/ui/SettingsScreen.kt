@@ -102,7 +102,7 @@ fun SettingsScreen(model: AppModel, editLink: () -> Unit) {
             }
             Text("Sound for radios on standby", color = C.text, fontSize = 16.sp)
             Segmented(StandbySound.entries.map { it to it.title }, s.standbySound) { v -> model.updateSettings { it.copy(standbySound = v) } }
-            Hint("A radio that is switched on but not talking sends a short pulse every 4 seconds; a strong one shows in violet. Strong new radio: a soft pip when a strong one appears, at most once a minute per channel. Off: they only show. Not police by themselves, and not a distance.")
+            Hint("A radio that is switched on but not talking sends a short pulse every 4 seconds; a strong one shows in violet. Very close: a double pip when one is very strong (50 dB). Strong new radio: also a soft pip when a strong one appears. Each at most once a minute per channel. Off: they only show. Not police by themselves, and not a distance.")
             Column {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Volume", color = C.text, fontSize = 16.sp)
@@ -123,6 +123,7 @@ fun SettingsScreen(model: AppModel, editLink: () -> Unit) {
                 ActionButton("Test chime", { model.test(SoundKind.CHIME) }, modifier = Modifier.weight(1f))
                 ActionButton("Warning", { model.test(SoundKind.LINK_LOST) }, modifier = Modifier.weight(1f))
             }
+            if (model.soundTest.isNotEmpty()) Text(model.soundTest, color = if (model.soundTestOK) C.dim else C.red, fontSize = 13.sp)
             Text(model.soundLine, color = if (model.soundOK) C.dim else C.red, fontSize = 13.sp)
             Hint("Sounds use the media volume and follow the phone's audio to the car, like a navigation app.")
         }

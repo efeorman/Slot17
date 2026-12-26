@@ -72,7 +72,7 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("setting-standby-sound")
-                Text("A radio that is switched on but not talking sends a short pulse every 4 seconds; a strong one shows in violet. Strong new radio: a soft pip when a strong one appears, at most once a minute per channel. Off: they only show. Not police by themselves, and not a distance.")
+                Text("A radio that is switched on but not talking sends a short pulse every 4 seconds; a strong one shows in violet. Very close: a double pip when one is very strong (50 dB). Strong new radio: also a soft pip when a strong one appears. Each at most once a minute per channel. Off: they only show. Not police by themselves, and not a distance.")
                     .font(.caption2).foregroundColor(Theme.dim)
             }
             VStack(alignment: .leading, spacing: 4) {
@@ -101,6 +101,10 @@ struct SettingsView: View {
             }
             .buttonStyle(ActionButtonStyle())
             .lineLimit(1).minimumScaleFactor(0.7)
+            if !model.soundTest.isEmpty {
+                Text(model.soundTest).font(.caption).foregroundColor(model.soundTestOK ? Theme.dim : Theme.red)
+                    .accessibilityIdentifier("sound-test-result")
+            }
             Text(model.soundLine).font(.caption).foregroundColor(model.soundOK ? Theme.dim : Theme.red)
         }
     }

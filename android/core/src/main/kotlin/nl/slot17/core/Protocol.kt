@@ -197,6 +197,8 @@ data class ChannelRow(
     @SerialName("since_s") val sinceS: Double? = null,
     @SerialName("pulses_60s") val pulses60: Int? = null,
     @SerialName("pulse_age_s") val pulseAge: Double? = null,
+    /** The last pulse that came very close (50 dB, car computer 1.13.0); equal to pulseAge when the newest mark is it. */
+    @SerialName("close_age_s") val closeAge: Double? = null,
 )
 
 @Serializable

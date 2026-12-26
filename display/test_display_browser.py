@@ -655,6 +655,57 @@ class BrowserTests(unittest.TestCase):
         time.sleep(0.8)
         self.assertEqual(self.sounds(page), {"urgent": 1, "chime": 0})
 
+    def test_a_chime_or_call_tone_just_before_never_silences_an_urgent_beep(self):
+        """The apps' rule since 8 November; the page shared one clock for every sound until 1.12.0."""
+        page = self.urgent_page("u20")
+        self.feed("u20", 2, 10, 40.0, "u20/a")
+        self.wait(page, self.TONE_COUNT, 2)                # the chime
+        self.feed("u20", 3, 178, 60.0, "u20/b")            # well within a second of it
+        self.wait(page, self.TONE_COUNT, 5)
+        self.assertEqual(self.sounds(page), {"urgent": 1, "chime": 1})
+
+    def test_a_call_tone_does_not_hold_back_the_next_chime(self):
+        page = self.urgent_page("u21")
+        self.push({"v": 2, "seq": 2, "session": "u21", "detector": {"state": "running", "windows": 2},
+                   "channels": [channel(10, 20.0, 0.3, "u21/c")],
+                   "matches": [dict(match(10, 20.0, 0.3, "u21/c"), call=True)]})
+        self.wait(page, self.TONE_COUNT, 2)                # the call tone's two notes
+        self.feed("u21", 3, 178, 40.0, "u21/d")
+        self.wait(page, self.TONE_COUNT, 4)
+        self.assertIn(988, page.evaluate("window.__freqs"))      # the chime's own first note
+
+    def test_a_test_waits_for_suspended_audio_and_says_when_it_stays_blocked(self):
+        page = self.urgent_page("u22")
+        page.click("#gearBtn")
+        slow = """() => { const c = window.__ctx, real = c.resume.bind(c); window.__at = [];
+            const make = c.createOscillator.bind(c);
+            c.createOscillator = () => { window.__at.push(c.state); return make(); };
+            c.resume = () => new Promise(ok => setTimeout(() => real().then(ok), %s)); return c.suspend(); }"""
+        page.evaluate(slow % 300)
+        self.wait(page, AUDIO_STATE, "suspended")
+        page.click("#testBtn")
+        self.wait(page, "window.__at.length", 2)
+        self.assertEqual(page.evaluate("window.__at"), ["running", "running"], "not into a suspended context")
+        self.assertIn("Playing it now", page.evaluate("document.getElementById('testHint').textContent"))
+        # A browser that never answers: no sound, and the reason on the screen.
+        page.evaluate("() => { const c = window.__ctx; c.resume = () => new Promise(() => {}); return c.suspend(); }")
+        self.wait(page, AUDIO_STATE, "suspended")
+        page.click("#testBtn")
+        self.wait(page, "document.getElementById('testHint').textContent.includes('still blocking')", True)
+        self.assertEqual(page.evaluate("window.__at.length"), 2)
+
+    def test_a_test_uses_up_no_pause_and_changes_no_history(self):
+        """A guard for the new testSound, not a repaired fault: 1.12.0's buttons passed this too."""
+        page = self.urgent_page("u23")
+        page.click("#gearBtn")
+        page.click("#testBtn")
+        self.wait(page, self.TONE_COUNT, 2)
+        page.click("#testUrgentBtn")
+        self.wait(page, self.TONE_COUNT, 5)
+        self.assertTrue(page.evaluate("document.getElementById('againBtn').hidden"), "a test is no alert")
+        self.feed("u23", 2, 178, 40.0, "u23/a")
+        self.wait(page, self.TONE_COUNT, 7)
+
     def test_a_duplicate_or_reconnect_does_not_replay_the_urgent_beep(self):
         page = self.urgent_page("u5")
         self.feed("u5", 2, 178, 60.0, "u5/a")
@@ -719,10 +770,13 @@ class BrowserTests(unittest.TestCase):
         self.feed("air3", 3, 178, 40.0, "air3/g")                          # a ground channel still chimes
         self.wait(page, self.TONE_COUNT, 2)
 
-    def standby_push(self, session, seq, pulse_age, cid, ch=184, software="1.12.0"):
-        """A standby row; `pulse_age` is the car computer's mark of the last pulse that earned a pip (1.12.0)."""
+    def standby_push(self, session, seq, pulse_age, cid, ch=184, software="1.12.0", close_age=None):
+        """A standby row; `pulse_age` is the car computer's mark of the last pulse that earned a pip (1.12.0), and
+        `close_age` that of the last very close one (1.13.0)."""
         row = channel(ch, 28.0, 0.3, cid)
         row.update(standby=True, radios=1, trend="steady", since_s=30.0, pulses_60s=8, pulse_age_s=pulse_age)
+        if close_age is not None:
+            row["close_age_s"] = close_age
         self.push({"v": 2, "seq": seq, "session": session, "detector": {"state": "running", "windows": seq},
                    "channels": [row], "matches": [], "software": software})
 
@@ -754,6 +808,42 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(page.evaluate("window.__freqs.filter(f => f !== 880).length"), 0, "never a chime")
         self.assertEqual(page.evaluate("JSON.parse(localStorage.getItem('s17cfg')).standbySound"), "Strong new radio")
 
+    def test_a_weak_idle_radio_never_takes_a_matchs_place(self):
+        """1.13.0: idle radios show from 10 dB, after every match of the last minute and silently."""
+        page = self.urgent_page("sbw")
+        weak = [channel(ch, 20.0, 0.3, f"sbw/p{ch}") for ch in (61, 62)]
+        for row in weak:
+            row.update(standby=True, radios=1, trend=None, since_s=5.0, pulses_60s=1, pulse_age_s=999.0)
+        self.push({"v": 2, "seq": 2, "session": "sbw", "detector": {"state": "running", "windows": 2},
+                   "channels": weak + [channel(70, 12.0, 30.0, "sbw/a"), channel(71, 14.0, 1.0, "sbw/b")],
+                   "matches": [], "software": "1.13.0"})
+        self.wait(page, "[...document.querySelectorAll('.meter .ch')].map(e => e.textContent.trim()).join()", "L71,L70,L61")
+        self.assertEqual(page.evaluate(self.TONE_COUNT), 0)
+
+    CLOSE = "window.__freqs.filter(f => f === 1175).length"
+
+    def test_a_radio_very_close_gives_a_double_tick_and_only_that_with_very_close(self):
+        """1.13.0: a pulse of 50 dB marks close_age_s with pulse_age_s. "Very close" ticks only for those, twice;
+        "Strong new radio" for both kinds (next test), the double tick for a very close one."""
+        page = self.urgent_page("sb6", init="localStorage.setItem('s17cfg', JSON.stringify({standbySound: 'Very close'}));")
+        self.standby_push("sb6", 2, 0.3, "sb6/p1", software="1.13.0", close_age=999.0)    # a strong new radio
+        self.wait(page, "document.querySelectorAll('.meter.standby').length", 1)
+        time.sleep(1.6)                                         # the next mark must be a second newer
+        self.assertEqual(page.evaluate(self.PIPS), 0, "not for a new radio")
+        self.standby_push("sb6", 3, 0.2, "sb6/p2", software="1.13.0", close_age=0.2)
+        self.wait(page, self.CLOSE, 1)
+        self.assertEqual(page.evaluate(self.PIPS), 1, "two notes: 880 then 1175 Hz")
+
+    def test_strong_new_radio_gives_the_double_tick_for_a_very_close_one(self):
+        page = self.urgent_page("sb7", init="localStorage.setItem('s17cfg', JSON.stringify({standbySound: 'Strong new radio'}));")
+        self.standby_push("sb7", 2, 0.3, "sb7/p1", software="1.13.0", close_age=999.0)
+        self.wait(page, self.PIPS, 1)
+        self.assertEqual(page.evaluate(self.CLOSE), 0)
+        time.sleep(1.6)
+        self.standby_push("sb7", 3, 0.2, "sb7/p2", software="1.13.0", close_age=0.2)
+        self.wait(page, self.CLOSE, 1)
+        self.assertEqual(page.evaluate(self.PIPS), 2, "one tick, then the double one")
+
     def test_an_older_car_computer_marks_every_pulse_so_no_tick(self):
         page = self.urgent_page("sb5", init="localStorage.setItem('s17cfg', JSON.stringify({standbySound: 'Strong new radio'}));")
         self.standby_push("sb5", 2, 0.3, "sb5/p1", software="1.11.0")
@@ -776,6 +866,10 @@ class BrowserTests(unittest.TestCase):
         self.wait(page, self.PIPS, 1)
         self.assertEqual(page.evaluate("JSON.parse(localStorage.getItem('s17cfg')).standbySound"), "Strong new radio")
         self.assertIn("first shows", page.evaluate("document.getElementById('standbyHint').textContent"))
+        page.click("#standbyChoice [data-v='Very close']")
+        self.wait(page, self.CLOSE, 1)
+        self.assertEqual(page.evaluate("JSON.parse(localStorage.getItem('s17cfg')).standbySound"), "Very close")
+        self.assertIn("very strong", page.evaluate("document.getElementById('standbyHint').textContent"))
 
     def test_a_stopped_detector_never_plays_the_urgent_beep(self):
         page = self.urgent_page("u9")

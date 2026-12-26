@@ -206,6 +206,10 @@ extension SoundKind {
         case .standby:
             // One short, soft pip, below every alert: it may come every 4 seconds.
             return SoundSpec(wave: "sine", peak: 0.28, attackS: 0.004, releaseS: 0.04, notes: [[880, 0, 0.06]])
+        case .standbyClose:
+            // The same pip twice, the second higher: a radio on standby very close. Still below every alert.
+            return SoundSpec(wave: "sine", peak: 0.28, attackS: 0.004, releaseS: 0.04,
+                             notes: [[880, 0, 0.06], [1175, 0.13, 0.06]])
         }
     }
 }

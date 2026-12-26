@@ -8,9 +8,10 @@ import UIKit
 /// engine start, and a sound counts as played only if the engine kept running, its whole time
 /// passed and real signal left the mixer. Nothing here can tell whether the car's speakers made it.
 final class AudioAlerts {
+    /// `test`: asked for with a test button, so it says nothing about any alert.
     enum Result {
-        case played(SoundKind, peakDB: Double)
-        case failed(SoundKind, String)
+        case played(SoundKind, peakDB: Double, test: Bool)
+        case failed(SoundKind, String, test: Bool)
     }
 
     var log: (String) -> Void = { _ in }
@@ -32,7 +33,7 @@ final class AudioAlerts {
     private var player = AVAudioPlayerNode()
     private lazy var quietLoop = Self.makeQuietLoop(format)
     private lazy var sounds: [SoundKind: AVAudioPCMBuffer] = Dictionary(uniqueKeysWithValues:
-        [SoundKind.urgent, .chime, .call, .warning, .linkLost, .marked, .standby].map { ($0, Self.buffer(SoundSynth.render($0.builtIn), format)) })
+        [SoundKind.urgent, .chime, .call, .warning, .linkLost, .marked, .standby, .standbyClose].map { ($0, Self.buffer(SoundSynth.render($0.builtIn), format)) })
     private var watchdog: DispatchSourceTimer?
     private var switching = false
     private var retry: DispatchWorkItem?
@@ -43,7 +44,7 @@ final class AudioAlerts {
     private var generation = 0
     /// An alert that arrived during another sound in a mode that re-activates the session. Plays right after it:
     /// an urgent beep after any sound, the others only after the short answer to a tap.
-    private var waiting: SoundKind?
+    private var waiting: (kind: SoundKind, test: Bool)?
     /// The sound the session is re-activated for now.
     private var underway: SoundKind?
     private let peakLock = NSLock()
@@ -51,6 +52,32 @@ final class AudioAlerts {
     /// Sounds scheduled and not finished. They play one after another, so this limits any backlog.
     private var soundsUnderway = 0
     private static let maxSoundsUnderway = 2
+
+    /// The newest sound, kept until it ends, so that one iOS cuts off can start again at once. On CarPlay the
+    /// output's format changes about a quarter of a second after the session is (re)activated, and iOS stops the
+    /// engine for it. Until 1.12.0 the sound was then given up: on 15 and 24 December 2026 the first urgent beeps
+    /// after the app opened (55 to 57 dB) were never heard, and a sound test then is just as silent.
+    private struct Underway {
+        let id: Int
+        let kind: SoundKind
+        let test: Bool
+        let done: (() -> Void)?
+        /// When it was asked for, which its later tries keep.
+        let since: Date
+        let startedAt: Date
+        let length: Double
+        let tries: Int
+    }
+    private var newest: Underway?
+    private var soundID = 0
+    /// Sounds started again under a new id: their old completion says nothing.
+    private var superseded: Set<Int> = []
+    /// A sound is started again only this long after it was asked for, so it is never a late one. By time and not by
+    /// number: in the logs the format still changed 0.65 s after the request, and three quick tries were over by then.
+    private static let retryFor = 1.5
+    private static let maxTries = 10
+    private static let retryAfter = 0.15
+    private static let stopped = "the audio engine is stopped"
 
     #if DEBUG
     /// Test builds on a Mac where sound hangs. The simulator-wide setting cannot be missed by a launch.
@@ -146,6 +173,7 @@ final class AudioAlerts {
         rebuildAfterSwitch = false
         watchdog?.cancel(); watchdog = nil
         retry?.cancel()
+        newest = nil
         engine.stop()
         try? session.setActive(false, options: .notifyOthersOnDeactivation)
         log("audio disarmed: \(why)")
@@ -154,7 +182,7 @@ final class AudioAlerts {
 
     /// Returns nil if the sound was started, or the reason it was not. Never queues.
     @discardableResult
-    func play(_ kind: SoundKind) -> String? {
+    func play(_ kind: SoundKind, test: Bool = false) -> String? {
         guard armed else { return "sound is not armed" }
         #if DEBUG
         // Reports a pretend result, so everything after the sound can be tested. scripts/check_e2e.py
@@ -162,7 +190,7 @@ final class AudioAlerts {
         if Self.skippedForTests {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
                 self?.soundsPlayed += 1
-                self?.onResult(.played(kind, peakDB: -120))
+                self?.onResult(.played(kind, peakDB: -120, test: test))
             }
             return nil
         }
@@ -171,17 +199,22 @@ final class AudioAlerts {
             guard kind == .urgent || (underway == .marked && kind != .marked && waiting == nil) else {
                 return "the previous sound is still playing"
             }
-            if kind == .urgent, let replaced = waiting, replaced != .urgent {
-                DispatchQueue.main.async { [weak self] in self?.onResult(.failed(replaced, "an urgent beep took its place")) }
+            // A test never takes the place of a real alert that waits.
+            if test, waiting != nil { return "the previous sound is still playing" }
+            if kind == .urgent, let replaced = waiting, replaced.kind != .urgent || replaced.test {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onResult(.failed(replaced.kind, "an urgent beep took its place", test: replaced.test))
+                }
             }
-            waiting = kind
+            waiting = (kind, test)
             return nil
         }
         // The answer to a tap takes the voice-prompt route too when that is chosen: over the music it came 1.5 s after
         // the tap on CarPlay (15 December 2026), against about 0.2 s for the beeps.
         // A standby pip never lowers the music: it may come every 4 seconds.
-        if style == .mix || kind == .linkLost || kind == .standby || (kind == .marked && style != .prompt) {
-            return start(kind, then: nil)
+        if style == .mix || kind == .linkLost || kind == .standby || kind == .standbyClose
+            || (kind == .marked && style != .prompt) {
+            return start(kind, test: test, then: nil)
         }
         // Ducking begins when a session activates and must last only seconds (Apple), so the
         // session is re-activated around the sound and the long-held one stays plain mixable.
@@ -197,24 +230,26 @@ final class AudioAlerts {
                                         options: [.interruptSpokenAudioAndMixWithOthers, .duckOthers])
             }
             try session.setActive(true)
-            try startEngine()
+            // Refused here means refused for a moment: `startSwitched` finds the engine stopped and tries again.
+            do { try startEngine() } catch { log("audio engine refused at first: \(error.localizedDescription)") }
         } catch {
             switching = false
             log("PROBLEM \(style.rawValue) refused: \(error.localizedDescription). Playing over the music instead")
             recover("after refused \(style.rawValue)")
-            return start(kind, then: nil)
+            return start(kind, test: test, then: nil)
         }
         styleToken += 1
         let token = styleToken
+        let asked = Date()
         let finish: () -> Void = { [weak self] in
             guard let self, self.styleToken == token else { return }
             self.styleToken += 1
             self.restoreAfterStyle()
             if let next = self.waiting {
                 self.waiting = nil
-                if let refused = self.play(next) {
-                    self.log("PROBLEM \(next.rawValue) not played after the \(kind.rawValue): \(refused)")
-                    self.onResult(.failed(next, refused))
+                if let refused = self.play(next.kind, test: next.test) {
+                    self.log("PROBLEM \(next.kind.rawValue) not played after the \(kind.rawValue): \(refused)")
+                    self.onResult(.failed(next.kind, refused, test: next.test))
                 }
             }
         }
@@ -224,11 +259,7 @@ final class AudioAlerts {
         let leadIn = kind == .urgent || kind == .marked ? 0.05 : 0.15
         DispatchQueue.main.asyncAfter(deadline: .now() + leadIn) { [weak self] in
             guard let self, self.styleToken == token else { return }
-            if let refused = self.start(kind, then: finish) {
-                self.log("PROBLEM \(kind.rawValue) not played: \(refused)")
-                self.onResult(.failed(kind, refused))
-                finish()
-            }
+            self.startSwitched(kind, test: test, token: token, since: asked, tries: 1, finish: finish)
         }
         // A sound that never reports finishing must not leave the music down for the drive. The wait
         // counts from the moment it starts, so a long sound from the server is not cut off.
@@ -239,6 +270,76 @@ final class AudioAlerts {
             finish()
         }
         return nil
+    }
+
+    /// Starts a sound in the re-activated session. An engine iOS stopped meanwhile is replaced, and the start tried
+    /// again shortly after if that is refused too, for `retryFor` at most: never a late sound.
+    private func startSwitched(_ kind: SoundKind, test: Bool, token: Int, since: Date, tries: Int, finish: @escaping () -> Void) {
+        guard styleToken == token else { return }
+        if !engine.isRunning {
+            log("audio engine stopped before the \(kind.rawValue): starting a new one (try \(tries))")
+            do { try replaceEngine() } catch { log("audio engine refused: \(error.localizedDescription)") }
+        }
+        guard let refused = start(kind, test: test, since: since, tries: tries, then: finish) else { return }
+        if refused == Self.stopped, !interrupted, mayRetry(since, tries) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.retryAfter) { [weak self] in
+                self?.startSwitched(kind, test: test, token: token, since: since, tries: tries + 1, finish: finish)
+            }
+            return
+        }
+        log("PROBLEM \(kind.rawValue) not played: \(refused)")
+        onResult(.failed(kind, refused, test: test))
+        finish()
+    }
+
+    /// A new engine in the session as it is now. The old one's late notifications no longer count (`engineChanged`).
+    private func replaceEngine() throws {
+        engine.stop()
+        engine = AVAudioEngine()
+        keepAlive = AVAudioPlayerNode()
+        player = AVAudioPlayerNode()
+        attachNodes()
+        try startEngine()
+        rebuildAfterSwitch = false
+    }
+
+    private func mayRetry(_ since: Date, _ tries: Int) -> Bool {
+        tries < Self.maxTries && Date().timeIntervalSince(since) < Self.retryFor
+    }
+
+    /// The newest sound if iOS just cut it off before most of it played, and it may be tried again.
+    private func takeCutOff() -> Underway? {
+        // During a switch only the sound the switch is for: a standby pip it ended is reported, never repeated.
+        guard let cut = newest, mayRetry(cut.since, cut.tries), armed, !interrupted, !switching || cut.done != nil,
+              Date().timeIntervalSince(cut.startedAt) < cut.length * 0.85 else { return nil }
+        superseded.insert(cut.id)
+        newest = nil
+        return cut
+    }
+
+    private func playAgain(_ cut: Underway) {
+        // At once the first time; after that iOS is still changing things, and each start would only be cut off too.
+        guard cut.tries < 2 else {
+            let token = styleToken
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.retryAfter) { [weak self] in
+                guard let self else { return }
+                if self.styleToken == token, self.armed, !self.interrupted { return self.startAgain(cut) }
+                self.onResult(.failed(cut.kind, "cut off, and the audio was needed for something else", test: cut.test))
+                if self.styleToken == token { cut.done?() }
+            }
+            return
+        }
+        startAgain(cut)
+    }
+
+    private func startAgain(_ cut: Underway) {
+        log("the \(cut.kind.rawValue) was cut off: playing it again")
+        if switching, let done = cut.done {
+            // `styleToken` is still this sound's: only its own end or a disarm moves it.
+            startSwitched(cut.kind, test: cut.test, token: styleToken, since: cut.since, tries: cut.tries + 1, finish: done)
+        } else if let refused = start(cut.kind, test: cut.test, since: cut.since, tries: cut.tries + 1, then: cut.done) {
+            onResult(.failed(cut.kind, refused, test: cut.test))
+        }
     }
 
     // MARK: Session and engine
@@ -347,9 +448,9 @@ final class AudioAlerts {
         }
     }
 
-    private func start(_ kind: SoundKind, then done: (() -> Void)?) -> String? {
+    private func start(_ kind: SoundKind, test: Bool, since: Date? = nil, tries: Int = 1, then done: (() -> Void)?) -> String? {
         if !engine.isRunning && !switching { recover("before a sound") }
-        guard engine.isRunning, let buffer = sounds[kind] else { return "the audio engine is stopped" }
+        guard engine.isRunning, let buffer = sounds[kind] else { return Self.stopped }
         // Dropped, not queued: a sound that would play late is worse than none, as with the gaps.
         guard soundsUnderway < Self.maxSoundsUnderway else { return "two sounds are already playing" }
         let sentGeneration = generation
@@ -357,21 +458,35 @@ final class AudioAlerts {
         let duration = Double(buffer.frameLength) / format.sampleRate
         if soundsUnderway == 0 { _ = takePeak() }   // never in the middle of another sound's measurement
         soundsUnderway += 1
+        soundID += 1
+        let id = soundID
+        newest = Underway(id: id, kind: kind, test: test, done: done, since: since ?? startedAt,
+                          startedAt: startedAt, length: duration, tries: tries)
         player.volume = volume
         player.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { [weak self] _ in
             DispatchQueue.main.async {
                 guard let self else { return }
+                // Started again after iOS cut it off: the new one reports.
+                if self.superseded.remove(id) != nil { return }
+                // iOS may end the sound before it tells of the format change (`engineChanged`).
+                if self.newest?.id == id, !self.engine.isRunning, let cut = self.takeCutOff() {
+                    self.superseded.remove(id)
+                    self.playAgain(cut)
+                    return
+                }
+                if self.newest?.id == id { self.newest = nil }
                 let elapsed = Date().timeIntervalSince(startedAt)
-                self.soundsUnderway = max(0, self.soundsUnderway - 1)
+                // A restarted engine counts from zero: a sound of the old one is not in that count.
+                if sentGeneration == self.generation { self.soundsUnderway = max(0, self.soundsUnderway - 1) }
                 let peak = self.soundsUnderway == 0 ? self.takePeak() : self.currentPeak()
                 let level = peak > 0 ? 20 * log10(Double(peak)) : -120
                 let silentByChoice = self.volume < 0.05
                 if sentGeneration == self.generation && elapsed >= duration * 0.85 && (peak >= 0.02 || silentByChoice) {
                     self.soundsPlayed += 1
                     self.lastPeakDB = level
-                    self.onResult(.played(kind, peakDB: level))
+                    self.onResult(.played(kind, peakDB: level, test: test))
                 } else {
-                    self.onResult(.failed(kind, String(format: "cut off or silent: %.2f s, peak %.1f dBFS", elapsed, level)))
+                    self.onResult(.failed(kind, String(format: "cut off or silent: %.2f s, peak %.1f dBFS", elapsed, level), test: test))
                 }
                 done?()
             }
@@ -442,11 +557,13 @@ final class AudioAlerts {
         DispatchQueue.main.async {
             guard (notification.object as AnyObject?) === self.engine else { return }
             self.log("audio format changed")
+            let cut = self.takeCutOff()
             if self.switching {
-                self.rebuildAfterSwitch = true
+                if cut == nil { self.rebuildAfterSwitch = true }
             } else {
                 self.rebuild("format change")
             }
+            if let cut { self.playAgain(cut) }
         }
     }
 

@@ -43,7 +43,13 @@ class SoundPlayer(context: Context, private val log: (String) -> Unit) {
         private set
     var lastPeakDB: Double? = null
         private set
-    var onPlayed: (SoundKind, Double) -> Unit = { _, _ -> }
+
+    /**
+     * What became of a sound that [play] accepted. [played] only once the phone really took sound from the track,
+     * and [output] is where that track went. [test]: asked for with a test button, so it says nothing about an alert.
+     */
+    class Result(val kind: SoundKind, val test: Boolean, val played: Boolean, val peakDB: Double, val output: String, val why: String)
+    var onResult: (Result) -> Unit = {}
 
     init {
         for (kind in SoundKind.entries) sounds[kind] = Sound(SoundSynth.render(kind.builtIn), 44_100)
@@ -81,23 +87,28 @@ class SoundPlayer(context: Context, private val log: (String) -> Unit) {
             val outputs = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
             val order = listOf(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE,
                 AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
-            val device = order.firstNotNullOfOrNull { type -> outputs.firstOrNull { it.type == type } }
-            val kind = when (device?.type) {
-                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth"
-                AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE -> "USB"
-                AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET -> "headphones"
-                AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "speaker"
-                else -> "unknown"
-            }
-            val name = device?.productName?.toString()?.takeIf { it.isNotBlank() && device.type != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-            return (if (name != null) "$kind ($name)" else kind) + if (routeIsCar) ", car mode" else ""
+            return label(order.firstNotNullOfOrNull { type -> outputs.firstOrNull { it.type == type } })
         }
 
-    /** Plays now, or says why it cannot. Never queued to play late. */
-    fun play(kind: SoundKind): String? {
+    private fun label(device: AudioDeviceInfo?): String {
+        val kind = when (device?.type) {
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth"
+            AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE -> "USB"
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET -> "headphones"
+            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "speaker"
+            null -> "unknown"
+            else -> "output type ${device.type}"
+        }
+        val name = device?.productName?.toString()?.takeIf { it.isNotBlank() && device.type != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+        return (if (name != null) "$kind ($name)" else kind) + if (routeIsCar) ", car mode" else ""
+    }
+
+    /** Starts the sound, or says why it cannot. Never queued to play late. What became of it comes in [onResult]. */
+    fun play(kind: SoundKind, test: Boolean = false): String? {
         if (inCall) return "a phone call is using the audio"
         val sound = sounds[kind] ?: return "no sound loaded"
         val pcm = toPcm(sound.samples, volume)
+        var made: AudioTrack? = null
         return try {
             val attributes = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
@@ -110,27 +121,53 @@ class SoundPlayer(context: Context, private val log: (String) -> Unit) {
                 .setTransferMode(AudioTrack.MODE_STATIC)
                 .setBufferSizeInBytes(pcm.size)
                 .build()
-            track.write(pcm, 0, pcm.size)
+            made = track
+            val written = track.write(pcm, 0, pcm.size)
+            if (written != pcm.size || track.state != AudioTrack.STATE_INITIALIZED) {
+                track.release()
+                return "the phone did not take the sound ($written of ${pcm.size} bytes)"
+            }
             // A standby pip never lowers the music: it may come every 4 seconds.
-            val focus = if (style == BeepStyle.MIX || kind == SoundKind.STANDBY) null
+            val focus = if (style == BeepStyle.MIX || kind == SoundKind.STANDBY || kind == SoundKind.STANDBY_CLOSE) null
                 else AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                 .setAudioAttributes(attributes).build()
-            focus?.let { audio.requestAudioFocus(it) }
+            // Refused, the music stays as loud as it is; the beep still plays over it.
+            if (focus != null && audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_FAILED) {
+                log("the phone would not lower the music for the ${kind.name.lowercase()}: playing over it")
+            }
             // Lowering the music takes a moment; the beep starts once it has.
             val delay = if (focus != null) 250L else 0L
-            main.postDelayed({ runCatching { track.play() } }, delay)
             val lengthMs = sound.samples.size * 1000L / sound.rate
+            // Until 1.13.0 the sound was reported as played before it had started, and a refusal was dropped.
+            var failure: String? = null
+            var heard = 0
+            var output = ""
+            fun look() = runCatching {
+                heard = maxOf(heard, track.playbackHeadPosition)
+                track.routedDevice?.let { output = label(it) }
+            }
             main.postDelayed({
+                failure = runCatching { track.play() }.exceptionOrNull()?.let { "the phone refused it: ${it.message}" }
+            }, delay)
+            // Some phones put the position back to zero at the end, so it is read halfway too.
+            main.postDelayed({ look() }, delay + lengthMs / 2 + 50)
+            main.postDelayed({
+                look()
                 runCatching { track.stop() }
                 track.release()
                 focus?.let { audio.abandonAudioFocusRequest(it) }
+                val why = failure ?: if (heard == 0) "the phone took no sound from the app" else ""
+                val peak = sound.samples.maxOfOrNull { abs(it) }?.times(volume) ?: 0f
+                val level = if (peak > 0) 20 * log10(peak.toDouble()) else null
+                if (why.isEmpty()) {
+                    soundsPlayed++
+                    lastPeakDB = level
+                }
+                onResult(Result(kind, test, why.isEmpty(), level ?: -120.0, output.ifEmpty { routeName }, why))
             }, delay + lengthMs + 300)
-            soundsPlayed++
-            val peak = sound.samples.maxOfOrNull { abs(it) }?.times(volume) ?: 0f
-            lastPeakDB = if (peak > 0) 20 * log10(peak.toDouble()) else null
-            onPlayed(kind, lastPeakDB ?: -120.0)
             null
         } catch (e: Exception) {
+            runCatching { made?.release() }
             "the sound could not start: ${e.message}"
         }
     }

@@ -118,6 +118,7 @@ class Recorder:
         self.sync = sync
         self.pending_bytes = 0
         self.event_errors = self.data_errors = self.dropped_events = self.skipped_data = 0
+        self.duplicate_names = 0
         self.written_events = self.written_data = 0
         self.batches = self.largest_batch = self.syncs = 0
         self.slowest_batch_s = 0.0
@@ -194,6 +195,7 @@ class Recorder:
                 "pending_recordings": self.data.qsize(),
                 "event_errors": self.event_errors, "data_errors": self.data_errors,
                 "dropped_events": self.dropped_events, "skipped_data": self.skipped_data,
+                "duplicate_names": self.duplicate_names,
                 "written_events": self.written_events, "written_data": self.written_data,
                 "batches": self.batches, "largest_batch": self.largest_batch, "syncs": self.syncs,
                 "slowest_batch_s": round(self.slowest_batch_s, 3),
@@ -314,9 +316,19 @@ class Recorder:
                 free = shutil.disk_usage(self.directory).free
             except OSError as exc:
                 free, problem = None, exc
+            names = set()
             for name, samples, metadata in batch:
                 outcome = {"name": name, "bytes": samples.nbytes, "metadata": metadata}
                 outcomes.append(outcome)
+                # A name given twice: the second would overwrite the first's .tmp and then fail its rename, a data
+                # error that degrades the detector though the card is fine. The first recording is kept, the second
+                # is refused and counted with the skipped ones (no fault), and the index says so.
+                if name in names or (self.directory / name).exists():
+                    outcome["state"] = "duplicate_name"
+                    self.duplicate_names += 1
+                    self.skipped_data += 1
+                    continue
+                names.add(name)
                 if free is None:
                     self._fail(outcome, problem)
                     continue

@@ -150,6 +150,13 @@ class StatusTest {
         assertEquals(listOf(3, 2, 1), Meters.pick(rows).map { it.ch })
     }
 
+    /** 1.13.0: idle radios show from 10 dB, and a weak one never takes a match's place. */
+    @Test fun aWeakIdleRadioComesAfterEveryMatch() {
+        fun row(ch: Int, db: Double, age: Double, standby: Boolean) = MeterRow(ch, 380.0, db, age, 1, false, standby = standby)
+        assertEquals(listOf(3, 4, 2, 1, 5), Meters.pick(listOf(row(1, 24.9, 1.0, true), row(2, 11.0, 50.0, false),
+            row(3, 25.0, 2.0, true), row(4, 12.0, 1.0, false), row(5, 14.0, 1.0, true))).map { it.ch })
+    }
+
     @Test fun words() {
         assertEquals("never", Format.ago(Double.POSITIVE_INFINITY))
         assertEquals("now", Format.ago(0.5))
@@ -296,6 +303,27 @@ class StandbyTickerTest {
         assertEquals(StandbySound.OFF, StandbySound.effective(StandbySound.STRONG_NEW, null))
         assertEquals(StandbySound.STRONG_NEW, StandbySound.effective(StandbySound.STRONG_NEW, "1.12.0"))
         assertEquals(StandbySound.STRONG_NEW, StandbySound.effective(StandbySound.STRONG_NEW, "1.13.2"))
+    }
+
+    private fun close(ch: Int = 184, mark: Double, close: Double?) = marked(ch, mark = mark).copy(closeAge = close)
+
+    /** 1.13.0: a pulse of 50 dB marks close_age_s with pulse_age_s, new radio or not. */
+    @Test
+    fun aVeryCloseRadioGivesTheDoublePipAndVeryCloseOnlyThat() {
+        val t = StandbyTicker()
+        assertNull(t.sound(listOf(close(mark = 0.5, close = 999.0)), StandbySound.VERY_CLOSE, 0.0), "a strong new radio: silent")
+        assertEquals(SoundKind.STANDBY_CLOSE, t.sound(listOf(close(mark = 0.5, close = 0.5)), StandbySound.VERY_CLOSE, 8.0))
+        assertNull(t.sound(listOf(close(mark = 1.0, close = 1.0)), StandbySound.VERY_CLOSE, 8.5), "the same mark later")
+        val s = StandbyTicker()
+        assertEquals(SoundKind.STANDBY, s.sound(listOf(close(mark = 0.5, close = 999.0)), StandbySound.STRONG_NEW, 0.0))
+        assertEquals(SoundKind.STANDBY_CLOSE, s.sound(listOf(close(mark = 0.5, close = 0.5)), StandbySound.STRONG_NEW, 8.0))
+        assertEquals(SoundKind.STANDBY, s.sound(listOf(close(mark = 0.5, close = 8.5)), StandbySound.STRONG_NEW, 70.0),
+            "a new radio after a very close one: the plain pip")
+        assertNull(StandbyTicker().sound(listOf(close(mark = 0.5, close = 0.5)), StandbySound.OFF, 0.0))
+        assertEquals(StandbySound.VERY_CLOSE, ProtocolJson.decodeFromString(AlertSettings.serializer(),
+            "{\"standbySound\": \"Very close\"}").standbySound)
+        assertNull(SoundKind.STANDBY_CLOSE.builtIn.problem)
+        assertTrue(SoundKind.STANDBY_CLOSE.builtIn.peak < SoundKind.CALL.builtIn.peak, "softer than every alert")
     }
 
     @Test

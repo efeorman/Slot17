@@ -192,6 +192,20 @@ class PulseTests(unittest.TestCase):
         learner = SimpleNamespace(estimate=lambda: {"residual_hz": -420.0})
         self.assertEqual(pipeline.known_residual_hz(SimpleNamespace(autocal=learner)), -420.0)
 
+    def test_a_hand_measured_correction_counts_only_once_the_matches_agree(self):
+        """A user, December 2026: a hand value 2.2 kHz out refused every match on 1.10.0 and the learner never saw one."""
+        nothing_yet = SimpleNamespace(estimate=lambda: None)
+        ctx = SimpleNamespace(correction_source="hand", autocal=nothing_yet)
+        self.assertIsNone(pipeline.known_residual_hz(ctx))
+        self.assertEqual(pipeline.known_residual_hz(ctx, trust_hand=True), 0.0, "pulses look where it says")
+        match = {"confirmed": True, "matched_burst": {"residual_offset_hz": -2197.0}}
+        self.assertFalse(pipeline.off_channel(match, pipeline.known_residual_hz(ctx)), "the match is kept")
+        ctx.autocal = SimpleNamespace(estimate=lambda: {"residual_hz": -2197.0})
+        self.assertEqual(pipeline.known_residual_hz(ctx), -2197.0)
+        self.assertFalse(pipeline.off_channel(match, pipeline.known_residual_hz(ctx)), "and after the session learned")
+        self.assertTrue(pipeline.off_channel({"matched_burst": {"residual_offset_hz": 1100.0}}, -2197.0),
+                        "a burst 3.3 kHz from where the others sit is still refused")
+
     def test_a_pulse_with_two_highest_columns_is_one_pulse(self):
         """19 December 2026: 33 of 1,185 pulses were reported twice in one window, one for each top column."""
         power = np.ones((60, 80))

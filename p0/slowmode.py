@@ -32,8 +32,8 @@ runs beyond `wanted()`, and the detector does exactly what it did before 1.9.6. 
     milliseconds, and the windows between them are analysed as on any computer.
   * Samples passed over that way, and windows the analysis skips because it fell behind, aren't faults: they are
     what this mode is for. The share of the time analysed is reported instead: in the heartbeat
-    (`slow_computer`), in the doctor and, once a session, as a steady fault when it is below REPORT_BELOW after
-    the first GRACE_S. What isn't analysed is missed: a burst that falls in a gap, such as one registration, isn't
+    (`slow_computer`), in the doctor and, once per episode, as a steady fault while it is below REPORT_BELOW over the
+    last JUDGE_S, not counting the first GRACE_S. What isn't analysed is missed: a burst that falls in a gap, such as one registration, isn't
     seen; a radio in a call sends one every 57 ms and is.
 
 Setting: "slow_computer": true or false in ~/.config/slot17-receiver.json (receiver.SETTINGS). Without it the mode
@@ -51,7 +51,10 @@ MODELS = ("Raspberry Pi 4", "Raspberry Pi Compute Module 4")     # "Raspberry Pi
 SETTING = "slow_computer"
 CATCH_UP_S = 2.0            # the pair's backlog at which the join passes over it (each stick's room holds 4 s)
 GRACE_S = 60.0              # the first minute isn't judged: start-up takes the computer's time too
-REPORT_BELOW = 0.95         # a session that analyses less than this share of the time says so, once
+REPORT_BELOW = 0.95         # less than this share of the last JUDGE_S analysed: said so, once per episode
+CLEAR_ABOVE = 0.97          # and over once this share of it is analysed again
+JUDGE_S = 600.0             # until 1.12.0 the whole session was judged and the note never went away: six good hours hid
+                            # the first forty minutes of a slowdown to half, and one slow start marked the whole day
 SPAN_S = 60.0               # the heartbeat's "last minute" share
 FAULT = "share of the time analysed on this slower computer, percent"
 JOIN_BLOCKS = 4             # 1.9.7: the RTL pair joined 8 ms at a time (4 blocks of 2 ms), see join_int16
@@ -224,8 +227,10 @@ class Session:
         self.sticks_apart = bool(sticks_apart)  # 1.9.14: the RTL pair analysed stick by stick (rtl_split.py)
         self.first = None                     # (monotonic time, windows) at the first completed window
         self.recent = collections.deque()     # (monotonic time, windows), the last SPAN_S
+        self.judged = collections.deque()     # (monotonic time, windows) every few seconds, the last JUDGE_S
         self.overflow = 0                     # windows the analysis skipped because it fell behind
-        self.reported = False                 # the steady fault, once raised, stays for the session
+        self.reported = False                 # the steady fault is raised now
+        self.ever_reported = False            # it was, at some time in this session
 
     def update(self, now, windows, stats):
         """Called about once a second from the main loop. Sets stats.slow_share once the session is judged."""
@@ -236,13 +241,18 @@ class Session:
         self.recent.append((now, windows))
         while len(self.recent) > 2 and self.recent[0][0] < now - SPAN_S:
             self.recent.popleft()
-        share = self.share(now, windows)
+        if not self.judged or now - self.judged[-1][0] >= 5:
+            self.judged.append((now, windows))
+        while len(self.judged) > 2 and self.judged[1][0] <= now - JUDGE_S:
+            self.judged.popleft()
+        share = self.share(now, windows, self.judged[0] if now - self.first[0] > JUDGE_S else None)
         if share is None or now - self.first[0] < GRACE_S:
             return
         if share < REPORT_BELOW:
-            self.reported = True
-        if self.reported:
-            stats.slow_share = int(round(share * 100))
+            self.reported = self.ever_reported = True
+        elif share >= CLEAR_ABOVE:
+            self.reported = False
+        stats.slow_share = int(round(share * 100)) if self.reported else None
 
     def share(self, now, windows, since=None):
         t0, w0 = since or self.first or (None, None)
@@ -255,7 +265,7 @@ class Session:
         out = {"why": self.why, "share": self.share(now, windows),
                "share_last_minute": self.share(now, windows, self.recent[0] if self.recent else None),
                "passed_over_s": round(getattr(stats, "speed_skipped", 0) / float(getattr(stats, "fs", 6e6)), 1),
-               "overflow_windows": self.overflow}
+               "overflow_windows": self.overflow, "fell_behind_this_session": self.ever_reported}
         if self.sticks_apart:
             out["sticks_apart"] = True
         status = receiver_status or {}

@@ -42,6 +42,10 @@ struct MeterRow: Identifiable, Equatable {
     var since: Double? = nil
     /// The newest idle-radio pulse on the channel, standby or in use, in seconds; nil when none in the last minute.
     var pulseAge: Double? = nil
+    /// The last very close pulse (50 dB, 1.13.0), in seconds; equal to `pulseAge` when the newest mark is that one.
+    var closeAge: Double? = nil
+    /// A weak idle radio: shown silently, behind every match and strong idle radio (1.13.0).
+    var weakStandby: Bool { standby && (strength ?? 0) < Meters.standbyStrongDB }
     var id: Int { ch }
     /// An aircraft's channel (1.8.0): a radio in the air, not a vehicle on the road.
     var air: Bool { Aircraft.isAir(ch) }
@@ -84,9 +88,14 @@ enum Meters {
     static let pulseEvery: Double = 10
     static let pulseFreshAge: Double = 2
 
-    /// Recent channels first (under 15 s), then strongest. Older than a minute is dropped.
+    /// Under this an idle radio is weak: from 1.13.0 the car computer sends those too, from 10 dB.
+    static let standbyStrongDB = 25.0
+
+    /// Recent channels first (under 15 s), then strongest; weak idle radios after all of them, so that one never
+    /// takes a match's place. Older than a minute is dropped.
     static func pick(_ rows: [MeterRow]) -> [MeterRow] {
         rows.filter { $0.age <= 60 }.sorted { a, b in
+            if a.weakStandby != b.weakStandby { return b.weakStandby }
             let ra = a.age < 15, rb = b.age < 15
             if ra != rb { return ra }
             let sa = a.strength ?? -1e9, sb = b.strength ?? -1e9

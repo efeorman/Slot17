@@ -36,6 +36,8 @@ data class MeterRow(
     val since: Double? = null,
     /** The newest idle-radio pulse on the channel, standby or in use, in seconds; null when none in the last minute. */
     val pulseAge: Double? = null,
+    /** The last very close pulse (50 dB, 1.13.0), in seconds; equal to pulseAge when the newest mark is that one. */
+    val closeAge: Double? = null,
 ) {
     /** An aircraft's channel (1.8.0): a radio in the air, not a vehicle on the road. */
     val air: Boolean get() = Aircraft.isAir(ch)
@@ -70,11 +72,18 @@ object Meters {
     fun isStrong(strength: Double?, settings: AlertSettings): Boolean =
         strength != null && strength >= settings.urgentLevel
 
-    /** Recent channels first (under 15 s), then strongest. Older than a minute is dropped. */
+    /** Under this an idle radio is weak: from 1.13.0 the car computer sends those too, from 10 dB. */
+    const val STANDBY_STRONG_DB = 25.0
+
+    private fun weakStandby(r: MeterRow) = r.standby && (r.strength ?: 0.0) < STANDBY_STRONG_DB
+
+    /** Recent channels first (under 15 s), then strongest; weak idle radios after all of them, so that one never
+     *  takes a match's place. Older than a minute is dropped. */
     fun pick(rows: List<MeterRow>): List<MeterRow> = rows.filter { it.age <= 60 }.sortedWith { a, b ->
         val ra = a.age < 15
         val rb = b.age < 15
         when {
+            weakStandby(a) != weakStandby(b) -> if (weakStandby(b)) -1 else 1
             ra != rb -> if (ra) -1 else 1
             (a.strength ?: -1e9) != (b.strength ?: -1e9) -> (b.strength ?: -1e9).compareTo(a.strength ?: -1e9)
             else -> a.age.compareTo(b.age)

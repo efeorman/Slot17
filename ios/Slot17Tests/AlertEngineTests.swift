@@ -37,6 +37,44 @@ final class AlertEngineTests: XCTestCase {
         return engine.flush(ctx ?? context(now: now))
     }
 
+    // MARK: Two routes
+
+    private func timedContext(now: Double, mayHold: Bool = true, clock: Bool) -> AlertEngine.Context {
+        AlertEngine.Context(
+            now: now, live: true, mayHold: mayHold, scope: "s", settings: settings, armed: true, audioProblem: nil,
+            mutedUntil: -1,
+            age: { w in w.receivedAt.map { (w.match.age ?? 0) + now - $0 } ?? (clock ? w.match.age ?? .infinity : .infinity) },
+            play: { [weak self] kind in self?.played.append(kind); return nil })
+    }
+
+    /// The server's copy came first but cannot be dated yet; Bluetooth's copy of the same match can.
+    func testABluetoothCopyDatesAServerCopyThatWaitsForTheClock() {
+        engine.ingest([match("s/a", ch: 5, db: 57)], frame: nil, channels: [], scope: "s")
+        XCTAssertTrue(engine.flush(timedContext(now: 10, clock: false)).isEmpty)
+        engine.ingest([match("s/a", ch: 5, db: 57, age: 0.5)], frame: nil, channels: [], scope: "s", receivedAt: 10.2)
+        let decided = engine.flush(timedContext(now: 10.3, clock: false))
+        XCTAssertEqual(decided.map(\.outcome), [.played(.urgent)])
+        XCTAssertEqual(decided.first?.age ?? 99, 0.6, accuracy: 0.001)
+        // The clock arriving later, and either copy again, plays nothing more.
+        engine.ingest([match("s/a", ch: 5, db: 57)], frame: nil, channels: [], scope: "s")
+        XCTAssertTrue(engine.flush(timedContext(now: 12, clock: true)).isEmpty)
+        XCTAssertEqual(played, [.urgent])
+    }
+
+    /// Dropped without a decision, because the link was not live: a copy by the other route may still be decided,
+    /// and one that was decided may not.
+    func testAMatchDroppedUndecidedIsNotMarkedAsHandled() {
+        XCTAssertTrue(run([match("s/a", db: 57)], now: 10, ctx: context(now: 10, live: false)).isEmpty)
+        engine.ingest([match("s/a", db: 57, age: 1)], frame: nil, channels: [], scope: "s", receivedAt: 10.5)
+        XCTAssertEqual(engine.flush(timedContext(now: 10.5, clock: true)).map(\.outcome), [.played(.urgent)])
+        XCTAssertTrue(run([match("s/a", db: 57)], now: 11).isEmpty, "decided once")
+        // Too old when its other copy comes: silent, with the reason.
+        XCTAssertTrue(run([match("s/b", db: 57)], now: 20, ctx: context(now: 20, live: false)).isEmpty)
+        engine.ingest([match("s/b", db: 57, age: 1)], frame: nil, channels: [], scope: "s", receivedAt: 20)
+        XCTAssertNotEqual(engine.flush(timedContext(now: 40, clock: true)).map(\.outcome), [.played(.urgent)])
+        XCTAssertEqual(played, [.urgent])
+    }
+
     // MARK: Real drives
 
     /// Every saved drive, window by window, must give exactly the counts the replay tool gives.
@@ -279,6 +317,30 @@ final class AlertEngineTests: XCTestCase {
         XCTAssertNil(SoundKind.call.builtIn.problem)
         XCTAssertLessThan(SoundKind.call.builtIn.peak, SoundKind.chime.builtIn.peak, "softer than the chime")
     }
+
+    // MARK: A sound that started and was never heard
+
+    func testAnUnheardBeepGivesItsPausesBack() {
+        XCTAssertEqual(run([match("a", db: 40)], now: 100).first?.outcome, .played(.chime))
+        engine.soundFailed(.chime)
+        XCTAssertEqual(run([match("b", db: 40)], now: 101).first?.outcome, .played(.chime), "not 30 s later")
+        XCTAssertNotEqual(run([match("c", db: 40)], now: 102).first?.outcome, .played(.chime), "this one was heard")
+        engine = AlertEngine()
+        XCTAssertEqual(run([match("d", db: 57)], now: 200).first?.outcome, .played(.urgent))
+        engine.soundFailed(.urgent)
+        XCTAssertEqual(run([match("e", db: 57)], now: 200.5).first?.outcome, .played(.urgent))
+    }
+
+    func testAnUnheardBeepKeepsTheEarlierPausesAndOtherKinds() {
+        XCTAssertEqual(run([match("a", ch: 1, db: 40)], now: 100).first?.outcome, .played(.chime))
+        XCTAssertEqual(run([match("b", ch: 2, db: 57)], now: 101).first?.outcome, .played(.urgent))
+        engine.soundFailed(.urgent)
+        XCTAssertNotEqual(run([match("c", ch: 3, db: 40)], now: 103).first?.outcome, .played(.chime),
+                          "the chime of 100 was heard: 6 s between chimes still counts from it")
+        XCTAssertEqual(run([match("d", ch: 3, db: 40)], now: 107).first?.outcome, .played(.chime))
+        engine.soundFailed(.call)       // nothing of that kind played: nothing changes
+        XCTAssertNotEqual(run([match("e", ch: 3, db: 40)], now: 108).first?.outcome, .played(.chime))
+    }
 }
 
 /// The standby pip (1.12.0): Off never sounds; Strong new radio once for each pulse the car computer marks.
@@ -337,6 +399,37 @@ final class StandbyTickerTests: XCTestCase {
         XCTAssertTrue(t.step([marked(60, mark: 0.2)], mode: .strongNew, now: 1))
         XCTAssertFalse(t.step([marked(60, mark: 0.45), marked(61, mark: 0.1)], mode: .strongNew, now: 1.25), "one pip for both")
         XCTAssertTrue(t.step([marked(61, mark: 0.1, standby: false)], mode: .strongNew, now: 80), "a channel in use counts too")
+    }
+
+    private func close(_ ch: Int = 184, mark: Double, close: Double?) -> MeterRow {
+        var r = marked(ch, mark: mark)
+        r.closeAge = close
+        return r
+    }
+
+    /// 1.13.0: a pulse of 50 dB marks `close_age_s` with `pulse_age_s`, new radio or not.
+    func testAVeryCloseRadioGivesTheDoublePipAndVeryCloseOnlyThat() {
+        var t = StandbyTicker()
+        XCTAssertNil(t.sound([close(mark: 0.5, close: 999)], mode: .veryClose, now: 0), "a strong new radio: silent")
+        XCTAssertEqual(t.sound([close(mark: 0.5, close: 0.5)], mode: .veryClose, now: 8), .standbyClose)
+        XCTAssertNil(t.sound([close(mark: 1.0, close: 1.0)], mode: .veryClose, now: 8.5), "the same mark later")
+        var s = StandbyTicker()
+        XCTAssertEqual(s.sound([close(mark: 0.5, close: 999)], mode: .strongNew, now: 0), .standby)
+        XCTAssertEqual(s.sound([close(mark: 0.5, close: 0.5)], mode: .strongNew, now: 8), .standbyClose)
+        XCTAssertEqual(s.sound([close(mark: 0.5, close: 8.5)], mode: .strongNew, now: 70), .standby,
+                       "a new radio after a very close one: the plain pip")
+        var o = StandbyTicker()
+        XCTAssertNil(o.sound([close(mark: 0.5, close: 0.5)], mode: .off, now: 0))
+        XCTAssertTrue(o.step([close(mark: 0.5, close: 0.5)], mode: .veryClose, now: 70), "step says the same")
+    }
+
+    func testVeryCloseIsKeptAndSoundsBelowEveryAlert() throws {
+        let chosen = try JSONDecoder().decode(AlertSettings.self, from: Data("{\"standbySound\": \"Very close\"}".utf8))
+        XCTAssertEqual(chosen.standbySound, .veryClose)
+        XCTAssertEqual(StandbySound.effective(.veryClose, software: "1.13.0"), .veryClose)
+        XCTAssertNil(SoundKind.standbyClose.builtIn.problem)
+        XCTAssertLessThan(SoundKind.standbyClose.builtIn.peak, SoundKind.call.builtIn.peak)
+        XCTAssertEqual(SoundKind.standbyClose.builtIn.notes.count, 2)
     }
 
     func testAnOlderCarComputerNeverPips() {

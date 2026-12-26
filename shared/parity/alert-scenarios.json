@@ -46,7 +46,12 @@
     {"name": "not live drops waiting matches", "steps": [
       {"now": 100, "live": false, "matches": [{"id": "m1", "ch": 5, "strength_db": 40.0, "age_s": 1.0}], "expect": []},
       {"now": 101, "matches": [], "expect": []},
-      {"now": 102, "matches": [{"id": "m1", "ch": 5, "strength_db": 40.0, "age_s": 1.0}], "expect": []}]},
+      {"now": 102, "matches": [{"id": "m1", "ch": 5, "strength_db": 40.0, "age_s": 1.0}], "expect": [{"id": "m1", "played": "chime"}]},
+      {"now": 103, "matches": [{"id": "m1", "ch": 5, "strength_db": 40.0, "age_s": 2.0}], "expect": []}]},
+
+    {"name": "a copy that comes back too old stays silent", "steps": [
+      {"now": 100, "live": false, "matches": [{"id": "m1", "ch": 5, "strength_db": 40.0, "age_s": 1.0}], "expect": []},
+      {"now": 110, "matches": [{"id": "m1", "ch": 5, "strength_db": 40.0, "age_s": 11.0}], "expect": [{"id": "m1", "silent": "it reached the phone 11.0 s old (limit 10 s)"}]}]},
 
     {"name": "held for the first clock sample", "steps": [
       {"now": 100, "live": false, "may_hold": true, "matches": [{"id": "m1", "ch": 5, "strength_db": 40.0, "age_s": 1.0}], "expect": []},

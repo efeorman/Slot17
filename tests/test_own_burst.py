@@ -246,14 +246,29 @@ class ThreadCount(unittest.TestCase):
         self.assertEqual(self.at(stats, 12.0 + pipeline.DROP_HOLD_S + 1), 1, "counted from the last loss, not the first")
         self.assertEqual(self.at(stats, 200.0 + pipeline.DROP_HOLD_S + 1), 6)
 
-    def test_loss_after_the_threads_came_back_ends_them_for_the_session(self):
-        stats = watch.Stats()
+    def test_loss_after_the_threads_came_back_doubles_the_wait_but_never_ends_them(self):
+        stats, hold = watch.Stats(), pipeline.DROP_HOLD_S
         stats.dropped = 65536
         self.assertEqual(self.at(stats, 10.0), 1)
-        self.assertEqual(self.at(stats, 10.0 + pipeline.DROP_HOLD_S + 1), 6)
-        stats.dropped += 65536                                  # now the threads themselves are suspect
-        self.assertEqual(self.at(stats, 2000.0), 1)
-        self.assertEqual(self.at(stats, 2000.0 + 100 * pipeline.DROP_HOLD_S), 1)
+        self.assertEqual(self.at(stats, 10.0 + hold + 1), 6)
+        t = 400.0
+        for wait in (2 * hold, 4 * hold, 8 * hold, 8 * hold):   # the threads themselves are suspect; at most 40 min
+            stats.dropped += 65536
+            self.assertEqual(self.at(stats, t), 1)
+            self.assertEqual(self.at(stats, t + wait - 1), 1, wait)
+            self.assertEqual(self.at(stats, t + wait + 1), 6, wait)
+            t += wait + 10
+        self.assertEqual(8 * hold, pipeline.DROP_HOLD_MAX_S)
+
+    def test_a_block_lost_hours_after_another_costs_five_minutes_not_the_day(self):
+        stats, hold = watch.Stats(), pipeline.DROP_HOLD_S
+        stats.dropped = 65536
+        self.assertEqual(self.at(stats, 100.0), 1)
+        self.assertEqual(self.at(stats, 100.0 + hold + 1), 6)
+        stats.dropped += 65536
+        later = 100.0 + 6 * 3600
+        self.assertEqual(self.at(stats, later), 1)
+        self.assertEqual(self.at(stats, later + hold + 1), 6)
 
     def test_one_thread_by_choice_is_never_raised_by_the_wait_ending(self):
         stats = watch.Stats()

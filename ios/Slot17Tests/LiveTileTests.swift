@@ -354,6 +354,17 @@ final class LiveTilePolicyTests: XCTestCase {
         XCTAssertTrue(LiveTilePolicy().shouldSend(state(), now: 0))
     }
 
+    /// 24 December 2026: "Urgent L119" stood on the tile for 20 s for a beep that was never heard.
+    func testABeepTakenBackIsCorrectedAtOnceButAnExpiredOneWaits() {
+        var p = LiveTilePolicy()
+        let now = Date().timeIntervalSince1970
+        p.didSend(state(alertAt: now - 2), now: 100)
+        XCTAssertTrue(p.shouldSend(state(), now: 101))
+        XCTAssertTrue(p.shouldSend(state(alertAt: now - 90), now: 101), "back to the beep before it")
+        p.didSend(state(alertAt: now - 900), now: 200)
+        XCTAssertFalse(p.shouldSend(state(), now: 201), "it only grew too old to show")
+    }
+
     func testNothingNewMeansOnlyAKeepAlive() {
         var p = LiveTilePolicy()
         p.didSend(state(), now: 100)
@@ -453,6 +464,31 @@ final class LiveTilePolicyTests: XCTestCase {
         XCTAssertGreaterThan(LiveTilePolicy.staleAfter, LiveTilePolicy.keepAlive * 2,
                              "two missed keep-alives before the tile calls itself stale")
         XCTAssertLessThanOrEqual(LiveTilePolicy.staleAfter, 150)
+    }
+}
+
+/// 1.13.0: a weak idle radio on the tile costs no update a beep may need.
+final class WeakStandbyTileTests: XCTestCase {
+    private func tile(_ ch: Int?, _ db: Int = 14, standby: Bool = false) -> LiveTileState {
+        var s = LiveTileState.placeholder
+        s.phase = ch == nil ? .listening : .signal
+        s.channel = ch
+        s.strength = ch == nil ? nil : db
+        s.tone = ch == nil ? .none : .silent
+        s.standby = standby ? true : nil
+        return s
+    }
+
+    func testAWeakIdleRadioWaitsAMinuteAndAMatchDoesNot() {
+        var p = LiveTilePolicy()
+        p.didSend(tile(nil), now: 0)
+        XCTAssertFalse(p.shouldSend(tile(60, standby: true), now: 59))
+        XCTAssertTrue(p.shouldSend(tile(60, standby: true), now: 60))
+        XCTAssertTrue(p.shouldSend(tile(61, 30, standby: true), now: 1), "a strong one at once, as before")
+        p.didSend(tile(60, standby: true), now: 60)
+        XCTAssertFalse(p.shouldSend(tile(nil), now: 90))
+        XCTAssertTrue(p.shouldSend(tile(60, 14), now: 61), "a match on the same channel at once")
+        XCTAssertTrue(p.shouldSend(tile(70, 12), now: 61))
     }
 }
 
