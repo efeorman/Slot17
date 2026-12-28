@@ -92,7 +92,7 @@ workflows:
             export SLOT17_KEYSTORE_PATH="$CM_BUILD_DIR/release.jks"
           fi
           mkdir -p "$CM_BUILD_DIR/out"
-          ./gradlew --no-daemon --stacktrace :core:test :app:assembleDebug :app:assembleRelease > "$CM_BUILD_DIR/out/build.log" 2>&1             || { grep -E "^e: |What went wrong|FAILED" "$CM_BUILD_DIR/out/build.log" | head -60; tail -80 "$CM_BUILD_DIR/out/build.log"; exit 1; }
+          ./gradlew --no-daemon --stacktrace :core:test :app:testDebugUnitTest --tests nl.slot17.app.PairingTest :app:assembleDebug :app:assembleRelease > "$CM_BUILD_DIR/out/build.log" 2>&1             || { grep -E "^e: |What went wrong|FAILED" "$CM_BUILD_DIR/out/build.log" | head -60; tail -80 "$CM_BUILD_DIR/out/build.log"; exit 1; }
           tail -30 "$CM_BUILD_DIR/out/build.log"
           cp app/build/outputs/apk/debug/app-debug.apk "$CM_BUILD_DIR/out/Slot17-debug.apk"
           cp app/build/outputs/apk/release/*.apk "$CM_BUILD_DIR/out/"

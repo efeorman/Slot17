@@ -1,9 +1,14 @@
 package nl.slot17.app
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.IntentSender
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.serialization.Serializable
@@ -62,6 +67,15 @@ class BluetoothRoute(
         private set
     /** The companion chooser to show; the Settings screen launches it and clears this. */
     var chooser by mutableStateOf<IntentSender?>(null)
+    /** The chooser is wanted: the Settings screen, which has the Activity Android needs, calls [openChooser]. */
+    var wantsChooser by mutableStateOf(false)
+        private set
+    private val main = Handler(Looper.getMainLooper())
+    /** Each search has its own number: an answer to an older one counts no more. */
+    var attempt by mutableIntStateOf(0)
+        private set
+    private var searching = false       // Android looks, and has shown nothing yet
+    private var choosing = false        // Android's list is open
     var wanted by mutableStateOf<Boolean?>(null)
         private set
     private var lastRefusalNote = Double.NEGATIVE_INFINITY
@@ -148,6 +162,7 @@ class BluetoothRoute(
      * that has the key skips step 1, so setting up again works in a car without internet.
      */
     fun startPairing() {
+        endAttempt()
         if (phone.key != null && phone.keyId != null && (link.state != BluetoothLink.State.WRONG_CAR || phone.code != null)) {
             note("Bluetooth set-up started with the key this phone already has")
             if (phone.address != null) {
@@ -156,8 +171,7 @@ class BluetoothRoute(
                 link.close()
                 start()
             } else {
-                pairing = ActionState("bluetooth-again", "Choose the car computer in the list Android shows…", Level.IDLE, true)
-                link.choose(show = { chooser = it }, chosen = ::chosen, failed = { pairing = ActionState("bluetooth-again", it, Level.BAD) })
+                askForChooser()
             }
             return
         }
@@ -204,8 +218,67 @@ class BluetoothRoute(
             start()
             return
         }
-        pairing = ActionState(id, "Choose the car computer in the list Android shows…", Level.IDLE, true)
-        link.choose(show = { chooser = it }, chosen = ::chosen, failed = { pairing = ActionState(id, it, Level.BAD) })
+        askForChooser()
+    }
+
+    // --- Android's chooser --------------------------------------------------------------------------
+
+    /** Its own id, not the server request's: the server repeats a finished request's answer in every message, and
+     *  under that id each repeat opened the chooser again. */
+    private fun askForChooser() {
+        endAttempt()
+        pairing = ActionState("bluetooth-choose-$attempt", "Looking for the car computer…", Level.IDLE, true)
+        wantsChooser = true
+    }
+
+    /** Has Android look for the car computer. Android 12 and lower look for 20 s and say nothing when they find none. */
+    fun openChooser(activity: Activity) {
+        if (!wantsChooser) return
+        wantsChooser = false
+        searching = true
+        val mine = attempt
+        main.postDelayed({ if (mine == attempt && searching) stopped(NOT_FOUND) }, SEARCH_MS)
+        link.choose(activity,
+            show = {
+                if (mine == attempt && searching) {
+                    searching = false
+                    choosing = true
+                    // Not busy any more: Android's list covers the screen, and if its answer is lost, Set up works again.
+                    pairing = ActionState(pairing.id, "Choose the car computer in the list Android shows…")
+                    chooser = it
+                }
+            },
+            chosen = { if (mine == attempt) chosen(it) },
+            failed = { if (mine == attempt) stopped(it) })
+    }
+
+    /** The chooser of attempt [of] closed. Android 13 and newer also answer through the association itself; the first counts. */
+    fun chooserResult(of: Int, ok: Boolean, data: Intent?) {
+        if (of != attempt || !choosing) return
+        val address = if (ok) link.chosenFrom(data) else null
+        when {
+            address != null -> chosen(address)
+            !ok || Build.VERSION.SDK_INT < 33 -> stopped("No car computer was chosen")
+        }
+    }
+
+    fun permissionRefused() {
+        endAttempt()
+        pairing = ActionState(text = "Allow Nearby devices for Slot17, then tap Set up again", level = Level.BAD)
+    }
+
+    private fun stopped(why: String) {
+        endAttempt()
+        pairing = ActionState(text = why, level = Level.BAD)
+        note("Bluetooth set-up stopped: $why")
+    }
+
+    private fun endAttempt() {
+        attempt++
+        searching = false
+        choosing = false
+        wantsChooser = false
+        chooser = null
     }
 
     // --- without a server (27 November 2026) --------------------------------------------------------
@@ -235,12 +308,8 @@ class BluetoothRoute(
         feed.key = key
     }
 
-    /** The chooser's result, on Android 12L and lower (newer ones answer through the association itself). */
-    fun chooserResult(data: Intent?) {
-        link.chosenFrom(data)?.let(::chosen)
-    }
-
     private fun chosen(address: String) {
+        endAttempt()
         save(phone.copy(address = address, use = true))
         pairing = ActionState(pairing.id, "Set up. It connects whenever the car computer is in range.", Level.OK)
         note("Bluetooth set up with the car computer")
@@ -253,6 +322,7 @@ class BluetoothRoute(
     }
 
     fun remove() {
+        endAttempt()
         link.forget(phone.address)
         save(PhoneBluetooth())
         feed.key = null
@@ -320,5 +390,9 @@ class BluetoothRoute(
 
     companion object {
         private const val FILE = "bluetooth.json"
+        const val SEARCH_MS = 30_000L
+        const val NOT_FOUND = "No car computer found. Check that it is on and nearby with Bluetooth on, and that Location " +
+            "is on for this phone, then tap Set up again. Some phones with Android 12 or older also need Bluetooth " +
+            "scanning on (Settings, Location)."
     }
 }

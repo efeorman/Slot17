@@ -2,6 +2,7 @@ package nl.slot17.app
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
@@ -66,11 +67,15 @@ class BluetoothLink(
     fun permitted(): Boolean = Build.VERSION.SDK_INT < 31 ||
         context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
-    /** Shows Android's chooser with the car computers that advertise the Slot17 service. [chosen] gets the address. */
+    /**
+     * Shows Android's chooser with the car computers that advertise the Slot17 service. [chosen] gets the address.
+     * The manager must come from [activity]: Android 8 to 12L cast the context it was made with to an Activity, and
+     * with the application's that was a crash (found and fixed by desmondwright72-source, pull request 2).
+     */
     @Suppress("DEPRECATION")
-    fun choose(show: (IntentSender) -> Unit, chosen: (String) -> Unit, failed: (String) -> Unit) {
-        val cdm = context.getSystemService(CompanionDeviceManager::class.java)
-        if (cdm == null) {
+    fun choose(activity: Activity, show: (IntentSender) -> Unit, chosen: (String) -> Unit, failed: (String) -> Unit) {
+        val cdm = activity.getSystemService(CompanionDeviceManager::class.java)
+        if (cdm == null || !context.packageManager.hasSystemFeature(PackageManager.FEATURE_COMPANION_DEVICE_SETUP)) {
             failed("This phone cannot pair companion devices")
             return
         }
@@ -96,12 +101,21 @@ class BluetoothLink(
                 main.post { failed(error?.toString() ?: "No car computer was chosen") }
             }
         }
-        if (Build.VERSION.SDK_INT >= 33) cdm.associate(request, context.mainExecutor, callback) else cdm.associate(request, callback, main)
+        try {
+            if (Build.VERSION.SDK_INT >= 33) cdm.associate(request, context.mainExecutor, callback) else cdm.associate(request, callback, main)
+        } catch (e: RuntimeException) {
+            note("PROBLEM Bluetooth: Android refused to look for the car computer: $e")
+            failed("Android refused to look for the car computer")
+        }
     }
 
-    /** The chooser's answer where it comes back as an activity result (Android 12L and lower). */
+    /** The address in the chooser's activity result: the device itself up to Android 12L, the association from 13. */
     @Suppress("DEPRECATION")
     fun chosenFrom(data: Intent?): String? {
+        if (Build.VERSION.SDK_INT >= 33) {
+            data?.getParcelableExtra(CompanionDeviceManager.EXTRA_ASSOCIATION, AssociationInfo::class.java)
+                ?.deviceMacAddress?.let { return it.toString().uppercase() }
+        }
         val result: ScanResult? = if (Build.VERSION.SDK_INT >= 33) {
             data?.getParcelableExtra(CompanionDeviceManager.EXTRA_DEVICE, ScanResult::class.java)
         } else {

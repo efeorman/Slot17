@@ -13,6 +13,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -39,6 +40,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -274,13 +276,21 @@ fun LinkDialog(model: AppModel, close: () -> Unit) {
  * matches first. [nowMs] is read so the "last frame" line moves on by itself.
  */
 @Composable
-private fun BluetoothCard(bt: BluetoothRoute, @Suppress("UNUSED_PARAMETER") nowMs: Long) {
+internal fun BluetoothCard(bt: BluetoothRoute, @Suppress("UNUSED_PARAMETER") nowMs: Long) {
     val context = LocalContext.current
-    val chooser = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
-        if (result.resultCode == Activity.RESULT_OK) bt.chooserResult(result.data)
+    // One launcher per attempt, so the answer of a list that closes late is not taken for the next one's.
+    val attempt = bt.attempt
+    val chooser = key(attempt) {
+        rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+            bt.chooserResult(attempt, result.resultCode == Activity.RESULT_OK, result.data)
+        }
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) bt.startPairing()
+        if (granted) bt.startPairing() else bt.permissionRefused()
+    }
+    val activity = LocalActivity.current
+    LaunchedEffect(bt.wantsChooser, activity) {
+        if (bt.wantsChooser) activity?.let { bt.openChooser(it) }
     }
     LaunchedEffect(bt.chooser) {
         bt.chooser?.let {

@@ -2,6 +2,12 @@
 
 What changed, why, and what was tried and left out. Newest first. Figures come from our own car, receiver and drives; yours will differ.
 
+## Unreleased
+
+**Android: "Set up" for Bluetooth crashed on Android 8 to 12L.** Those versions want the screen itself where the app gave
+them the application. Found and fixed by desmondwright72-source (pull request 2). Setting up now also ends by itself when
+no Pi is found, says what to check, and opens Android's list once when the server repeats its answer.
+
 ## 1.13.0: weak idle radios on the screen, sounds that were lost, and "degraded" that means now (26 December 2026)
 
 iPhone app 1.13.0 (build 34), Android app 1.14.0 (34).
