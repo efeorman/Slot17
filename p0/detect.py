@@ -489,6 +489,16 @@ def detect(ch, threshold_db=DEFAULT_THRESHOLD_DB, downlink_channels=None,
             h["coincident_burst_starts_s"] = sorted(clustered[h["tetra_channel"]])
         h["interference_policy"] = "coincidence is advisory; require physical-layer evidence"
     release_dominant(hits)
+    if propose:
+        # After the flags above, so these never change what is decided about an ordinary candidate.
+        for row, first, last, level_db, alone in behind_a_click(ch, floor, thr, min_burst_s, own):
+            hits.append(_describe(ch, row, floor, over, np.array([first]), np.array([last]), float(ch.occupancy_hz[row]),
+                                  downlink_channels, (0.0, None, "window", None, None)))
+            # The channel's highest point is the click; the level that counts is the burst's. One that shares its
+            # moment with many channels waits for leftover time, like every other candidate in such a moment.
+            hits[-1].update(proposed=True, behind_click=True, peak_snr_db=level_db, impulsive=not alone,
+                            coincident_channels=not alone,
+                            coincident_burst_starts_s=[] if alone else [hits[-1]["first_s"]])
     return sorted(hits, key=lambda h: -h["peak_snr_db"])
 
 
@@ -584,6 +594,52 @@ def proposals(ch, own=None, count=None):
             seen.add(r)
             best.append((r, float(a), float(b), db))
     return best[:count]
+
+
+# The width of a channel is measured over the busiest tenth of the window. A click of interference, much shorter and
+# much stronger than a burst, can be that tenth: the channel then reads one bin wide and a clear burst elsewhere in the
+# window went out with it as a "narrow tone" (five bursts of 11 to 23 dB in 118 drive recordings, found twice
+# independently, 29 December 2026). So in a channel refused as narrow, a burst-long stretch that is wide enough by
+# itself, with something stronger outside it, still gets a look: few per window, after the ordinary bursts, and
+# marked `proposed`, so only a recognised training word makes it a match. Those with a moment of their own come first:
+# in a storm the four strongest stretches were the storm itself, and a clear burst came fifth (found in review).
+BEHIND_CLICK = 2                         # per window
+BEHIND_CLICK_DB = 7.0                    # mean level over the channel's quiet level
+BEHIND_CLICK_ALONE = 8                   # channels over their threshold at once, up to which a moment is its own
+
+
+def behind_a_click(ch, floor, thr, min_burst_s=MIN_BURST_S, own=None, count=None):
+    """[(row, first column, last column, peak dB, has a moment of its own)], one per channel. Best first: the fewest
+    channels busy at the same time, then the strongest."""
+    count = BEHIND_CLICK if count is None else count
+    if count <= 0 or ch.occupancy_hz is None or not ch.fine_count:
+        return []
+    best, busy = [], (ch.power > thr[:, None]).sum(axis=0)
+    for row in np.flatnonzero(ch.occupancy_hz < MIN_OCCUPANCY_HZ):
+        f_hz = float(ch.channel_hz[row])
+        if any(abs(f_hz - s) < SPUR_GUARD_HZ for s in SPUR_BLACKLIST_HZ):
+            continue
+        seg, quiet = ch.power[row], max(float(floor[row]), 1e-30)
+        found = None
+        for a, b in zip(*find_runs(seg > thr[row])):
+            if not min_burst_s <= (b - a) * ch.frame_s <= MAX_BURST_S:
+                continue
+            if own is not None and not own[0] <= a * ch.frame_s < own[1]:
+                continue
+            mean, top = float(seg[a:b].mean()), float(seg[a:b].max())
+            shared = float(np.median(busy[a:b]))
+            rank = (-shared, mean / quiet)
+            if rank[1] < 10 ** (BEHIND_CLICK_DB / 10) or (found and rank <= found[0]):
+                continue
+            if max(seg[:a].max(initial=0.0), seg[b:].max(initial=0.0)) <= top:
+                continue
+            fine = ch.fine_rows(row, a, b)
+            fine = fine - fine.min()
+            if (fine > 0.5 * fine.max()).sum() * ch.fine_hz >= MIN_OCCUPANCY_HZ:
+                found = (rank, int(row), int(a), int(b), float(10 * np.log10(top / quiet)), shared <= BEHIND_CLICK_ALONE)
+        if found:
+            best.append(found)
+    return [f[1:] for f in sorted(best, reverse=True)[:count]]
 
 
 def load_downlink_channels(path=None):

@@ -26,6 +26,12 @@ Guard rails:
   * Nothing is saved while the channels disagree by more than 200 Hz.
   * At most 1 ppm of change per session once a learned value exists, and never beyond 30 ppm.
 
+The idle radios' pulses (pulse.py) can be looked for on less: hint(). A user's detector at a fixed place heard 85 strong
+bursts a day on one channel and 4 on others, so it never learned and never looked for a pulse (28 December 2026). Any
+number of channels will do when the last moments with bursts, each its own five minutes, agree to 200 Hz, and so do
+the channels in them; the search allows 500. It takes as many moments as hold ten bursts, three at least. One radio's
+call or a rush of wrong bursts is one moment, and there is no hint until it is out of that count. It is for this session's pulses only: never saved, never the correction, never a reason to refuse a match.
+
 The receiver must already be within about ±3 kHz (±8 ppm at 382.5 MHz) for bursts to be recognised at all. An
 Airspy, an SDRplay RSP and RTL-SDR sticks with a TCXO are; a stick without one may need `setup.sh car --calibrate`
 first. The value saved here then refines it.
@@ -40,6 +46,7 @@ import math
 import os
 import statistics
 import threading
+import time
 from collections import deque
 from pathlib import Path
 
@@ -53,6 +60,10 @@ MAX_NOISE_HZ = 2.0
 AIR_CHANNELS = range(190, 200)
 MIN_CHANNELS = 3
 MIN_BURSTS = 20
+HINT_BURSTS = 10            # the pulse hint: this many bursts in all, from at least the last
+HINT_MOMENTS = 3            # this many moments that agree,
+MOMENT_S = 300.0            # each with its own stretch of time,
+MOMENT_BURSTS = 2           # and at least this many bursts (a lone one counts for nothing)
 PER_CHANNEL = 40            # the newest bursts kept per channel, so a drive's drift is followed
 MAX_SPREAD_HZ = 200.0
 MAX_STEP_PPM = 1.0
@@ -188,6 +199,7 @@ class Learner:
         self.path = Path(path) if path else PATH
         self.per_channel = {}
         self.bursts = 0
+        self.moments = deque(maxlen=8)      # [start, its (channel, offset in ppm), how many], for hint()
         self.last = None            # the last estimate, saved or not, for the heartbeat
         self.saved = None
         self._lock = threading.Lock()
@@ -196,7 +208,17 @@ class Learner:
         ch, ppm = burst_offset(hit)
         if ch is None:
             return False
+        at = hit.get("burst_mono")          # when it was on the air, not when it was analysed
+        at = float(at) if _finite(at) else time.monotonic()
         with self._lock:
+            if self.moments and at - self.moments[-1][0] < MOMENT_S:
+                self.moments[-1][1].append((ch, ppm))
+                self.moments[-1][2] += 1
+            else:
+                # A lone burst makes no moment: the next one may start where it ended.
+                if self.moments and self.moments[-1][2] < MOMENT_BURSTS:
+                    self.moments.pop()
+                self.moments.append([at, deque([(ch, ppm)], maxlen=PER_CHANNEL), 1])
             self.per_channel.setdefault(ch, deque(maxlen=PER_CHANNEL)).append(ppm)
             self.bursts += 1
         return True
@@ -221,6 +243,30 @@ class Learner:
         self.last = {"ppm": round(new, 3), "residual_hz": round(residual * 382.5, 1), "bursts": bursts,
                      "channels": len(medians), "spread_hz": round(spread_hz, 1)}
         return self.last
+
+    def hint(self):
+        """Where the idle radios' pulses should be, in Hz from the session's correction, or None. See the top of this file."""
+        with self._lock:
+            supported = [(list(m[1]), m[2]) for m in self.moments if m[2] >= MOMENT_BURSTS]
+        last = supported[-HINT_MOMENTS:]
+        while sum(n for _, n in last) < HINT_BURSTS and len(last) < len(supported):
+            last = supported[-len(last) - 1:]
+        if len(last) < HINT_MOMENTS or sum(n for _, n in last) < HINT_BURSTS:
+            return None
+        middles, channels = [], {}
+        for bursts, _ in last:
+            offsets = [ppm for _, ppm in bursts]
+            for ch, ppm in bursts:
+                channels.setdefault(ch, []).append(ppm)
+            middle = statistics.median(offsets)
+            if 1.4826 * statistics.median(abs(o - middle) for o in offsets) * 382.5 > MAX_SPREAD_HZ:
+                return None
+            middles.append(middle)
+        # A channel that says otherwise in every moment is outvoted in each, and unseen in their middles.
+        heard = [statistics.median(v) for v in channels.values() if len(v) >= MOMENT_BURSTS]
+        if any((max(m) - min(m)) * 382.5 > MAX_SPREAD_HZ for m in (middles, heard) if m):
+            return None
+        return round(statistics.median(middles) * 382.5, 1)
 
     def save(self, now=None):
         """Write the estimate for this receiver, keeping other receivers' entries. Returns what was written."""
@@ -256,8 +302,10 @@ class Learner:
     def status(self):
         with self._lock:
             bursts, channels = self.bursts, len(self.per_channel)
+        hint = self.hint()
         return {**self.correction.record(), "learning": {"bursts": bursts, "channels": channels,
-                                                          "estimate": self.last, "saved": self.saved}}
+                                                          "estimate": self.last, "saved": self.saved,
+                                                         "pulse_hint_hz": hint}}
 
 
 def main():

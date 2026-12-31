@@ -1,6 +1,7 @@
 """One analysis window: candidates, fair short-burst confirmation and telemetry."""
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
+import contextlib
+from concurrent.futures import ThreadPoolExecutor, wait as wait_for
 import datetime as dt
 import os
 import time
@@ -226,13 +227,18 @@ def evaluate_candidates(iq, hits, ctx, deadline, window, on_final=None):
         # exists for exactly that case. Leftover budget still inspects them.
         workers = confirm_workers(ctx)
         st.confirm_workers = workers
-        for tier in (0, 1, 2):
+        # 1.13.2: what lay behind a click (detect.behind_a_click) is looked at only after every ordinary burst that has a
+        # moment of its own, and its own shared moments after everything: with a short time limit, extra looks in between
+        # pushed out bursts that were found before (found in review).
+        for behind, tier in ((False, 0), (False, 1), (True, 0), (False, 2), (True, 2)):
             for step in range(confirmation.MAX_BURSTS):
                 # One round: at most one region of each candidate that is due. The candidates of a
                 # round are independent of each other, so they can be examined at the same time; the
                 # order of the rounds, which is the priority, stays exactly as it was.
                 batch = []
                 for h in hits:
+                    if bool(h.get("behind_click")) is not behind:
+                        continue
                     row = state[id(h)]
                     flagged = bool(h.get("coincident_channels"))
                     if flagged is not (tier > 0):
@@ -253,7 +259,8 @@ def evaluate_candidates(iq, hits, ctx, deadline, window, on_final=None):
                 for (h, row, position, _), result in zip(batch, results):
                     if result is None:
                         continue                # the deadline came before this one was started
-                    ctx.last_confirmed_attempt[h['tetra_channel']] = window
+                    if not behind:
+                        ctx.last_confirmed_attempt[h['tetra_channel']] = window
                     st.confirm_attempts += 1
                     if isinstance(result, Exception):
                         h.update(confirmed=None, confirm={"error": f"{type(result).__name__}: {result}"[:200]})
@@ -368,7 +375,7 @@ def process_window(iq, ring, read_end, w_now, ctx, t_abs_s=0.0):
                   propose=not (pair or getattr(ctx, "slow", None)))    # a Raspberry Pi 4 needs the time itself
     if getattr(ctx, "history", None) is not None:
         ctx.history.prune(t_abs_s + ch.duration_s)
-    if len(hits) >= WHOLE_BAND_CANDIDATES:
+    if sum(not h.get("proposed") for h in hits) >= WHOLE_BAND_CANDIDATES:
         st.whole_band_windows = getattr(st, "whole_band_windows", 0) + 1
     channel_seconds = time.monotonic() - began
     writer = getattr(ctx, "recorder", None)
@@ -442,16 +449,28 @@ def process_window(iq, ring, read_end, w_now, ctx, t_abs_s=0.0):
         early.add(id(h))
         finish(h, recording)
 
-    recordings = evaluate_candidates(iq, hits, ctx, deadline, window, on_final=on_final)
-    # A proposal that wasn't recognised is no candidate: it isn't counted, recorded or kept.
-    hits = [h for h in hits if h.get("confirmed") or not h.get("proposed")]
-    for h in hits:
-        if id(h) not in early:
-            finish(h, recordings.get(id(h)))
+    try:
+        ahead = pulses_ahead(iq, ch, hits, ctx, t_abs_s, until=began + span * 0.9)
+    except Exception as exc:                  # noqa: BLE001 - an extra must never cost a window its matches
+        ahead = None
+        st.telemetry_errors += 1
+        st.last_telemetry_error = f'pulse: {type(exc).__name__}: {exc}'[:240]
+    try:
+        recordings = evaluate_candidates(iq, hits, ctx, deadline, window, on_final=on_final)
+        # A proposal that wasn't recognised is no candidate: it isn't counted, recorded or kept.
+        hits = [h for h in hits if h.get("confirmed") or not h.get("proposed")]
+        for h in hits:
+            if id(h) not in early:
+                finish(h, recordings.get(id(h)))
+    except BaseException:
+        # The window is lost, but its pulse search may still run: the next window must not wait behind it.
+        if ahead is not None and not ahead[1].cancel():
+            wait_for([ahead[1]])
+        raise
 
     try:
         find_pulses(iq, ch, hits, ctx, known_residual_hz(ctx, trust_hand=True), window_id, t_abs_s,
-                    until=began + span * 0.9)
+                    until=began + span * 0.9, ahead=ahead)
     except Exception as exc:                  # noqa: BLE001 - an extra must never cost a window its matches
         st.telemetry_errors += 1
         st.last_telemetry_error = f'pulse: {type(exc).__name__}: {exc}'[:240]
@@ -551,8 +570,14 @@ def known_residual_hz(ctx, trust_hand=False):
     estimate = learner.estimate() if learner is not None else None
     if estimate is not None:
         return float(estimate["residual_hz"])
-    trusted = ("learned", "hand") if trust_hand else ("learned",)
-    return 0.0 if getattr(ctx, "correction_source", None) in trusted else None
+    source = getattr(ctx, "correction_source", None)
+    if source == "learned":
+        return 0.0
+    if not trust_hand:
+        return None
+    # For the pulses only: what the last three moments with bursts agree on, else a hand measurement (autocal.hint).
+    hint = learner.hint() if learner is not None else None
+    return float(hint) if hint is not None else 0.0 if source == "hand" else None
 
 
 def off_channel(h, residual_hz):
@@ -562,19 +587,79 @@ def off_channel(h, residual_hz):
             and abs(at - residual_hz) > OFF_CHANNEL_HZ)
 
 
-def find_pulses(iq, ch, hits, ctx, residual_hz, window_id, t_abs_s, until=None):
+SAME_RESIDUAL_HZ = 50.0         # a tenth or less of what a pulse's tone may be off (pulse.TONE_TOL_HZ)
+
+
+def _tracker(ctx):
+    if getattr(ctx, "standby", None) is None:
+        ctx.standby = standby.Tracker()
+    return ctx.standby
+
+
+def _pulse_stretch(iq, ctx):
+    """The part of the window whose pulses are this window's, in seconds from its start."""
+    own = getattr(ctx, "own_s", None)
+    if own is None:
+        return 0.0, len(iq) / ctx.fs
+    return own[0] + pulse.OWN_LATER_S if own[0] > 0 else own[0], own[1] + pulse.OWN_LATER_S
+
+
+def pulses_ahead(iq, ch, hits, ctx, t_abs_s, until):
+    """Start the measuring for find_pulses beside the candidate checks (1.13.2), or return None.
+
+    Pulses used to be looked for in what the checks left of a window, and in a busy one that is nothing: most of its
+    pulses were missed. While the checking threads work, the window's own thread only waits, so a processor core is
+    free (the threads are one fewer than the cores). The search runs there, within the window's own time, and
+    only reads the window. On a Raspberry Pi 5, in busy windows of our drives, it found 164 pulses where 17 were
+    found before, with the same matches in the same time. What it found is reported after the matches, as before, by
+    find_pulses. Not without a core over, on one checking thread (samples were dropped), in the
+    Raspberry Pi 4 mode, nor for an RTL-SDR pair, joined or not: its reading and joining take threads of their own."""
+    workers = confirm_workers(ctx)
+    residual_hz = known_residual_hz(ctx, trust_hand=True)
+    if (not getattr(ctx, "confirm", True) or workers < 2 or workers >= cores() or getattr(ctx, "slow", None)
+            or getattr(iq, "is_stick_pair", False) or getattr(ctx, "receiver_kind", None) == "rtlsdr2" or residual_hz is None or sum(not h.get("proposed") for h in hits) >= WHOLE_BAND_CANDIDATES):
+        return None
+    tracker = _tracker(ctx)
+    tracker.forget(t_abs_s)
+    owned, reach = _pulse_stretch(iq, ctx), pulse.FOLLOW_TIME_S
+    due = [(t.channel, at, t.tone_hz) for t, at in tracker.due(t_abs_s + owned[0] - reach, t_abs_s + owned[1] + reach)]
+
+    fs, centre_hz, own = ctx.fs, ctx.centre * 1e6, getattr(ctx, "own_s", None)      # this window's, not a later one's
+
+    def search():
+        found = pulse.find(iq, ch, fs, centre_hz, residual_hz, own=own, until=until)
+        followed = {}
+        for channel, at, tone_hz in due:
+            if time.monotonic() >= until:
+                break
+            # A look that fails is left to find_pulses, which looks again and reports it; the pulses found stay.
+            with contextlib.suppress(Exception):
+                followed[channel, at, tone_hz] = pulse.follow(iq, ch, fs, centre_hz, channel, at - t_abs_s, tone_hz,
+                                                              residual_hz)
+        return found, followed
+    if "pulses" not in _pools:
+        _pools["pulses"] = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pulses")
+    return residual_hz, _pools["pulses"].submit(search)
+
+
+def find_pulses(iq, ch, hits, ctx, residual_hz, window_id, t_abs_s, until=None, ahead=None):
     """The window's linearisation pulses (pulse.py), each as its own event. Never a match: not counted as one,
     not alerted on, not used for the frequency correction. No candidate is examined after `until`: the window's
-    own time is over then, and a pulse comes again four seconds later."""
+    own time is over then, and a pulse comes again four seconds later. `ahead` is what pulses_ahead started."""
+    found, followed = None, {}
+    if ahead is not None:
+        measured_at, search = ahead
+        result = search.result()                    # always waited for: it reads this window's samples
+        # Each match moves the learned frequency a little: only a real step makes the search start again.
+        if residual_hz is not None and abs(measured_at - residual_hz) <= SAME_RESIDUAL_HZ:
+            found, followed = result
     if residual_hz is None or len(hits) >= WHOLE_BAND_CANDIDATES:
         return
     st = ctx.stats
     matched = {h["tetra_channel"] for h in hits if h.get("confirmed")}
     anchor = getattr(st, "capture_start_mono", None)
     utc_start = getattr(ctx, "window_start_utc", ctx.t_start + t_abs_s)
-    tracker = getattr(ctx, "standby", None)
-    if tracker is None:
-        tracker = ctx.standby = standby.Tracker()
+    tracker = _tracker(ctx)
     tracker.forget(t_abs_s)
     own = getattr(ctx, "own_s", None)
 
@@ -596,20 +681,25 @@ def find_pulses(iq, ch, hits, ctx, residual_hz, window_id, t_abs_s, until=None):
                    "elapsed_s": round(t_abs_s + p["start_s"], 4),
                    "burst_mono": anchor + t_abs_s + p["start_s"] if anchor is not None else None})
 
-    for p in pulse.find(iq, ch, ctx.fs, ctx.centre * 1e6, residual_hz, own=own, until=until):
+    if found is None:
+        found = pulse.find(iq, ch, ctx.fs, ctx.centre * 1e6, residual_hz, own=own, until=until)
+    for p in found:
         if p["tetra_channel"] not in matched:
             report(p)
     # The radios already known: each one's next pulse, where the rhythm puts it, if this window owns that moment.
     # Looked for on both sides of the line between two windows; the measured middle decides which one reports it.
-    owned = (0.0, len(iq) / ctx.fs) if own is None else (own[0] + pulse.OWN_LATER_S if own[0] > 0 else own[0],
-                                                         own[1] + pulse.OWN_LATER_S)
+    owned = _pulse_stretch(iq, ctx)
     reach = pulse.FOLLOW_TIME_S
     for train, at in tracker.due(t_abs_s + owned[0] - reach, t_abs_s + owned[1] + reach):
-        if until is not None and time.monotonic() >= until:
-            break
         if train.channel in matched:
             continue
-        p = pulse.follow(iq, ch, ctx.fs, ctx.centre * 1e6, train.channel, at - t_abs_s, train.tone_hz, residual_hz)
+        looked = (train.channel, at, train.tone_hz)
+        if looked in followed:
+            p = followed[looked]
+        elif until is not None and time.monotonic() >= until:
+            break
+        else:
+            p = pulse.follow(iq, ch, ctx.fs, ctx.centre * 1e6, train.channel, at - t_abs_s, train.tone_hz, residual_hz)
         if p is not None and owned[0] <= p["middle_s"] < owned[1]:
             report(p)
 

@@ -104,6 +104,39 @@ class DetectionTests(unittest.TestCase):
             metadata = json.loads(path.with_suffix(".json").read_text())
             self.assertEqual(confirmation.replay(np.fromfile(path, dtype="<c8"), metadata), row["accepted"], path.name)
 
+    def test_a_saved_recording_repeats_the_live_decision(self):
+        """A burst cut off at its end is recognised live from where the detector saw it. Until 1.13.2 the recording
+        didn't say where that was, and a replay lost it. The noise beside it must stay refused in both."""
+        fs, needed_the_look = 75000.0, 0
+        for kind in ("cub", "nub", None):
+            for seed in range(24):
+                rng = np.random.default_rng(seed)
+                x = (rng.normal(size=2600) + 1j * rng.normal(size=2600)) / np.sqrt(2)
+                stop = 450 + 480
+                if kind:
+                    burst = resample_poly(tetra_gen.burst(kind, 10, rng), 5, 12)
+                    burst *= np.sqrt(10 ** 1.4 * tetra_gen.snr_bandwidth_hz() / fs / np.mean(np.abs(burst) ** 2))
+                    burst = burst[:-25]                         # before the transmitter's own fade-out
+                    stop = 450 + len(burst)
+                    x[450:stop] += burst
+                x = x[:stop].astype(np.complex64)
+                hit = {"frequency_hz": 382.5e6, "burst_intervals_s": [(.006, stop / fs)]}
+                samples, meta = confirmation.confirm(x, fs, 382.5e6, hit)
+                meta = json.loads(json.dumps(meta))             # as it is saved
+                self.assertEqual(confirmation.replay(samples, meta), hit["confirmed"], (kind, seed))
+                if kind is None:
+                    self.assertFalse(hit["confirmed"])
+                for segment in meta["segments"]:
+                    segment.pop("looked_at", None)
+                needed_the_look += hit["confirmed"] and not confirmation.replay(samples, meta)
+        self.assertGreater(needed_the_look, 5, "no burst here needed the second look, so this proves nothing")
+
+    def test_a_recording_says_its_own_sample_rate(self):
+        x = np.zeros(int(2.56e6 * .03), np.complex64)
+        hit = {"frequency_hz": 382.5e6, "burst_intervals_s": [(.008, .014)]}
+        samples, meta = confirmation.confirm(x + 1e-3, 2.56e6, 382.5e6, hit)
+        self.assertAlmostEqual(meta["sample_rate_hz"], 2.56e6 / 34, places=3)
+
     def test_single_cub_survives_first_stage_and_confirmation(self):
         for snr in (10, 16):
             iq, fs = wideband(snr=snr)
@@ -180,6 +213,92 @@ class DominantBurstTests(unittest.TestCase):
         lone = [self.hit(33, 0.100, 57.0)]
         detect.release_dominant(lone)
         self.assertTrue(lone[0]["coincident_channels"], "nothing else to compare with: left as it was")
+
+
+class BehindAClickTests(unittest.TestCase):
+    """1.13.2: a click of interference in the same window made the channel read narrow, and a clear burst went with it."""
+
+    @staticmethod
+    def window(burst=True, clicks=(104,), level=60.0):
+        iq, fs = wideband((104,) if burst else ())
+        cal = channelize.load_calibration()
+        n = np.arange(int(.002 * fs))
+        for ch in clicks:
+            f = (380.0125e6 + ch * 25000) * (1 + cal * 1e-6) - 382.5e6
+            iq[int(.22 * fs):int(.22 * fs) + len(n)] += (level * np.exp(2j * np.pi * f * n / fs)).astype(np.complex64)
+        return iq, fs
+
+    def run_window(self, iq, fs):
+        ctx = watch.Ctx(stats=watch.Stats(), fs=fs, centre=382.5, dl=None, threshold_db=6.0, confirm=True, t_start=0.0,
+                        trend=watch.TrendTracker(), events=[], verbose=False, notifier=None, last_confirmed_attempt={},
+                        confirm_workers=1, save_snippets=False, save_power=False)
+        with patch.object(pipeline, 'MAX_CONFIRM_SECONDS', 60.0), patch.object(pipeline, 'CONFIRM_SHARE', 200.0):
+            pipeline.process_window(iq, None, len(iq), len(iq), ctx)
+        return [e for e in ctx.events if e.get("tetra_channel") == 104 and "confirmed" in e]
+
+    def test_the_burst_is_found_and_its_own_level_is_shown(self):
+        iq, fs = self.window()
+        grid = channelize.channelise(iq, fs, 382.5e6)
+        self.assertLess(grid.occupancy_hz[grid.row_for(104)], detect.MIN_OCCUPANCY_HZ, "the click must set the width")
+        ordinary = [h for h in detect.detect(grid, 6.0, require_periodic=False) if h["tetra_channel"] == 104]
+        self.assertEqual(ordinary, [], "still no ordinary candidate")
+        extra = [h for h in detect.detect(grid, 6.0, require_periodic=False, propose=True) if h.get("behind_click")]
+        self.assertEqual([h["tetra_channel"] for h in extra], [104])
+        self.assertTrue(extra[0]["proposed"])
+        self.assertLess(extra[0]["peak_snr_db"], 25.0)
+        with patch.object(detect, "BEHIND_CLICK", 0):
+            self.assertFalse(any(e["confirmed"] for e in self.run_window(iq, fs)))
+        found = [e for e in self.run_window(iq, fs) if e["confirmed"]]
+        self.assertEqual(len(found), 1)
+        self.assertLess(found[0]["peak_snr_db"], 25.0)
+
+    def test_a_click_alone_gives_nothing_and_isnt_counted(self):
+        iq, fs = self.window(burst=False)
+        self.assertEqual(self.run_window(iq, fs), [])
+
+    def test_every_ordinary_burst_with_its_own_moment_goes_first(self):
+        def hit(ch, starts, **more):
+            return {"tetra_channel": ch, "frequency_hz": 381e6, "burst_intervals_s": [[a, a + .006] for a in starts], **more}
+        shared = {"coincident_channels": True, "coincident_burst_starts_s": [.2]}
+        behind = {"proposed": True, "behind_click": True}
+        hits = [hit(1, [.1], **behind), hit(2, [.2], **behind, **shared), hit(3, [.2], **shared), hit(4, [.1, .2], **shared),
+                hit(5, [.1, .2]), hit(6, [.1])]
+        order = []
+
+        def confirm(iq, fs, centre, h, selected_index=None):
+            order.append((h["tetra_channel"], selected_index))
+            h.update(confirmed=False, confirm={"seconds": .001, "phy": []})
+            return np.zeros(3, np.complex64), {"sample_rate_hz": 75000, "segments": [{"offset": 0, "count": 3}]}
+        ctx = watch.Ctx(stats=watch.Stats(), fs=1000, centre=382.5, confirm=True, last_confirmed_attempt={}, confirm_workers=1)
+        with patch.object(confirmation, 'confirm', side_effect=confirm):
+            pipeline.evaluate_candidates(np.zeros(1000), hits, ctx, time.monotonic() + 10, 1)
+        self.assertEqual(order, [(5, 0), (6, 0), (5, 1), (4, 0), (1, 0), (3, 0), (4, 1), (2, 0)])
+        self.assertEqual(sorted(ctx.last_confirmed_attempt), [3, 4, 5, 6], "an extra look doesn't count as the channel's turn")
+
+    def test_there_are_few_and_a_burst_of_another_window_is_left_to_it(self):
+        rng = np.random.default_rng(3)
+        fine = rng.random((400, 40, 8)).astype(np.float32) * .1 + 1
+        fine[100:120] += 9                                    # a wide stretch in every channel ...
+        fine[300:303, :, 4] += 5000                           # ... and a much stronger narrow click
+        power = fine.sum(axis=2)
+        grid = channelize.Channelised(power.T, 380.0125e6 + np.arange(40) * 25e3, np.arange(40), .00064, 382.5e6, 6e6,
+                                      occupancy_hz=channelize._occupancy_hz(fine, power, 8), fine=(fine, np.arange(40)))
+        floor = grid.noise_floor()
+        look = lambda own=None: detect.behind_a_click(grid, floor, floor * 4, own=own)      # noqa: E731
+        self.assertEqual(len(look()), detect.BEHIND_CLICK)
+        self.assertEqual(look(own=(.1, .25)), [])
+        self.assertFalse(any(alone for *_, alone in look()), "forty channels at once is no moment of its own")
+        # A quieter burst with the moment to itself goes before all of them.
+        fine[200:220, 7] += 6
+        power = fine.sum(axis=2)
+        grid.power = power.T
+        self.assertEqual([(r[0], r[1], r[4]) for r in look()][0], (7, 200, True))
+        ordinary = [{k: v for k, v in h.items()} for h in detect.detect(grid, 6.0, require_periodic=False)]
+        every = detect.detect(grid, 6.0, require_periodic=False, propose=True)
+        self.assertEqual([h for h in every if not h.get("proposed")], ordinary, "the ordinary candidates stay the same")
+        self.assertEqual(sorted(h["coincident_channels"] for h in every if h.get("behind_click")), [False, True])
+        grid._fine, grid.fine_count = None, 0
+        self.assertEqual(look(), [], "a grid without fine bins changes nothing")
 
 
 if __name__ == "__main__":

@@ -83,7 +83,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(watch.describe_fault({'fault': 'recorder stopped', 'total': None}),
                          'recorder stopped')
 
-    def test_one_lost_block_is_not_degraded_for_the_rest_of_the_day(self):
+    def test_a_counted_fault_is_not_shown_for_the_rest_of_the_day(self):
         """A Pi 4 user, December 2026: "degraded" after six hours, for good, while detection went on."""
         healthy = {'alive': True, 'dropped_events': 0, 'data_errors': 0, 'event_errors': 0, 'skipped_data': 0}
         st, past_s = watch.Stats(), watch.FAULT_PAST_S
@@ -94,36 +94,102 @@ class RuntimeTests(unittest.TestCase):
             return [r['fault'] for r in current], [r['fault'] for r in past]
 
         self.assertEqual(at(21_600), ([], []))
-        st.dropped = 65536
-        self.assertEqual(at(21_601), (['dropped samples'], []))
-        self.assertEqual(at(21_601 + past_s - 1), (['dropped samples'], []))
-        self.assertEqual(at(21_601 + past_s), ([], ['dropped samples']), 'past, and still counted')
-        st.dropped += 65536                     # it grows again: news again
-        self.assertEqual(at(30_000), (['dropped samples'], []))
-        # A loss that keeps coming never becomes past.
+        st.window_errors = 1
+        self.assertEqual(at(21_601), (['window errors'], []))
+        self.assertEqual(at(21_601 + past_s - 1), (['window errors'], []))
+        self.assertEqual(at(21_601 + past_s), ([], ['window errors']), 'past, and still counted')
+        st.window_errors += 1                     # it grows again: news again
+        self.assertEqual(at(30_000), (['window errors'], []))
+        # A fault that keeps coming never becomes past.
         for i in range(10):
-            st.dropped += 65536
-            self.assertEqual(at(30_000 + (i + 1) * (past_s - 1))[0], ['dropped samples'])
+            st.window_errors += 1
+            self.assertEqual(at(30_000 + (i + 1) * (past_s - 1))[0], ['window errors'])
         # One that comes back every 20 minutes soon stays one fault, instead of ending and starting all day.
         st.fault_changed.clear()
         shown = []
         for t in range(40_000, 40_000 + 6 * 3600, 60):
             if (t - 40_000) % 1200 == 0:
-                st.dropped += 65536
+                st.window_errors += 1
             shown.append(bool(at(t)[0]))
         self.assertLessEqual(sum(b and not a for a, b in zip([False] + shown, shown)), 3, 'starts of the fault')
         self.assertTrue(all(shown[60:]))
         self.assertEqual(at(40_000 + 7 * 3600)[0], [], 'and it still ends')
-        st.dropped += 65536                     # after a long quiet time the first, short wait again
+        st.window_errors += 1                     # after a long quiet time the first, short wait again
         at(40_000 + 12 * 3600)
-        self.assertEqual(at(40_000 + 12 * 3600 + past_s)[1], ['dropped samples'])
+        self.assertEqual(at(40_000 + 12 * 3600 + past_s)[1], ['window errors'])
         # The session's record keeps every fault, and a state is current for as long as it lasts.
-        self.assertEqual([r['fault'] for r in watch.degraded_reasons(st, healthy)], ['dropped samples'])
+        self.assertEqual([r['fault'] for r in watch.degraded_reasons(st, healthy)], ['window errors'])
         dead = dict(healthy, alive=False)
         at(100_000, dead)
-        self.assertEqual(at(190_000, dead), (['recorder stopped'], ['dropped samples']))
+        self.assertEqual(at(190_000, dead), (['recorder stopped'], ['window errors']))
         st.quiet_windows = watch.QUIET_INPUT_WINDOWS
         self.assertIn('receiver input very low - antenna connection unverified', at(200_000)[0])
+
+    def test_a_small_loss_of_samples_is_counted_and_not_called_degraded(self):
+        """A user, 27 December 2026: 0.07 s lost as a police car passed, and "Detector degraded" for ten minutes."""
+        healthy = {'alive': True, 'dropped_events': 0, 'data_errors': 0, 'event_errors': 0, 'skipped_data': 0}
+        block, second = 65536, 6_000_000
+
+        def shown(*losses, st=None):
+            """Whether it is a fault at each (time, samples lost since the last one)."""
+            st = st or watch.Stats()
+            st.worker_alive = True
+            out = []
+            for now, samples in losses:
+                st.dropped += samples
+                current, past = watch.current_faults(st, watch.degraded_reasons(st, healthy), now)
+                out.append(bool(current))
+                self.assertEqual([r['fault'] for r in current + past], ['dropped samples'], 'counted either way')
+            return out
+        no, yes = False, True
+        self.assertEqual(shown((0, 6 * block), (400, block), (9000, 6 * block)), [no, no, no])
+        self.assertEqual(shown(*[(i, block) for i in range(5)]), [no] * 5, 'one moment, seen by five heartbeats')
+        self.assertEqual(shown((0, second - 1), (601, 1)), [no, no])
+        self.assertEqual(shown((0, second)), [yes])
+        # The sum and the moments are over the last ten minutes, not over groups that go together (found in review).
+        self.assertEqual(shown((0, block), (9, second // 2), (601, second // 2)), [no, no, yes])
+        self.assertEqual(shown((0, block), (9, block), (300, block), (601, block)), [no, no, no, yes])
+        self.assertEqual(shown((0, block), (9, block), (601, block)), [no, no, no])
+        self.assertEqual(shown((0, block), (300, block), (600, block)), [no, no, yes], 'every five minutes')
+        self.assertEqual(shown((0, block), (300, block), (601, block)), [no, no, no])
+        # It ends two minutes after the last that mattered, and stays longer when it comes back.
+        self.assertEqual(shown((0, second), (119, 0), (120, 0), (700, second), (1179, 0), (1180, 0)),
+                         [yes, yes, no, yes, yes, no])
+        self.assertTrue(all(shown(*[(100 * i, block) for i in range(40)])[2:]), 'one that goes on')
+        # A total read between two updates of it is lower for a moment: that is no loss, and no moment either.
+        self.assertEqual(shown((0, second // 2), (11, -block), (22, block)), [no, no, no])
+
+    def test_a_loss_is_never_counted_too_high_between_two_updates(self):
+        """Found in review: a start-up loss, read before it was taken off, hid as much of a later real loss."""
+        seen = []
+
+        class Watched(watch.Stats):
+            def __setattr__(self, name, value):
+                super().__setattr__(name, value)
+                if name in ('dropped', 'startup_dropped') and hasattr(self, 'discontinuities'):
+                    seen.append(watch.faulty_drops(self))
+        st = Watched()
+        st.fs = 6_000_000
+        watch.Sink(watch.Ring(1000), st).drop(65536)
+        self.assertEqual((st.dropped, st.startup_dropped), (65536, 65536))
+        self.assertEqual(set(seen), {0})
+
+    def test_a_gap_of_unknown_size_is_a_fault_at_once(self):
+        """receiver_sdrplay.py reports a reset as one sample: how much was lost, nobody knows."""
+        st = watch.Stats()
+        ring = watch.Ring(1000)
+        st.fs = 6_000_000
+        sink = watch.Sink(ring, st)
+        sink.drop(1)                            # in the first minute: as every loss there, no fault
+        self.assertEqual(watch.faulty_drops(st), 0)
+        ring._write = 61 * st.fs
+        healthy = {'alive': True, 'dropped_events': 0, 'data_errors': 0, 'event_errors': 0, 'skipped_data': 0}
+        st.worker_alive = True
+        sink.drop(7000)
+        self.assertEqual(watch.current_faults(st, watch.degraded_reasons(st, healthy), 100)[0], [])
+        sink.drop(1)
+        at = [bool(watch.current_faults(st, watch.degraded_reasons(st, healthy), t)[0]) for t in (101, 220, 221)]
+        self.assertEqual(at, [True, True, False])
 
     def test_a_loss_records_what_the_computer_was_doing(self):
         st = watch.Stats()

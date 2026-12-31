@@ -303,9 +303,13 @@ def dropped_before(gaps, retired, read, floor=0):
 
 def count_drop(stats, ring, lost):
     """Record `lost` samples reported by the driver before the block now arriving at `ring.write`."""
-    stats.dropped += lost          # atomic under GIL
+    # What is taken off the total goes up before the total: faulty_drops, read by the main loop in between, may be
+    # too low for a moment and never too high, which loss_seen would keep as already counted.
     if ring.write < STARTUP_GRACE_S * float(getattr(stats, "fs", 6_000_000)):
         stats.startup_dropped += lost
+    elif lost == 1:                # how a receiver reports a gap whose size it cannot tell (receiver_sdrplay.py)
+        stats.unknown_gaps = getattr(stats, "unknown_gaps", 0) + 1
+    stats.dropped += lost          # atomic under GIL
     gaps = stats.discontinuities
     if len(gaps) == gaps.maxlen:
         # About to be evicted, and far enough behind the write head
@@ -585,6 +589,52 @@ FAULT_PAST_S = 600.0
 FAULT_PAST_MAX_S = 3600.0
 FAULT_FORGET_S = 14400.0
 
+# Lost samples are a fault only when they matter: LOSS_MATTERS_S of signal, or LOSS_MOMENTS separate moments, within the
+# last LOSS_SPAN_S; or a gap the receiver could not measure. Smaller ones are counted and listed as past. 1.13.0 said
+# "degraded" for ten minutes after 0.07 s lost in seven hours, and its user took it for a broken detector (27 December
+# 2026). One that does matter shows for LOSS_PAST_S, and four times as long each time it comes back.
+LOSS_FAULT = "dropped samples"
+LOSS_MATTERS_S = 1.0
+LOSS_MOMENTS = 3
+LOSS_MOMENT_S = 10.0        # losses within this of a moment's first are that moment still
+LOSS_SPAN_S = 600.0
+LOSS_PAST_S = 120.0
+
+
+def loss_matters(st, lost, now):
+    """Takes `lost` more samples; True when the losses of the last LOSS_SPAN_S are worth a fault."""
+    recent = getattr(st, "recent_losses", None)
+    if recent is None:
+        recent = st.recent_losses = deque()
+    recent.append((now, lost))
+    while now - recent[0][0] > LOSS_SPAN_S:
+        recent.popleft()
+    if sum(n for _, n in recent) >= LOSS_MATTERS_S * float(getattr(st, "fs", None) or 6_000_000):
+        return True
+    moments, start = 0, None
+    for at, _ in recent:
+        if start is None or at - start >= LOSS_MOMENT_S:
+            moments, start = moments + 1, at
+    return moments >= LOSS_MOMENTS
+
+
+def loss_seen(st, total, now, seen):
+    """Notes a new total of lost samples in `seen` ((total, when it last mattered, how long that shows), as for the
+    other faults). A total that is lower for a moment, read while another thread updates it, is no news."""
+    before, mattered, hold = seen.get(LOSS_FAULT, (0, None, LOSS_PAST_S))
+    unknown = int(getattr(st, "unknown_gaps", 0) or 0)
+    news = unknown > getattr(st, "unknown_gaps_seen", 0)
+    st.unknown_gaps_seen = unknown
+    if total > before or news:
+        if loss_matters(st, max(0, total - before), now) or news:
+            if mattered is not None:
+                quiet = now - mattered
+                hold = LOSS_PAST_S if quiet >= FAULT_FORGET_S else min(FAULT_PAST_MAX_S, 4 * hold) if quiet >= hold else hold
+            mattered = now
+        before = max(before, total)
+    seen[LOSS_FAULT] = (before, mattered, hold)
+    return mattered is not None and now - mattered < hold
+
 
 def current_faults(st, reasons, now):
     """(faults of now, faults that are past), from degraded_reasons: a counter is current for FAULT_PAST_S after it
@@ -597,6 +647,9 @@ def current_faults(st, reasons, now):
         name, total = reason["fault"], reason.get("total")
         if reason.get("steady") or total is None or name not in COUNTED_FAULTS:
             current.append(reason)
+            continue
+        if name == LOSS_FAULT:
+            (current if loss_seen(st, total, now, seen) else past).append(reason)
             continue
         if name not in seen:
             seen[name] = (total, now, FAULT_PAST_S)
@@ -1143,7 +1196,7 @@ def main():
               events=deque(maxlen=256), verbose=True, confirm=not args.no_confirm,
               t_start=time.time(), t_start_mono=time.monotonic(), notifier=None,
               confirm_workers=args.check_threads)
-    ctx.pair = pair
+    ctx.pair, ctx.receiver_kind = pair, kind
     ctx.ring_format = pair.recording() if pair is not None else None
     ctx.slow = slowmode.Session(slow_why, WINDOW_S, sticks_apart=pair is not None) if slow_why else None
     if ctx.slow:

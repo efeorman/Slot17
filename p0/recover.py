@@ -204,10 +204,9 @@ def selftest():
         check("usb_reset reports unsupported off Linux", ok1 is False)
         check("power_cycle reports unsupported off Linux", ok2 is False)
     else:
-        # on Linux without hardware present, find/reset simply report absence
-        ok1, detail = do_usb_reset()
-        check("usb_reset handles a missing device without raising",
-              ok1 in (True, False), detail)
+        # Never do_usb_reset() without a target here: it looks for a real Airspy and resets it, also one that streams.
+        ok1, detail = do_usb_reset({"path": "/nonexistent/slot17-selftest"})
+        check("usb_reset handles a missing device without raising", ok1 is False, detail)
 
     # unknown action never raises
     okx, _ = perform("nonsense")

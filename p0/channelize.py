@@ -110,6 +110,13 @@ class Channelised:
         bins, rows = self._fine
         return bins[:, rows, k].T
 
+    def fine_rows(self, row, a, b):
+        """Mean power of each fine bin of one row over columns a to b, or None without them."""
+        if self._fine is None:
+            return None
+        bins, rows = self._fine
+        return bins[a:b, rows[row]].mean(axis=0)
+
     def cal_offset_hz(self, f_hz):
         return float(f_hz) * self.cal_ppm * 1e-6
 

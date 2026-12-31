@@ -20,11 +20,12 @@ class Hotspot(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_it(self, name, password):
-        env = {**os.environ, "SLOT17_NM_DIR": str(self.dir)}
-        return subprocess.run([BASH, str(SCRIPT), name], input=password, text=True, capture_output=True, env=env)
+        env = {**os.environ, "SLOT17_NM_DIR": str(self.dir), "LC_ALL": "C.UTF-8"}   # as on a Pi
+        return subprocess.run([BASH, str(SCRIPT), name], input=password, text=True, encoding="utf-8",
+                              capture_output=True, env=env)
 
     def saved(self):
-        return (self.dir / "slot17-hotspot.nmconnection").read_text()
+        return (self.dir / "slot17-hotspot.nmconnection").read_text(encoding="utf-8")
 
     def test_writes_a_private_connection(self):
         r = self.run_it("iPhone van Efe", "correct horse")
@@ -47,10 +48,17 @@ class Hotspot(unittest.TestCase):
         self.assertIn("ssid=Second", self.saved())
         self.assertEqual(len(list(self.dir.glob("*.nmconnection"))), 1)
 
+    def test_a_name_is_counted_in_bytes(self):
+        for name, code in (("\u00e9" * 16, 0), ("\u00e9" * 17, 2), ("x" * 32, 0), ("\U0001f697" * 9, 2)):
+            with self.subTest(name=ascii(name)):
+                self.assertEqual(self.run_it(name, "password1").returncode, code)
+        self.assertIn("ssid=" + "x" * 32 + "\n", self.saved())
+
     def test_refuses_what_wifi_cannot_have(self):
         for name, pw in (("", "password1"), ("Phone", "short"), ("Phone", "x" * 64), ("a;b", "password1"),
-                         ("x" * 33, "password1"), ("Phone", "pass\nword1")):
-            with self.subTest(name=name, pw=pw):
+                         ("x" * 33, "password1"), ("Phone", "pass\nword1"), ("Phone", "\u00e9" * 4),
+                         ("Phone", "passw\u00f6rd1"), ("Phone", "pass\tword1")):
+            with self.subTest(name=ascii(name), pw=ascii(pw)):
                 self.assertEqual(self.run_it(name, pw).returncode, 2)
         self.assertFalse(list(self.dir.glob("*.nmconnection")))
 

@@ -326,6 +326,13 @@ class ReleaseNotice(Base):
         self.assertEqual(project.count(f'CFBundleVersion: "{build}"'), 2)
         android = (root / "android/app/build.gradle.kts").read_text(encoding="utf-8")
         self.assertIn(f'versionName = "{versions["android"]}"', android)
+        # Android takes no lower build number as an update and can't tell two equal ones apart, so a new version
+        # needs a new one. 1.14.0 was build 34.
+        code = int(re.search(r"versionCode = (\d+)", android).group(1))
+        self.assertEqual(code, versions["android_build"])
+        number = tuple(int(n) for n in versions["android"].split("."))
+        self.assertGreaterEqual(number, (1, 14, 0))
+        self.assertEqual(code > 34, number > (1, 14, 0), "a new Android version needs a new versionCode, and the reverse")
 
 
 class RelayUpdate(unittest.TestCase):

@@ -83,7 +83,7 @@ def confirm(iq, fs, centre_hz, hit, selected_index=None):
     hit.pop('matched_burst', None)
     chunks, segments, reports = [], [], []
     target = float(hit.get("tuning_hz") or hit["frequency_hz"])
-    cursor = 0
+    cursor, rate = 0, examine.CHANNEL_FS
     regions = intervals(hit, fs, len(iq))
     if selected_index is not None:
         regions = regions[selected_index:selected_index + 1]
@@ -95,8 +95,8 @@ def confirm(iq, fs, centre_hz, hit, selected_index=None):
             continue
         bb, rate = tune(iq[lo:hi], fs, centre_hz, target)
         r = examine.analyse(bb, rate)
-        if HINT and not r["accepted"]:
-            _look_at_interval(r, bb, rate, hit, lo / fs)
+        spans = _own_spans(hit, lo / fs, rate, len(bb)) if HINT and not r["accepted"] else []
+        _look_at_spans(r, bb, rate, spans)
         matched = [b for b in r['phy']['bursts'] if b['accepted']]
         if matched and 'matched_burst' not in hit:
             # The strongest matched envelope, never an unrelated energy burst that happens to be near.
@@ -116,6 +116,8 @@ def confirm(iq, fs, centre_hz, hit, selected_index=None):
         chunks.append(bb)
         segments.append({"offset": cursor, "count": len(bb),
                          "window_start_sample": lo, "window_stop_sample": hi})
+        if spans:
+            segments[-1]["looked_at"] = spans       # so that `replay` can take the same second look
         cursor += len(bb)
     accepted = any(r["accepted"] for r in reports)
     best = max(reports, key=lambda r: (r["accepted"],
@@ -130,7 +132,7 @@ def confirm(iq, fs, centre_hz, hit, selected_index=None):
                               "occ_bw_khz": best["occ_bw_khz"],
                               "spectral_peak_excess_db": best["peak_snr_db"]})
     samples = np.concatenate(chunks).astype(np.complex64) if chunks else np.empty(0, np.complex64)
-    return samples, {"format": "complex64_le", "sample_rate_hz": examine.CHANNEL_FS,
+    return samples, {"format": "complex64_le", "sample_rate_hz": rate,
                      "tuning_hz": target, "segments": segments,
                      "original_sample_rate_hz": fs, "centre_hz": centre_hz}
 
@@ -138,17 +140,25 @@ def confirm(iq, fs, centre_hz, hit, selected_index=None):
 HINT = True
 
 
-def _look_at_interval(report, bb, rate, hit, began_s):
-    """The candidate's own interval, as the power grid saw it, when the envelopes found in `bb` gave no match."""
+def _own_spans(hit, began_s, rate, size):
+    """[start, stop] in the narrowband samples of the candidate's own intervals, as the power grid saw them."""
+    spans = []
     for a, b in burst_pairs(hit):
         start, stop = int((a - began_s) * rate), int((b - began_s) * rate)
-        if start >= 0 and stop <= len(bb) and abs(a - began_s - PAD_S) < 1e-3 and 0.004 <= b - a <= 0.016:
-            e = phy.inspect_burst(bb, rate, start, stop)
-            if e["accepted"]:
-                e["second_look"] = True
-                report["phy"]["bursts"].append(e)
-                report["phy"].update(accepted=True, matched_bursts=1)
-                report["accepted"] = True
+        if start >= 0 and stop <= size and abs(a - began_s - PAD_S) < 1e-3 and 0.004 <= b - a <= 0.016:
+            spans.append([start, stop])
+    return spans
+
+
+def _look_at_spans(report, bb, rate, spans):
+    """Those intervals, when the envelopes found in `bb` gave no match."""
+    for start, stop in spans:
+        e = phy.inspect_burst(bb, rate, start, stop)
+        if e["accepted"]:
+            e["second_look"] = True
+            report["phy"]["bursts"].append(e)
+            report["phy"].update(accepted=True, matched_bursts=1)
+            report["accepted"] = True
 
 
 def _power(bb, burst):
@@ -156,9 +166,15 @@ def _power(bb, burst):
 
 
 def replay(samples, metadata):
-    """Re-evaluate each saved segment separately (no artificial join edges)."""
-    decisions = []
+    """Re-evaluate each saved segment separately (no artificial join edges), with the same second look as live.
+
+    Recordings from before 1.13.2 don't say where that look was, so a match that needed it isn't found again there.
+    """
+    decisions, rate = [], metadata["sample_rate_hz"]
     for segment in metadata["segments"]:
         lo, n = segment["offset"], segment["count"]
-        decisions.append(examine.analyse(samples[lo:lo + n], metadata["sample_rate_hz"])["accepted"])
+        r = examine.analyse(samples[lo:lo + n], rate)
+        if not r["accepted"]:
+            _look_at_spans(r, samples[lo:lo + n], rate, segment.get("looked_at") or [])
+        decisions.append(r["accepted"])
     return any(decisions)

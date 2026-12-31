@@ -2,11 +2,56 @@
 
 What changed, why, and what was tried and left out. Newest first. Figures come from our own car, receiver and drives; yours will differ.
 
-## Unreleased
+## 1.13.2: a clear signal next to a click of interference (31 December 2026)
+
+**Clear bursts hidden by something stronger in the same quarter second can be found.** The detector measures how wide a channel's
+signal is over the busiest tenth of each window, and leaves out what is too narrow to be TETRA. A click of interference,
+stronger than a radio's burst, could be that tenth: the channel read as narrow, and a clear burst elsewhere in the same
+quarter second went out with it. Such a burst is now measured by itself and gets a look: at most two per window, after the
+ordinary bursts outside shared interference, and only a recognised training word makes it a match. On 118 recordings of our
+drives that gave four more matches (392 instead of 388), and on 2,042 moments of heavy interference three more (147 instead
+of 144). None was lost, also with the checking time cut short, and recordings played backwards gave nothing extra.
+
+**Idle radios can be found in busy moments too.** Their pulses were looked for in the time the checks left of a window, and a
+busy one has none left: most of its pulses were missed. The search now runs beside the checks, on the processor core that
+was waiting for them. On a Raspberry Pi 5, in 76 runs of the busiest moments of our drives, it found 164 pulses where
+17 were found before, with the same matches in the same time. An RTL-SDR pair and the Raspberry Pi 4 mode keep the old order.
+
+**A saved recording now gives the same recognition as the live detector** (new recordings, same version). When a burst's edges are unclear, the detector also
+looks at the place where it first saw the energy. The recording didn't keep that place, so examining it again could miss a
+match that was made live. Alerts were never affected. Older recordings still lack it.
+
+**An Airspy in firmware-update mode gets its own advice.** The setup check said "no Airspy on USB" and to plug it in
+again, which can't help when the Mini's small internal switch has moved. It now says so when it sees a chip in that mode,
+with an "if": other boards use the same USB number. Reported by Joostie155 (issue 5).
+
+**The recovery self-test leaves a connected Airspy alone.** `python3 p0/recover.py --selftest` reset a real one on Linux,
+also one that was receiving. Nothing in Slot17 ran it by itself.
+
+**A hotspot name is counted in bytes.** Wi-Fi allows 32, and an accented letter takes two. A longer name was saved and
+could never connect; the setup now refuses it and says why. It also takes only passwords of 8 to 63 plain
+letters, digits and signs.
+
+## Android app 1.14.1: Bluetooth set-up on Android 8 to 12L (28 December 2026)
+
+Build 35.
 
 **Android: "Set up" for Bluetooth crashed on Android 8 to 12L.** Those versions want the screen itself where the app gave
 them the application. Found and fixed by desmondwright72-source (pull request 2). Setting up now also ends by itself when
 no Pi is found, says what to check, and opens Android's list once when the server repeats its answer.
+
+## 1.13.1: idle radios with one busy channel, and small losses that are no fault (28 December 2026)
+
+**Idle radios also show where you mostly hear one channel.** The search for them needs the receiver's exact frequency, and
+the detector learned that only from strong bursts on three channels. A user at a fixed place heard 85 a day on one
+channel and 4 on others, so no idle radio ever showed. Now 10 bursts will do, on any number of channels, from three or
+more separate five-minute stretches with at least two each, when those stretches and the channels in them agree to 200 Hz. That figure is used for idle radios only, in that session only: a
+first version saved it, and a rush of wrong bursts could then have set the next start's frequency.
+
+**One small loss is no longer "Detector degraded".** 0.07 seconds lost in seven hours showed as degraded for ten minutes.
+Lost samples are now a fault from one second within ten minutes, or at three moments in that time, and it ends after two
+quiet minutes, later when it keeps coming back. A gap whose size the receiver cannot tell is still a fault at once. Smaller losses stay in the counters, the
+setup check and the session's summary.
 
 ## 1.13.0: weak idle radios on the screen, sounds that were lost, and "degraded" that means now (26 December 2026)
 

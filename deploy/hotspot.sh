@@ -7,6 +7,7 @@
 # running programs. It goes into a NetworkManager file only root can read. Saving it again replaces it.
 # Exit codes: 0 saved, 2 a name or password that can't be used, 3 no NetworkManager on this system.
 set -euo pipefail
+export LC_ALL=C      # count bytes, as Wi-Fi does: an accented letter is two, an emoji four
 NAME="${1:-}"
 DIR="${SLOT17_NM_DIR:-/etc/NetworkManager/system-connections}"   # tests point this elsewhere
 PW="$(cat)"
@@ -15,9 +16,10 @@ PW="$(cat)"
 case "$NAME" in
     *$'\n'*|*';'*|*'\'*|' '*|*' ') echo "the hotspot name has characters this can't save safely; add it with nmtui instead" >&2; exit 2 ;;
 esac
-[ "${#NAME}" -le 32 ] || { echo "a Wi-Fi name has at most 32 characters" >&2; exit 2; }
-[ "${#PW}" -ge 8 ] && [ "${#PW}" -le 63 ] || { echo "a Wi-Fi password has 8 to 63 characters" >&2; exit 2; }
+[ "${#NAME}" -le 32 ] || { echo "a Wi-Fi name has at most 32 bytes: 32 plain letters, fewer with accents or emoji" >&2; exit 2; }
 case "$PW" in *$'\n'*) echo "the password can't contain a line break" >&2; exit 2 ;; esac
+case "$PW" in *[!\ -~]*) echo "a Wi-Fi password has plain letters, digits and signs only, no accents or emoji" >&2; exit 2 ;; esac
+[ "${#PW}" -ge 8 ] && [ "${#PW}" -le 63 ] || { echo "a Wi-Fi password has 8 to 63 characters" >&2; exit 2; }
 if [ -z "${SLOT17_NM_DIR:-}" ] && ! command -v nmcli >/dev/null; then
     echo "NetworkManager isn't installed here; add the hotspot with this system's own Wi-Fi settings" >&2
     exit 3

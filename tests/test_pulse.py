@@ -1,8 +1,11 @@
 """Idle radios' pulses, the receiver's own clock line, and bursts the threshold alone misses."""
 from pathlib import Path
 import sys
+import threading
+import time
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -14,6 +17,7 @@ import phy           # noqa: E402
 import pipeline      # noqa: E402
 import pulse         # noqa: E402
 import standby       # noqa: E402
+import watch         # noqa: E402
 
 FS, CENTRE = 6_000_000, 382.5e6
 
@@ -189,12 +193,12 @@ class PulseTests(unittest.TestCase):
         self.assertIsNone(pipeline.known_residual_hz(SimpleNamespace()))
         self.assertIsNone(pipeline.known_residual_hz(SimpleNamespace(correction_source="none")))
         self.assertEqual(pipeline.known_residual_hz(SimpleNamespace(correction_source="learned")), 0.0)
-        learner = SimpleNamespace(estimate=lambda: {"residual_hz": -420.0})
+        learner = SimpleNamespace(estimate=lambda: {"residual_hz": -420.0}, hint=lambda: None)
         self.assertEqual(pipeline.known_residual_hz(SimpleNamespace(autocal=learner)), -420.0)
 
     def test_a_hand_measured_correction_counts_only_once_the_matches_agree(self):
         """A user, December 2026: a hand value 2.2 kHz out refused every match on 1.10.0 and the learner never saw one."""
-        nothing_yet = SimpleNamespace(estimate=lambda: None)
+        nothing_yet = SimpleNamespace(estimate=lambda: None, hint=lambda: None)
         ctx = SimpleNamespace(correction_source="hand", autocal=nothing_yet)
         self.assertIsNone(pipeline.known_residual_hz(ctx))
         self.assertEqual(pipeline.known_residual_hz(ctx, trust_hand=True), 0.0, "pulses look where it says")
@@ -332,6 +336,107 @@ class StandbyTests(unittest.TestCase):
         ctx, _ = self.window(0.0, [(ch, 0.1, 0.0022, -2250.0, 12.0)])
         _, nothing = self.window(4.0, [], ctx, seed=7)
         self.assertEqual(nothing, [], "nothing sent: nothing followed")
+
+    def test_searched_beside_the_checks_the_pulses_are_the_same(self):
+        """1.13.2: the search runs while the candidates are checked, so a busy window no longer leaves it without
+        time. Pulses found alone and radios followed come out as they did one after the other."""
+        ch = int(grid(noise(0.05)).tetra_ch[100])
+        other = int(grid(noise(0.05)).tetra_ch[60])
+        came = []
+        for ahead in (False, True):
+            ctx, _ = self.window(0.0, [(ch, 0.1, 0.0022, -2250.0, 12.0)])
+            ctx.confirm_workers = 2
+            ctx.correction_source = "learned"
+            iq = noise(0.314, seed=7)
+            add_tone(iq, ch, 0.18, 0.0022, -2250.0, 1.8)
+            add_tone(iq, other, 0.05, 0.0022, -2250.0, 12.0)
+            g, events = grid(iq), []
+            with patch.object(pipeline, "emit", lambda c, e, events=events: events.append(e)), \
+                    patch.object(pipeline, "cores", return_value=4):
+                started = pipeline.pulses_ahead(iq, g, [], ctx, 4.0, time.monotonic() + 30) if ahead else None
+                self.assertEqual(started is not None, ahead)
+                # Found ahead, they are reported although the window's time is over by now.
+                pipeline.find_pulses(iq, g, [], ctx, 0.0, "w4", 4.0, until=time.monotonic() - 1 if ahead else None,
+                                     ahead=started)
+            came.append([(e["tetra_channel"], e["event_id"], e["followed"], e["peak_snr_db"], e["train_pulses"])
+                         for e in events])
+        self.assertEqual({c for c, *_ in came[0]}, {ch, other})
+        self.assertEqual(came[0], came[1])
+
+    def test_a_small_step_of_the_learned_frequency_keeps_what_was_found(self):
+        iq = noise(0.314)
+        ch = int(grid(iq).tetra_ch[60])
+        add_tone(iq, ch, 0.05, 0.0022, -2250.0, 12.0)
+        g = grid(iq)
+        for step, kept in ((20.0, True), (400.0, False)):
+            ctx = SimpleNamespace(stats=SimpleNamespace(capture_start_mono=None), fs=FS, centre=CENTRE / 1e6,
+                                  own_s=(0.0015, 0.2515), t_start=0.0, window_start_utc=0.0, confirm_workers=2,
+                                  correction_source="learned")
+            events = []
+            with patch.object(pipeline, "emit", lambda c, e, events=events: events.append(e)), \
+                    patch.object(pipeline, "cores", return_value=4):
+                ahead = pipeline.pulses_ahead(iq, g, [], ctx, 0.0, time.monotonic() + 30)
+                pipeline.find_pulses(iq, g, [], ctx, step, "w0", 0.0, until=time.monotonic() - 1, ahead=ahead)
+            self.assertEqual(len(events), int(kept), step)
+
+    def test_a_failed_look_ahead_keeps_the_other_pulses(self):
+        ch, other = (int(grid(noise(0.05)).tetra_ch[r]) for r in (100, 60))
+        ctx, _ = self.window(0.0, [(ch, 0.1, 0.0022, -2250.0, 12.0)])
+        ctx.confirm_workers, ctx.correction_source = 2, "learned"
+        iq = noise(0.314, seed=7)
+        add_tone(iq, other, 0.05, 0.0022, -2250.0, 12.0)
+        g, events = grid(iq), []
+        with patch.object(pipeline, "emit", lambda c, e: events.append(e)), \
+                patch.object(pipeline, "cores", return_value=4), \
+                patch.object(pulse, "follow", side_effect=RuntimeError("a bad look")):
+            ahead = pipeline.pulses_ahead(iq, g, [], ctx, 4.0, time.monotonic() + 30)
+            pipeline.find_pulses(iq, g, [], ctx, 0.0, "w4", 4.0, until=time.monotonic() - 1, ahead=ahead)
+        self.assertEqual([e["tetra_channel"] for e in events], [other])
+
+    def test_a_failed_window_leaves_no_search_running(self):
+        """The next window's search has to start at once, not behind the failed window's."""
+        iq = noise(0.314)
+        ended, started = [], threading.Event()
+
+        def bad(*args, **kwargs):
+            started.wait(10)
+            raise RuntimeError("a bad window")
+
+        def slow(*args, **kwargs):
+            started.set()
+            time.sleep(0.15)
+            ended.append(True)
+            return []
+        ctx = watch.Ctx(fs=FS, centre=CENTRE / 1e6, dl=None, threshold_db=6.0, want_samples=len(iq), hop_s=0.25,
+                        overlap_s=0.064, stats=watch.Stats(), events=[], confirm=True, confirm_workers=2, t_start=0.0,
+                        own_s=(0.0015, 0.2515), correction_source="learned", recorder=None, notifier=None)
+        with patch.object(pipeline, "cores", return_value=4), patch.object(pulse, "find", side_effect=slow), \
+                patch.object(pipeline, "evaluate_candidates", side_effect=bad):
+            with self.assertRaisesRegex(RuntimeError, "a bad window"):
+                pipeline.process_window(iq, None, len(iq), len(iq), ctx)
+        self.assertEqual(ended, [True])
+
+    def test_the_search_beside_the_checks_needs_a_core_to_spare(self):
+        iq = noise(0.314)
+        g = grid(iq)
+
+        def starts(workers=3, cores=4, hits=(), source="learned", **more):
+            ctx = SimpleNamespace(stats=SimpleNamespace(), fs=FS, centre=CENTRE / 1e6, own_s=(0.0015, 0.2515),
+                                  confirm_workers=workers, correction_source=source, **more)
+            with patch.object(pipeline, "cores", return_value=cores):
+                got = pipeline.pulses_ahead(iq, g, list(hits), ctx, 0.0, time.monotonic() - 1)
+            if got is not None:
+                got[1].result()
+            return got is not None
+        self.assertTrue(starts())
+        self.assertFalse(starts(workers=1), "one thread after dropped samples: as before")
+        self.assertFalse(starts(workers=4), "every core is checking candidates")
+        self.assertFalse(starts(hits=[{}] * pipeline.WHOLE_BAND_CANDIDATES))
+        self.assertTrue(starts(hits=[{"proposed": True}] * pipeline.WHOLE_BAND_CANDIDATES))
+        self.assertFalse(starts(receiver_kind="rtlsdr2"), "the pair's own threads need the core")
+        self.assertTrue(starts(receiver_kind="airspy"))
+        self.assertFalse(starts(slow=object()), "the Raspberry Pi 4 mode")
+        self.assertFalse(starts(source=None), "the receiver's frequency isn't known")
 
 
 class OwnershipTests(unittest.TestCase):

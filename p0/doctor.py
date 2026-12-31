@@ -58,6 +58,7 @@ BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 SERVER_CONFIG = Path("/opt/slot17-display/config.json")
 KIOSK_UNIT = Path("/etc/systemd/system/slot17-kiosk.service")       # the car computer's own screen
 AIRSPY_USB = "1d50:60a1"
+NXP_DFU_USB = "1fc9:000c"       # the update mode of the NXP chip in an Airspy, but also in others (a HackRF)
 RECEIVER_SETTINGS = HOME / ".config/slot17-receiver.json"
 # kind: the name people see, its USB ID (vendor:product); as in p0/receiver.py.
 RECEIVERS = {"airspy": ("Airspy Mini", AIRSPY_USB), "rsp1b": ("SDRplay RSP1B", "1df7:3050"),
@@ -206,6 +207,13 @@ def receiver_rows(p):
         status, _ = p.run("lsusb", "-d", AIRSPY_USB)
         if status is None:
             return [("Receiver", NOTE, "cannot tell: lsusb is missing (sudo apt install usbutils)")]
+        if status != 0 and any(ids == NXP_DFU_USB for _, (ids, _, _) in usb_devices(p)):
+            # GitHub issue 5, 30 December 2026. The number doesn't prove it is the Airspy, and Airspy publishes no
+            # drawing of the switch, so this names no position.
+            return [("Receiver", PROBLEM, "no Airspy on USB, but a chip in firmware-update mode is. If that is your "
+                                          "Airspy Mini, its small internal switch may have moved: with the computer "
+                                          "off and the Airspy unplugged, put it in the other position. If that "
+                                          "doesn't help, ask Airspy's support")]
         if status != 0:
             return [("Receiver", PROBLEM, "no Airspy on USB. Check the cable; if it was plugged in, unplug it, plug it "
                                           "back in and power the computer off and on")]
@@ -347,7 +355,7 @@ def check_heartbeat(p):
     if not second.get("ready"):
         return [("Detector", NOTE, "running, not ready yet")]
     past = [f"{r.get('fault')} {r.get('total')}" for r in (second.get("past_faults") or []) if isinstance(r, dict)]
-    earlier = f"; earlier this session, not growing now: {', '.join(past)}" if past else ""
+    earlier = f"; earlier this session or too small to matter: {', '.join(past)}" if past else ""
     return [("Detector", OK, f"running, {second.get('windows', '?')} windows analysed{earlier}")]
 
 

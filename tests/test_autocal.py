@@ -98,6 +98,86 @@ class Learning(unittest.TestCase):
         feed(lrn, 4.0, per=3)
         self.assertIsNone(lrn.estimate())          # 18 bursts on 6 channels
 
+    def heard(self, lrn, *moments):
+        """Moments of (start in s, bursts, offset in Hz, channel), a burst a second."""
+        for start, count, hz, ch in moments:
+            for i in range(count):
+                lrn.add(hit(ch, hz + (i % 3 - 1) * 20, burst_mono=1000.0 + start + i))
+        return lrn.hint()
+
+    def test_one_channel_is_enough_to_look_for_idle_radios(self):
+        """A user at a fixed place, 28 December 2026: 85 strong bursts a day on L28, 4 on others, and never a pulse."""
+        lrn = learner()
+        self.assertAlmostEqual(self.heard(lrn, (0, 4, 1564, 28), (300, 3, 1500, 28), (900, 3, 1600, 28)), 1564, delta=15)
+        ctx = type("Ctx", (), {"autocal": lrn, "correction_source": "none"})()
+        self.assertAlmostEqual(pipeline.known_residual_hz(ctx, trust_hand=True), 1564, delta=15)
+        # For the pulses only: it refuses no match, and nothing of it is saved for the next start or an older version.
+        self.assertIsNone(pipeline.known_residual_hz(ctx))
+        self.assertIsNone(lrn.estimate())
+        self.assertIsNone(lrn.save())
+        self.assertAlmostEqual(lrn.status()["learning"]["pulse_hint_hz"], 1564, delta=15)
+
+    def test_the_hint_needs_three_moments_with_enough_bursts(self):
+        for why, moments in (("one call", [(0, 60, 1500, 28)]),
+                             ("two moments", [(0, 10, 1500, 28), (300, 10, 1500, 28)]),
+                             ("a second too soon", [(0, 5, 1500, 28), (299, 1, 1500, 28), (600, 5, 1500, 28)]),
+                             ("nine bursts", [(0, 3, 1500, 28), (300, 3, 1500, 28), (600, 3, 1500, 28)]),
+                             ("lone bursts", [(300 * i, 1, 1500, 28) for i in range(12)]),
+                             ("aircraft: Doppler", [(300 * i, 5, 1500, 195) for i in range(3)])):
+            self.assertIsNone(self.heard(learner(), *moments), why)
+
+    def test_a_rush_of_wrong_bursts_makes_no_hint_and_takes_a_good_one_back(self):
+        """Found in review: two good bursts and eight wrong ones minutes later were enough, and so were forty in a rush."""
+        self.assertIsNone(self.heard(learner(), (0, 1, 0, 104), (300, 1, 0, 104), (600, 8, 2000, 104)))
+        lrn = learner()
+        good = [(300 * i, 5, 0, 104) for i in range(4)]
+        self.assertAlmostEqual(self.heard(lrn, *good), 0, delta=15)
+        self.assertIsNone(self.heard(lrn, (1200, 40, 2000, 104)))
+        self.assertIsNone(self.heard(lrn, (1500, 5, 0, 104), (1800, 5, 0, 104)))
+        self.assertAlmostEqual(self.heard(lrn, (2100, 5, 0, 104)), 0, delta=15)
+
+    def test_a_channel_outvoted_in_every_moment_still_counts(self):
+        """Found in review: four bursts of one channel beside two of another, 2 kHz apart, three times over."""
+        lrn = learner()
+        self.assertIsNone(self.heard(lrn, *[(300 * i + 10 * k, n, hz, ch) for i in range(3)
+                                           for k, (n, hz, ch) in enumerate([(4, 2000, 104), (2, 0, 60)])]))
+        # One stray burst on another channel is no second opinion.
+        lrn = learner()
+        self.assertIsNotNone(self.heard(lrn, (0, 4, 1500, 28), (300, 4, 1500, 28), (310, 1, -500, 60), (600, 4, 1500, 28)))
+
+    def test_more_of_the_same_never_ends_the_hint(self):
+        """Found in review: 6, 2 and 2 bursts gave a hint, and a fourth moment of 2 took it away."""
+        lrn = learner()
+        self.assertIsNotNone(self.heard(lrn, (0, 6, 1500, 28), (300, 2, 1500, 28), (600, 2, 1500, 28)))
+        self.assertIsNotNone(self.heard(lrn, (900, 2, 1500, 28)))
+        lrn = learner()
+        self.assertIsNotNone(self.heard(lrn, *[(100 * i, 1, 1500, 28) for i in range(36)]), "one every 100 s")
+
+    def test_a_moment_that_disagrees_with_itself_is_no_support(self):
+        lrn = learner()
+        for m in range(3):
+            for i in range(6):
+                lrn.add(hit(28, 1000.0 * (i % 2), burst_mono=1000.0 + 300 * m + i))
+        self.assertIsNone(lrn.hint())
+
+    def test_a_third_channel_does_not_stop_the_search(self):
+        lrn = learner()
+        self.heard(lrn, *[(300 * i, 4, 1500, (28, 114)[i % 2]) for i in range(4)])
+        ctx = type("Ctx", (), {"autocal": lrn, "correction_source": "none"})()
+        for i in range(8):
+            lrn.add(hit(60, 1500.0, burst_mono=2300.0 + i))
+            self.assertAlmostEqual(pipeline.known_residual_hz(ctx, trust_hand=True), 1500, delta=20)
+
+    def test_the_hint_against_what_was_known(self):
+        lrn = learner(applied=4.0, source="learned")
+        self.heard(lrn, *[(300 * i, 5, 900, 28) for i in range(3)])
+        ctx = type("Ctx", (), {"autocal": lrn, "correction_source": "learned"})()
+        self.assertEqual(pipeline.known_residual_hz(ctx, trust_hand=True), 0.0, "three channels go before one")
+        ctx.correction_source = "hand"
+        self.assertAlmostEqual(pipeline.known_residual_hz(ctx, trust_hand=True), 900, delta=20)
+        ctx.autocal = learner(source="hand")
+        self.assertEqual(pipeline.known_residual_hz(ctx, trust_hand=True), 0.0)
+
     def test_one_talkative_radio_does_not_decide(self):
         lrn = learner()
         feed(lrn, 4.0)

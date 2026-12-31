@@ -108,6 +108,22 @@ class DoctorTests(unittest.TestCase):
                 self.assertIn(cmd[:2], allowed)
             self.assertNotIn(cmd[0], ("airspy_info", "airspy_rx", "sudo", "reboot", "kill"))
 
+    def test_an_airspy_in_firmware_update_mode(self):
+        def said(*usb):
+            m = Machine()
+            m.answers["lsusb"] = (1, "")
+            for n, ids in enumerate(usb):
+                m.usb(f"3-{n + 1}", ids)
+            rows = doctor.receiver_rows(m)
+            self.assertEqual([r[1] for r in rows], [doctor.PROBLEM])
+            return rows[0][2]
+        self.assertIn("firmware-update mode", said("1d6b:0002", "1fc9:000c"))
+        self.assertIn("If that is your", said("1fc9:000c"), "other devices use that number too")
+        self.assertIn("Check the cable", said("1d6b:0002"))
+        m = Machine()                                  # a working Airspy beside another board in that mode
+        m.usb("3-2", "1fc9:000c")
+        self.assertEqual([r[1] for r in doctor.receiver_rows(m)], [doctor.OK])
+
     def test_no_receiver_is_a_problem(self):
         m = Machine()
         m.answers["lsusb"] = (1, "")
