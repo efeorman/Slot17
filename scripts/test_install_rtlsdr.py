@@ -93,7 +93,7 @@ class InstallRtlsdr(unittest.TestCase):
     def test_a_fresh_install(self):
         code, out, calls = self.run_script(groups="pi adm")
         self.assertEqual(code, 0, out)
-        self.assertIn("sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq librtlsdr0 rtl-sdr", calls)
+        self.assertIn("sudo env DEBIAN_FRONTEND=noninteractive LC_ALL=C apt-get install -y -qq librtlsdr0 rtl-sdr", calls)
         text = self.blacklist.read_text()
         for module in ("dvb_usb_rtl28xxu", "rtl2832", "rtl2832_sdr", "rtl2830"):
             self.assertIn(f"blacklist {module}\n", text)

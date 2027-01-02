@@ -43,7 +43,7 @@ targets:
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en, nl, de, fr, it, es, ca, pt-PT, da, sv, nb, fi, is, et, lv, lt, pl, cs, hu, ro, bg, el, hr, sl, sr-Latn, mk, ru, ar, he, zh-Hant, id]
         CFBundleShortVersionString: "1.16.0"
-        CFBundleVersion: "37"
+        CFBundleVersion: "40"
         NSSupportsLiveActivities: true
         UILaunchScreen:
           UIColorName: LaunchBackground
@@ -89,7 +89,7 @@ targets:
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en, nl, de, fr, it, es, ca, pt-PT, da, sv, nb, fi, is, et, lv, lt, pl, cs, hu, ro, bg, el, hr, sl, sr-Latn, mk, ru, ar, he, zh-Hant, id]
         CFBundleShortVersionString: "1.16.0"
-        CFBundleVersion: "37"
+        CFBundleVersion: "40"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
   Slot17Tests:
