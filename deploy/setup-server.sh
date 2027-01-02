@@ -6,7 +6,7 @@
 #
 # Options:
 #     --yes               accept the default answer to every question
-#     --port PORT         port to listen on (default 5732)
+#     --port PORT         port to listen on (default 5732; an installed server keeps the one it has)
 #     --address ADDRESS   this server's address as the phone sees it (default: detected)
 #
 # It installs into /opt/slot17-display and runs as its own user, slot17, through the
@@ -17,19 +17,25 @@ PROJECT="$(cd "$HERE/.." && pwd)"
 # shellcheck source=deploy/common.sh
 . "$HERE/common.sh"
 
-PORT=5732; ADDRESS=""; SHOW=0
+PORT=""; ADDRESS=""; SHOW=0
 while [ $# -gt 0 ]; do
+    case "$1" in --port|--address) [ $# -ge 2 ] || die "$1 needs a value after it" ;; esac
     case "$1" in
         --yes) YES=1 ;;
         --port) PORT="$2"; shift ;;
         --address) ADDRESS="$2"; shift ;;
         --show) SHOW=1 ;;
-        -h|--help) grep '^#' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) own_help; exit 0 ;;
         *) die "unknown option: $1 (see bash setup.sh server --help)" ;;
     esac
     shift
 done
-case "$PORT" in ''|*[!0-9]*) die "the port must be a number" ;; esac
+case "$PORT" in *[!0-9]*) die "the port must be a number" ;; esac
+[ -z "$PORT" ] || { [ "${#PORT}" -le 5 ] && [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ]; } || die "the port must be a number from 1 to 65535"
+# https:// means a proxy in front of this server: that address as it is. Otherwise the server's own port goes after it.
+SCHEME=http; case "$ADDRESS" in https://*|HTTPS://*) SCHEME=https ;; esac
+ADDRESS="${ADDRESS#*://}"; ADDRESS="${ADDRESS%%[/?]*}"
+[ "$SCHEME" = https ] || [[ "$ADDRESS" = \[* ]] || ADDRESS="${ADDRESS%%:*}"
 TARGET=/opt/slot17-display
 SERVICE=slot17-display.service
 CONFIG="$TARGET/config.json"
@@ -45,13 +51,14 @@ detect_address() {
 }
 
 show() {
-    local address port
+    local address port where
     address="$(detect_address)"
     port="$(sudo python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("port", 5732))' "$CONFIG")"
-    sudo python3 - "$CONFIG" "$address" "$port" <<'EOF'
+    [ "$SCHEME" = https ] && where="$address" || where="$address:$port"
+    sudo python3 - "$CONFIG" "$SCHEME" "$where" <<'EOF'
 import json, sys
 cfg = json.load(open(sys.argv[1]))
-base = f"http://{sys.argv[2]}:{sys.argv[3]}"
+base = f"{sys.argv[2]}://{sys.argv[3]}"
 print(f"""
   1. Your private link, for the phone app and the web page. Treat it like a password:
      anyone with it can see the data, stop the detector and power off the Pi.
@@ -60,24 +67,30 @@ print(f"""
 
   2. For the Pi's setup (bash setup.sh car):
 
-       Server address:      {sys.argv[2]}:{sys.argv[3]}
+       Server address:      {base if sys.argv[2] == 'https' else sys.argv[3]}
        Pi key:    {cfg['pi_token']}
 
-  3. Optional, for a phone shortcut that answers "on" or "off":
+""")
+if sys.argv[2] == "http":
+    print("""  These links are plain HTTP: someone on the same network can read them. On the open internet, put the
+  server behind HTTPS or a VPN.
+""")
+if cfg.get("pi_status_key"):
+    print(f"""  3. Optional, for a phone shortcut that answers "on" or "off":
 
-       {base}/api/pi-on?token={cfg.get('pi_status_key', '(none; set pi_status_key in config.json)')}
+       {base}/api/pi-on?token={cfg['pi_status_key']}
 """)
 EOF
     # The private link as a QR code, so the iPhone camera can take it instead of typing it.
     if command -v qrencode >/dev/null; then
         echo "  The private link as a QR code. The iPhone camera opens it as the web page. For the app,"
-        echo "  touch and hold the link the camera shows, copy it, and paste it in Settings, Connection:"
+        echo "  touch and hold the link the camera shows, copy it, and paste it under Use a private link (later: Pi > Connection):"
         echo
-        sudo python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); print("http://%s:%s/?key=%s" % (sys.argv[2], sys.argv[3], c["viewer_key"]))' \
-            "$CONFIG" "$address" "$port" | qrencode -t ANSIUTF8 -m 2
+        sudo python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); print("%s://%s/?key=%s" % (sys.argv[2], sys.argv[3], c["viewer_key"]))' \
+            "$CONFIG" "$SCHEME" "$where" | qrencode -t ANSIUTF8 -m 2
         echo "  Anyone who can see this code can use the link: don't share screenshots of it."
     fi
-    echo "  Show this again with: bash setup.sh server --show"
+    echo "  Show this again with: bash setup.sh server --show${ADDRESS:+ --address $([ "$SCHEME" = https ] && echo https://)$ADDRESS}"
 }
 
 need_debian
@@ -88,6 +101,15 @@ if [ "$SHOW" = 1 ]; then
     show
     exit 0
 fi
+
+# The port is in the settings with the keys, and an update keeps those: another --port was opened in the firewall and
+# checked, while the server went on listening on its own (found in review, 1 January 2027).
+if sudo test -f "$CONFIG"; then
+    has="$(sudo python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("port", 5732))' "$CONFIG")"
+    [ -z "$PORT" ] || [ "$PORT" = "$has" ] || note "this server already uses port $has and keeps it. To change it: set \"port\" in $CONFIG, and the address in the Pi and the app."
+    PORT="$has"
+fi
+PORT="${PORT:-5732}"
 
 cat <<EOF
 

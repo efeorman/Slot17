@@ -1,0 +1,2 @@
+"NSBluetoothAlwaysUsageDescription" = "A Slot17 Bluetooth-on kapja a jeladatokat közvetlenül az autóban lévő Pi-től, internet nélkül is.";
+"NSLocationWhenInUseUsageDescription" = "A Slot17 menti, hol volt riasztáskor vagy feljegyzéskor, hogy visszanézhesse az utat. Ez soha nem befolyásolja, mikor szólal meg a hang.";

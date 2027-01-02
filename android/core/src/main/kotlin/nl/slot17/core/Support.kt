@@ -35,11 +35,11 @@ object SupportWords {
         else -> "${(bytes + 999) / 1000} KB"
     }
 
-    /** What the car computer is doing with a package, or null when nothing is on its way. */
+    /** What the Pi is doing with a package, or null when nothing is on its way. */
     fun progress(p: SupportProgress?): String? {
         val verb = if (p?.to == "team") "Sending to the Slot17 team" else "Uploading"
         return when (p?.state) {
-            "building" -> "The car computer is making the package…"
+            "building" -> "The Pi is making the package…"
             "uploading" -> {
                 val total = p.total ?: 0
                 if (total > 0) "$verb ${size(p.sent ?: 0)} of ${size(total)}…" else "$verb…"
@@ -51,7 +51,7 @@ object SupportWords {
 
     /** A package sent straight to the team, for its row: how far it has come. */
     fun ticket(t: TeamTicket, zone: ZoneId = ZoneId.systemDefault()): String = when (t.state) {
-        "reserved" -> "Waiting for the car computer to send it"
+        "reserved" -> "Waiting for the Pi to send it"
         "uploading" -> {
             val total = t.total ?: 0
             if (total > 0) "Arriving: ${size(t.size)} of ${size(total)} (${(t.size.toDouble() / total * 100).toInt()} %)" else "Arriving…"
@@ -65,7 +65,7 @@ object SupportWords {
             }
             "With the Slot17 team, ${size(t.size)}" + (until?.let { ". Deleted on $it" } ?: "")
         }
-        else -> "Did not arrive: ${t.problem ?: "the car computer could not send it"}"
+        else -> "Did not arrive: ${t.problem ?: "the Pi could not send it"}"
     }
 
     /** A window in minutes after the drive's start, from two fields; null for the whole drive, or why not. */

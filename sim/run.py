@@ -99,6 +99,7 @@ def child_environment(out, library, boot):
     tmp.mkdir()
     settings = config / "slot17-receiver.json"
     dump(settings, {"kind": "airspy"})
+    dump(config / "slot17-recording.json", {"recording": True})     # the scorer needs the refused candidate too
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(
         ("SLOT17_", "PUSHOVER_", "PYTHON", "NOTIFY_SOCKET", "WATCHDOG_", "XDG_"))}
     env.update(HOME=str(home), USERPROFILE=str(home), TMPDIR=str(tmp), TMP=str(tmp), TEMP=str(tmp),
@@ -271,7 +272,7 @@ def drive(scene, seed, pace, out):
     dump(out / "control.json", {"stall_after_samples": scene["stall_after_samples"], "pace": pace})
     cmd = [sys.executable, "-B", str(source / "supervise.py"), "--no-restart", "--no-notify",
            "--heartbeat", str(out / "heartbeat.json"), "--log", str(out / "supervise.log"),
-           "--", "--band", "uplink", "--sensitivity", "highway", "--save-power", "--no-notify"]
+           "--", "--band", "uplink", "--sensitivity", "highway", "--no-notify"]
     report = dict(schema=1, scene=scene, seed=seed, labels=labels, pace=pace, boot=boot, command=cmd,
                   iq_sha256=digest(out / "scene.iq"), library_sha256=digest(private_lib), platform=sys.platform,
                   events=[], ledger=[], heartbeats=[], notify=[], observation_errors=[], summary={},

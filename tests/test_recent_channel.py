@@ -66,7 +66,7 @@ class Order(unittest.TestCase):
     def order(self, hits, t_abs_s, last_match):
         seen = {}
 
-        def capture(iq, hits, ctx, deadline, window, on_final=None):
+        def capture(iq, hits, ctx, deadline, window, on_final=None, **_more):
             seen["order"] = [h["tetra_channel"] for h in hits]
             return {}
         ctx = watch.Ctx(stats=watch.Stats(), fs=1000, centre=382.5, dl=None, threshold_db=6,
@@ -75,7 +75,7 @@ class Order(unittest.TestCase):
         ctx.last_match_s = dict(last_match)
         p = np.ones((len(hits), 100), np.float32)
         ch = channelize.Channelised(p, np.arange(len(hits)) * 25e3 + 380e6, np.arange(len(hits)), .001, 382.5e6, 1000)
-        with patch.object(pipeline, "channelise", return_value=ch), \
+        with patch.object(pipeline.slowmode, "channelise", return_value=ch), \
              patch.object(pipeline, "detect", return_value=[dict(h) for h in hits]), \
              patch.object(pipeline, "evaluate_candidates", capture):
             pipeline.process_window(np.ones(250, np.complex64), None, 250, 250, ctx, t_abs_s=t_abs_s)

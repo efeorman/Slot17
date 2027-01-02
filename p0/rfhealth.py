@@ -28,7 +28,7 @@ class Monitor:
         # samples, explicitly labelled. These diagnostics never select candidates.
         step = max(1, int(np.ceil(power.shape[1] / MAX_FRAMES)))
         sampled = power[:, ::step]
-        floor = np.percentile(sampled, 25, axis=1)
+        floor = ch.noise_floor() if step == 1 and hasattr(ch, 'noise_floor') else np.percentile(sampled, 25, axis=1)
         peak = power.max(axis=1)
         db = lambda a: 10 * np.log10(np.maximum(a, 1e-30))
         floor_db, peak_db = db(floor), db(peak)

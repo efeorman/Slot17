@@ -3,7 +3,8 @@
 Besides the display server, the Pi can send alerts and the detector's state straight to the iPhone and
 Android apps over Bluetooth Low Energy. It is faster, and it keeps working where there is no internet. From 1.6.0
 it carries everything the server carries: the whole state, the app's controls and the Pi log (see "Everything over
-Bluetooth" below). The server stays for the link key, switching Bluetooth on, updates and more than one viewer.
+Bluetooth" below). A server adds switching Bluetooth on from afar, the web page and more than one viewer; the key comes
+through it or from a pairing code.
 
 ## Why, in numbers
 
@@ -47,8 +48,8 @@ Phones came next: the operator's iPhone with 1.4.0 and 1.5.0, which found the pa
 | | `display/display_publisher.py` | `BluetoothLink` runs that process while Bluetooth is on and feeds it; `run_bluetooth` carries out the app's switch, rename and pairing request |
 | Server | `display/server.py` | Lets the `bluetooth` operation through and keeps the Pi's `bluetooth` block, both checked field by field |
 | Both apps | `Bluetooth.swift`, `Bluetooth.kt` (core) | The same decoder, replay check, feed and route figures, tested against `shared/parity/ble-frames.json` |
-| iPhone | `BluetoothLink.swift`, `BluetoothRoute.swift`, `BluetoothCard.swift` | AccessorySetupKit and Core Bluetooth; the route; the Settings card |
-| Android | `BluetoothLink.kt`, `BluetoothRoute.kt`, `SettingsScreen.kt` | Companion device pairing and GATT; the route; the Settings card |
+| iPhone | `BluetoothLink.swift`, `BluetoothRoute.swift`, `PiPages.swift` | AccessorySetupKit and Core Bluetooth; the route; the Settings card |
+| Android | `BluetoothLink.kt`, `BluetoothRoute.kt`, `ConnectPages.kt` | Companion device pairing and GATT; the route; the Settings card |
 
 **The link's own process.** The publisher starts `bluetooth_link.py serve` as a child, because:
 - signed updates bring `p0/` and the publisher, so no service file has to change;
@@ -162,10 +163,10 @@ So a recording of the link, replayed later, cannot raise an alert.
 
 | Where | How |
 |---|---|
-| Setup | `bash ~/Slot17/setup.sh car` asks "Send alerts over Bluetooth too?", yes by default, and for the name (Enter keeps `Slot17`). `--bluetooth`, `--no-bluetooth` and `--bluetooth-name NAME` skip the questions. Skipped where there is no adapter. Without a display server it asks for the app's pairing code, or makes one (1.8.0) |
+| Setup | `bash ~/Slot17/setup.sh car` asks "Use Bluetooth to the app?", yes by default, and for the name (Enter keeps `Slot17`). `--bluetooth`, `--no-bluetooth`, `--bluetooth-name NAME` and `--bluetooth-code CODE` answer them beforehand. Skipped where there is no adapter. Without a display server it asks for the app's pairing code, or makes one (1.8.0) |
 | Ready-made image | `bluetooth=yes` or `no`, and `bluetooth_name=`, in `slot17.txt` |
-| App, the Pi | Settings, Bluetooth to the car computer: the switch and Rename. With this phone connected, off and Rename go over Bluetooth at once; otherwise, and for on, through the server like the Pushover switch, where a change made while the car is off waits up to a day |
-| App, this phone | Set up (the key through the server, then the system's chooser), Use Bluetooth on this phone, Remove; without a server (1.8.0), Make a pairing code or type one in, then Set up |
+| App, the Pi | Pi, Connection, Bluetooth: **Bluetooth on the Pi** and **Rename**. With this phone connected, off and Rename go over Bluetooth at once; otherwise, and for on, through the server like the Pushover switch, where a change made while the car is off waits up to a day |
+| App, this phone | The same page: **Pair with Bluetooth** (the key through the server or from a pairing code, typed in or made on this phone, then the system's chooser), **Use Bluetooth on this phone**, **Remove this Pi from the phone** |
 | By hand | `python3 -B ~/Slot17/p0/bluetooth_config.py --show`, `--on [--name N]`, `--off`, `--new-key` (every phone sets up again; the link takes it when the publisher restarts); `python3 -B p0/bluetooth_link.py adapter [--name N]` |
 | Doctor | A Bluetooth line: off (a note), on with a working adapter, or what is missing |
 
@@ -173,7 +174,7 @@ So a recording of the link, replayed later, cannot raise an alert.
 - **From the Pi:** on or off, waiting for a phone or connected, frames and matches sent, the MTU, and
   the last error.
 - **From the phone:** connected or not, and the last frame so many seconds ago.
-- **Which route was faster:** matches first over Bluetooth and first over the server, how far Bluetooth was
+- **Which route was faster** (Pi, Connection, Network details): matches first over Bluetooth and first over the server, how far Bluetooth was
   ahead (median), and matches that came only over Bluetooth.
 
 ## The platforms
@@ -185,7 +186,7 @@ So a recording of the link, replayed later, cannot raise an alert.
 - **Background:** `bluetooth-central` in `UIBackgroundModes`. AccessorySetupKit is weak-linked, so iOS 16 and
   17 still start the app.
 - **Limits:** iOS starts sound only from an opened app. So after iOS ended the app, it reconnects, but beeps
-  again only once it is opened. Bluetooth switched off in Settings, or a force quit, stop it.
+  again only once it is opened. Bluetooth switched off in the app, or a force quit, stop it.
 
 **Android:**
 - **Set-up:** the companion device chooser with the service UUID (Location must be on while it looks). Android 12
@@ -197,7 +198,7 @@ So a recording of the link, replayed later, cannot raise an alert.
 
 ## Not in this version
 
-- Support packages are made on the Pi and go to the server; over Bluetooth only the request goes.
+- Support packages are made on the Pi and go to the server, or straight to the team (1.12.0); over Bluetooth only the request goes.
 - The web page: Safari has no Web Bluetooth.
 
 ## Everything over Bluetooth (1.6.0)
@@ -225,7 +226,7 @@ So a recording of the link, replayed later, cannot raise an alert.
 - **Its own rhythm:** a push that hangs on a server that does not answer cannot hold it up.
 
 **Operations (control action 3).**
-- **What goes:** sightings and recording requests, stop, power off, the Pushover switch, the setup check, the Pi
+- **What goes:** sightings and recording requests, stop, power off, the Pushover and recording switches, the setup check, the Pi
   log and support packages. Each is the same JSON the app sends the server, in control frames: message, index, count,
   then up to 154 bytes of plain JSON.
 - **Replays:** every piece names the boot and the counter of the newest frame, and must be from this boot and within
@@ -239,7 +240,7 @@ So a recording of the link, replayed later, cannot raise an alert.
 
 **Files (kind 6).**
 - **What:** the Pi log asked for over Bluetooth (`"to": "phone"`) comes straight to the phone, packed:
-  `{"v": 1, "op", "kind": "pi-log", "text"}`. The app keeps the newest ten and shows them under Logs, On server.
+  `{"v": 1, "op", "kind": "pi-log", "text"}`. The app keeps the newest ten and shows them under Pi, Logs, The Pi.
 - **Pace:** the link sends 4 pieces every 50 ms, about 14 KB/s, each signed as it goes. A match never waits behind a
   file, and a status sent in between cannot make the next piece look like a replay.
 
@@ -292,7 +293,7 @@ showed it: a PC exposes none of these services.
 **The fix.** Slot17 needs BlueZ only as a server, so `setup.sh car` writes `Client = false` under `[GATT]` in
 `/etc/bluetooth/main.conf` (`p0/bluetooth_config.py --gatt-client-off`, with a dated copy of the old file) and
 restarts Bluetooth. Signed updates cannot change system files, so a Pi that updates itself needs the
-setup once more: the doctor says so, and the app's Bluetooth card shows it (`phones_pair` in the state). After
+setup once more: the doctor says so, and the app's Bluetooth page shows it (`phones_pair` in the state). After
 that, forget the Pi once in the phone's Bluetooth settings.
 
 **The apps, too.** The iPhone app opens the picker only when the app is on screen (it waits for it, instead of

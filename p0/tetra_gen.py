@@ -293,5 +293,15 @@ def main():
     ap.print_help()
 
 
+
+def add_shifted(iq, tx, offset_hz, fs, scale, piece=1 << 16):
+    """iq += tx, moved by `offset_hz` and times `scale`; a piece at a time, so a test's band of seconds doesn't need its
+    own size several times over in memory. The same numbers bit for bit as in one go. `tx` is used up."""
+    for a in range(0, len(tx), piece):
+        part = tx[a:a + piece]
+        part *= np.exp(2j * np.pi * offset_hz * np.arange(a, a + len(part)) / fs).astype(np.complex64)
+        iq[a:a + piece] += part * scale
+
+
 if __name__ == "__main__":
     main()

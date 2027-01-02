@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/i18n.py. -->
+<resources>
+    <string name="widget_label">Það sem ég sá</string>
+    <string name="widget_description">Skráðu það sem þú sást með einum smelli, án þess að opna forritið.</string>
+    <string name="saw_police">Sá lögreglu</string>
+    <string name="saw_nothing">Sá ekkert</string>
+    <string name="tile_police">Slot17: Sá lögreglu</string>
+    <string name="tile_nothing">Slot17: Sá ekkert</string>
+</resources>

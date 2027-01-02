@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/i18n.py. -->
+<resources>
+    <string name="widget_label">Amit láttam</string>
+    <string name="widget_description">Jegyezze fel egy koppintással, amit látott, az alkalmazás megnyitása nélkül.</string>
+    <string name="saw_police">Rendőrt láttam</string>
+    <string name="saw_nothing">Semmit sem láttam</string>
+    <string name="tile_police">Slot17: Rendőrt láttam</string>
+    <string name="tile_nothing">Slot17: Semmit sem láttam</string>
+</resources>

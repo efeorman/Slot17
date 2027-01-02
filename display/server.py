@@ -117,7 +117,7 @@ class AppConfig:
 # its moment must never fire at the start of some later drive; a sighting stays
 # useful, and the phone keeps its own copy until it hears the Pi saved it.
 # A Pushover switch made while the car is off waits for the next drive, like a sighting.
-OP_TTL_S = {"poweroff": 30.0, "logs": 120.0, "mark": 86400.0, "notify": 86400.0, "doctor": 120.0,
+OP_TTL_S = {"poweroff": 30.0, "logs": 120.0, "mark": 86400.0, "notify": 86400.0, "recording": 86400.0, "doctor": 120.0,
             "bluetooth": 86400.0, "support": 600.0}
 STOP_TTL_S = 60.0
 OP_RESEND_S = 30.0          # a sighting the Pi took but never answered is offered again
@@ -257,6 +257,23 @@ class Store:
         except ValueError:
             pass                                         # a full queue of the phone's requests comes first
 
+    def _due(self, op, now):
+        return op["kind"] in self.features and (op["state"] == "pending" or (
+            op["kind"] == "mark" and op["state"] == "sent" and now - op["sent"] > OP_RESEND_S))
+
+    def for_the_pi_waits(self):
+        """Whether the operator asked something the Pi has not collected. Collects nothing."""
+        with self.cond:
+            now = time.monotonic()
+            self._expire_stop(now)
+            self._expire_ops(now)
+            return self.command_state == "pending" or any(self._due(op, now) for op in self.ops.values())
+
+    def took(self, seq):
+        """Whether the push the store holds is this one (also when it came twice)."""
+        with self.cond:
+            return self.source_seq == seq
+
     def take_ops(self):
         with self.cond:
             now = time.monotonic()
@@ -265,9 +282,7 @@ class Store:
             for op in self.ops.values():
                 if len(out) >= MAX_OP_BATCH:
                     break
-                due = op["state"] == "pending" or (op["kind"] == "mark" and op["state"] == "sent"
-                                                   and now - op["sent"] > OP_RESEND_S)
-                if due and op["kind"] in self.features:
+                if self._due(op, now):
                     op["state"], op["sent"] = "sent", now
                     out.append(dict({k: v for k, v in op["payload"].items() if k != "auto"}, id=op["id"], kind=op["kind"],
                                     age_s=round(now - op["created"] + op["payload"].get("age_s", 0.0), 3)))
@@ -363,7 +378,9 @@ class Store:
             # The publisher aged its snapshot AFTER receiving this challenge.
             # Counting the whole challenge round trip safely includes upload
             # transit (and overcounts the challenge's return leg).
-            upper = now - ticket[1] + AGE_MARGIN_S
+            # A ticket that came with the previous push's answer was held on the Pi for a while before this
+            # snapshot was made; that time is no part of the snapshot's age.
+            upper = max(0.0, now - ticket[1] - state.pop("held_s", 0.0)) + AGE_MARGIN_S
             state["snapshot_age_s"] += upper
             for row in state["channels"] + state["matches"]:
                 row["age_s"] += upper
@@ -533,8 +550,10 @@ def clean_state(p):
            "seq": _int(p.get("seq"), 0, 10**12), "session": _opt(_str, p.get("session"), 80),
            "detector": det, "channels": out_ch, "matches": out_m}
     # Optional, so an older publisher keeps working unchanged.
+    if "held_s" in p:
+        out["held_s"] = _num(p["held_s"], 0, TICKET_TTL_S, 6)
     if "features" in p:
-        if not isinstance(p["features"], list) or len(p["features"]) > 8:
+        if not isinstance(p["features"], list) or len(p["features"]) > 32:
             raise ValueError
         out["features"] = [_str(f, 20) for f in p["features"]]
     if "acks" in p:
@@ -563,6 +582,10 @@ def clean_state(p):
         out["software"] = p["software"]
     if isinstance(p.get("notify"), dict) and isinstance(p["notify"].get("pushover"), bool):
         out["notify"] = {"pushover": p["notify"]["pushover"], "configured": p["notify"].get("configured") is True}
+    if isinstance(p.get("recording"), dict) and isinstance(p["recording"].get("on"), bool):
+        # Its switch comes as a field of its own, because servers until 1.13.4 take no more than eight features.
+        out["recording"] = {"on": p["recording"]["on"]}
+        out["features"] = [f for f in out.get("features", []) if f != "recording"] + ["recording"]
     if "bluetooth" in p:
         try:
             out["bluetooth"] = clean_bluetooth(p["bluetooth"])
@@ -741,6 +764,10 @@ def clean_op(wanted):
         if not isinstance(wanted.get("pushover"), bool):
             raise ValueError
         payload = {"pushover": wanted["pushover"]}
+    elif wanted["kind"] == "recording":
+        if not isinstance(wanted.get("on"), bool):
+            raise ValueError
+        payload = {"on": wanted["on"]}
     elif wanted["kind"] == "support":
         choice = wanted.get("choice")
         if choice not in ("quick", "drive", "everything"):
@@ -1255,6 +1282,22 @@ def make_handler(cfg, store, page_bytes, streams=None, log_dir=None, config_path
                 except OSError:
                     pass
 
+        def for_the_pi(self, source):
+            """A ticket for the Pi's next push, with what the operator asked of it, as JSON.
+
+            The Pi has no inbound path, so an operator command can only travel on a request the Pi itself
+            makes: this one, the clock request. The answer to a push only says that something waits: the Pi may
+            have moved on to another connection by then, and what an answer nobody reads had taken along was lost."""
+            body = {"ticket": store.ticket(source)}
+            if self.headers.get("X-Display-Commands") != "none":
+                pending = store.take_command()
+                if pending:
+                    body["command"] = pending
+                ops = store.take_ops()
+                if ops:
+                    body["ops"] = ops
+            return json.dumps(body)
+
         def do_GET(self):
             url = urlsplit(self.path)
             if url.path == "/api/clock":
@@ -1265,22 +1308,9 @@ def make_handler(cfg, store, page_bytes, streams=None, log_dir=None, config_path
                 if not source or len(source) > 64:
                     return self.send(400, '{"error":"invalid source"}')
                 try:
-                    ticket = store.ticket(source)
+                    return self.send(200, self.for_the_pi(source))
                 except ValueError:
                     return self.send(409, '{"error":"publisher superseded or ticket capacity"}')
-                # The Pi has no inbound path, so an operator command can only
-                # travel on a request the Pi itself makes. It already makes this
-                # one before every push, which is why the stop rides here rather
-                # than needing a port opened towards the car.
-                body = {"ticket": ticket}
-                if self.headers.get("X-Display-Commands") != "none":
-                    pending = store.take_command()
-                    if pending:
-                        body["command"] = pending
-                    ops = store.take_ops()
-                    if ops:
-                        body["ops"] = ops
-                return self.send(200, json.dumps(body))
             if url.path == "/healthz":
                 return self.send(200, "ok\n", "text/plain")
             if url.path in ("/api/release", "/api/release/bundle"):
@@ -1568,6 +1598,16 @@ def make_handler(cfg, store, page_bytes, streams=None, log_dir=None, config_path
                 store.put(state)
             except ValueError:
                 return self.send(409, '{"error":"expired or superseded upload"}')
+            if self.headers.get("X-Display-Next") == "1":
+                # The next push's ticket rides on this answer, so that push is one trip over 4G and not two.
+                answer = {"accepted": state["seq"]} if store.took(state["seq"]) else {}
+                try:
+                    answer["ticket"] = store.ticket(state["source"])
+                except ValueError:
+                    pass                        # the Pi asks the clock next time
+                if store.for_the_pi_waits():
+                    answer["waiting"] = True
+                return self.send(200, json.dumps(answer))
             return self.send(204, b"")
 
     return Handler

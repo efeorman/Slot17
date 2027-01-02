@@ -71,4 +71,4 @@ These are not in `tests/`. The updater tests a release in a copy that has `p0/` 
   documented wedge say.
 - systemd, the publisher and the updater: the next increments. The supervisor is run by `sim/run.py` (see
   `sim/README.md`).
-- Timing on the Pi. The library builds for aarch64; it hasn't run there yet.
+- Timing on the Pi: see the Pi 5 run in `sim/README.md`.

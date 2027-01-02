@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="panel">#222327</color>
+    <color name="text">#F4F1EA</color>
+    <color name="dim">#C0BCB3</color>
+    <color name="button">#37383D</color>
+    <color name="edge">#494741</color>
+    <color name="police">#A9CBFF</color>
+</resources>

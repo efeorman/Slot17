@@ -13,6 +13,8 @@ struct AlertSettings: Codable, Equatable {
     var volume = 1.0
     var beepStyle = BeepStyle.mix
     var keepScreenOn = true
+    /// The app's own choice, whatever the phone's: dark unless switched to light.
+    var darkMode = true
     var autoSleepMinutes = 30
     // Rules the server's settings file can change without an app update.
     var urgentLevel = 50.0
@@ -125,6 +127,7 @@ extension AlertSettings {
         urgent = try get(.urgent, d.urgent); repeatNeeded = try get(.repeatNeeded, d.repeatNeeded)
         antennaWarning = try get(.antennaWarning, d.antennaWarning); linkLostTone = try get(.linkLostTone, d.linkLostTone)
         volume = try get(.volume, d.volume); beepStyle = try get(.beepStyle, d.beepStyle)
+        darkMode = try get(.darkMode, d.darkMode)
         keepScreenOn = try get(.keepScreenOn, d.keepScreenOn); autoSleepMinutes = try get(.autoSleepMinutes, d.autoSleepMinutes)
         urgentLevel = try get(.urgentLevel, d.urgentLevel); urgentGap = try get(.urgentGap, d.urgentGap)
         anyGap = try get(.anyGap, d.anyGap); channelGap = try get(.channelGap, d.channelGap)
@@ -250,6 +253,8 @@ struct AlertDecision: Equatable {
     let age: Double
     let outcome: Outcome
     var rule: String? = nil
+    /// The number of its sound, for `soundFailed`.
+    var sound: Int? = nil
 }
 
 /// The web page's sound rule, moved here so it can run with the screen locked.
@@ -299,6 +304,7 @@ final class AlertEngine {
 
     /// What the newest sound of each kind changed above, so that one that was not heard can give it back.
     private struct Spent {
+        let sound: Int
         let channel: Int
         let at: Double
         let beep: Double?
@@ -308,17 +314,21 @@ final class AlertEngine {
         let callAny: Double
     }
     private var spent: [SoundKind: Spent] = [:]
+    private var sounds = 0
 
     private func spend(_ kind: SoundKind, _ channel: Int, _ now: Double) {
-        spent[kind] = Spent(channel: channel, at: now, beep: lastBeep[channel], call: lastCall[channel],
+        sounds += 1
+        spent[kind] = Spent(sound: sounds, channel: channel, at: now, beep: lastBeep[channel], call: lastCall[channel],
                             any: lastAny, urgent: lastUrgent, callAny: lastCallAny)
     }
 
     /// The newest sound of this kind started and was never heard: its pauses end, so the next match can sound.
     /// A sound refused at once never used them up; one that failed a moment later did until 1.12.0, which kept
-    /// the channel silent for another 30 s.
-    func soundFailed(_ kind: SoundKind) {
-        guard let s = spent.removeValue(forKey: kind) else { return }
+    /// the channel silent for another 30 s. With the number of an older sound nothing changes: the pauses are the
+    /// newer one's by now.
+    func soundFailed(_ kind: SoundKind, sound: Int? = nil) {
+        guard let s = spent[kind], sound == nil || sound == s.sound else { return }
+        spent[kind] = nil
         if kind == .call {
             if lastCall[s.channel] == s.at { lastCall[s.channel] = s.call }
             if lastCallAny == s.at { lastCallAny = s.callAny }
@@ -399,10 +409,10 @@ final class AlertEngine {
         let s = c.settings
         let age = c.age(p)
         lastDelay = age
-        func finish(_ outcome: AlertDecision.Outcome) -> AlertDecision {
+        func finish(_ outcome: AlertDecision.Outcome, sound: Int? = nil) -> AlertDecision {
             if case .silent(let why) = outcome { lastSilenceReason = why } else { lastSilenceReason = "" }
             return AlertDecision(id: p.match.id, channel: p.match.ch, strength: p.match.strength, age: age, outcome: outcome,
-                                 rule: p.match.rule)
+                                 rule: p.match.rule, sound: sound)
         }
         func silent(_ why: String) -> AlertDecision { finish(.silent(why)) }
 
@@ -446,7 +456,7 @@ final class AlertEngine {
             spend(.call, p.match.ch, c.now)
             lastCall[p.match.ch] = c.now
             lastCallAny = c.now
-            return finish(.played(.call))
+            return finish(.played(.call), sound: sounds)
         } else {
             if c.now - (lastBeep[p.match.ch] ?? -Double.greatestFiniteMagnitude) < s.effectiveChannelGap {
                 return silent(String(format: "this channel chimed under %.0f s ago", s.effectiveChannelGap))
@@ -461,6 +471,6 @@ final class AlertEngine {
         lastBeep[p.match.ch] = c.now
         lastAny = c.now
         if urgent { lastUrgent = c.now }
-        return finish(.played(kind))
+        return finish(.played(kind), sound: sounds)
     }
 }

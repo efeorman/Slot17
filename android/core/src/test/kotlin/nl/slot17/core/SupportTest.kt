@@ -34,7 +34,7 @@ class SupportTest {
         val r = ProtocolJson.decodeFromString(TeamReservation.serializer(), """{"code":"S17-7K3Q9X","upload_token":"u-token-1234567890123",
             "delete_token":"d-token-1234567890123","expires_utc":"2027-01-20T10:00:00Z","max_bytes":10000000000,"piece_bytes":8388608}""")
         var t = TeamTicket.of(r, 1_797_840_000.0, "everything", false)
-        assertEquals("Waiting for the car computer to send it", SupportWords.ticket(t))
+        assertEquals("Waiting for the Pi to send it", SupportWords.ticket(t))
         t = t.apply(TeamStatus("uploading", 2_500_000_000, 7_000_000_000))
         assertEquals("Arriving: 2.50 GB of 7.00 GB (35 %)", SupportWords.ticket(t))
         assertTrue(!t.finished)

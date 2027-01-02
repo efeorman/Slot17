@@ -1,0 +1,2 @@
+"NSBluetoothAlwaysUsageDescription" = "Slot17 使用藍牙直接從車上的 Pi 取得訊號讀數，沒有網際網路也行。";
+"NSLocationWhenInUseUsageDescription" = "Slot17 會儲存警示或標記時你所在的位置，方便你回顧行程。它絕不會改變聲音播放的時機。";

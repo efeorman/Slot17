@@ -41,11 +41,11 @@ bundle app changes into one run.
   recordings, with false-match controls (time-reversed snippets, generated signals without the training
   word). Record what failed as well as what worked in `docs/CHANGELOG.md`.
 - **The API** between Pi, server and app: change `display/display_publisher.py`,
-  `display/server.py` and `ios/Slot17/Core/Protocol.swift` together. The Bluetooth frames
+  `display/server.py` and both apps' `Protocol` files (Swift and Kotlin) together. The Bluetooth frames
   (`p0/bluetooth_frames.py`, docs/design/BLUETOOTH.md) change with both apps' `Bluetooth` decoders and a
   regenerated `shared/parity/ble-frames.json`. The server accepts only whitelisted
   fields; the app ignores unknown ones; a new operation is sent only to a Pi that lists it in
-  its features, so older ones keep working.
+  its features (recording: that sends the `recording` block), so older ones keep working.
 - **Add a test that fails without your change.**
 - **Line endings:** Python, Markdown, JSON and shell files are LF. `p0/*.py` is stored byte for byte
   (`-text` in `.gitattributes`) because source hashes are recorded with each session: keep each file's

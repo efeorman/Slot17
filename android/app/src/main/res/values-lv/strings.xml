@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/i18n.py. -->
+<resources>
+    <string name="widget_label">Redzētais</string>
+    <string name="widget_description">Atzīmējiet redzēto ar vienu pieskārienu, neatverot lietotni.</string>
+    <string name="saw_police">Redzēju policiju</string>
+    <string name="saw_nothing">Neko neredzēju</string>
+    <string name="tile_police">Slot17: Redzēju policiju</string>
+    <string name="tile_nothing">Slot17: Neko neredzēju</string>
+</resources>

@@ -36,14 +36,14 @@ struct MarkWidgetContent: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            button(kind: "police", title: "Saw police", symbol: "light.beacon.max.fill",
+            button(kind: "police", title: tr("Saw police"), symbol: "light.beacon.max.fill",
                    tint: Color(red: 0.29, green: 0.56, blue: 0.96))
-            button(kind: "noise", title: "Saw nothing", symbol: "eye.slash.fill",
+            button(kind: "noise", title: tr("Saw nothing"), symbol: "eye.slash.fill",
                    tint: Color(red: 0.36, green: 0.40, blue: 0.47))
             if let line = look.line {
                 HStack(spacing: 4) {
                     Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
-                    Text(line.title).fontWeight(.semibold).lineLimit(1).minimumScaleFactor(0.7)
+                    Text(trText(line.title)).fontWeight(.semibold).lineLimit(1).minimumScaleFactor(0.7)
                     LiveTileClock(since: line.at).foregroundColor(LiveTilePalette.dim)
                 }
                 .font(.system(size: 12, weight: .medium, design: .rounded))
@@ -68,7 +68,7 @@ struct MarkWidgetContent: View {
             .contentShape(RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("I saw: \(title)")
+        .accessibilityLabel(title)
         .accessibilityIdentifier("widget-mark-\(kind)")
     }
 }

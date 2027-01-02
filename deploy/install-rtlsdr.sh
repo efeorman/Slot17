@@ -136,7 +136,7 @@ report_sticks() {
         new_serial=00000002
         [ "$shared" = 00000002 ] && new_serial=00000003     # not the serial they already share
         note "two sticks share a serial, so which is A can change between power-ups. Up to 3 ppm apart they share"
-        note "one correction; further apart the detector won't start. Then change one: plug in only that one and run: rtl_eeprom -s $new_serial"
+        note "one correction; further apart, or with power for an antenna amplifier (bias-T) on one of them only, the detector won't start. Then change one: plug in only that one and run: rtl_eeprom -s $new_serial"
         note "(it writes to the stick, so it is yours to do), then unplug it and plug both back in."
     fi
 }

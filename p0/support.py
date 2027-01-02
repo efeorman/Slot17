@@ -30,6 +30,8 @@ import sys
 import time
 import zipfile
 
+import version
+
 ROOT = Path(__file__).resolve().parents[1]
 CAPTURES = ROOT / "captures"
 HOME = Path.home()
@@ -39,7 +41,7 @@ CHANNEL_TABLE_EVERY = 120            # rf_health windows: the 200-channel table 
 PACE_BYTES = 256 << 10               # pause briefly after this much, so the detector keeps its share
 PACE_S = 0.01
 # The same rule as display_publisher.SECRET_TEXT: over-redacting a log costs little.
-SECRET_TEXT = re.compile(r"(?i)((?:[a-z0-9_-]*(?:token|password|passwd|secret|api_?key|user_?key|viewer_?key|status_?key|psk)|"
+SECRET_TEXT = re.compile(r"(?i)((?:(?<![a-z0-9_-])[a-z0-9_-]*(?:token|password|passwd|secret|api_?key|user_?key|viewer_?key|status_?key|psk)|"
                          r"authorization|cookie|pushover_user|(?:bluetooth|pairing)[_ -]?code|[\"']user[\"']|\bkey)[\"']?)(\s*[:=]\s*[\"']?|\s+)(bearer\s+)?[^\s\"',;&}]+")
 SERVICES = ("tetra-detector.service", "tetra-display-publisher.service", "slot17-modem.service", "bluetooth.service")
 
@@ -62,6 +64,10 @@ def _has_word(line):
     return any(word in folded for word in SECRET_WORDS)
 
 
+# Until 1.14.0 the apps sent the place along in a sighting's note, so older drives hold them.
+PLACE_TEXT = re.compile(r"(?:;\s*)?\b(?:lat|lon|kmh|acc_m)=-?[0-9.,]*")       # each part by itself: a long note cut it off anywhere
+
+
 def redact(text: str) -> str:
     """Secrets and pairing codes replaced by [removed]. The pattern runs only on runs of lines with one of
     SECRET_WORDS, each with the lines after it up to the first with other text: a value may follow its name after
@@ -80,7 +86,8 @@ def redact(text: str) -> str:
         j = min(n, j + 1)                    # the line a value may start on
         out.append(SECRET_TEXT.sub(lambda m: m.group(1) + m.group(2) + "[removed]", "".join(lines[i:j])))
         i = j
-    return CODE_TEXT.sub("[removed]", "".join(out))
+    text = CODE_TEXT.sub("[removed]", "".join(out))
+    return PLACE_TEXT.sub("", text) if "lat=" in text or "lon=" in text else text
 
 
 def _json(path):
@@ -213,7 +220,7 @@ def _clock_steps(path):
     return steps
 
 
-def events(path, start_utc=None, window=None, everything=False, pace=None, recorded=None):
+def events(path, start_utc=None, window=None, everything=False, pace=None, recorded=None, marked=None):
     """The lines of a drive's events.jsonl worth reading, as text.
 
     Without `everything`: no per-candidate lines (confirmed matches stay), and the 200-channel table only every
@@ -221,11 +228,13 @@ def events(path, start_utc=None, window=None, everything=False, pace=None, recor
     `recorded`, a set: the names of the recordings made in the window (all of them without one) are added to it.
     A recording's event has no time of its own, so it counts at the last time before it (found in review,
     24 November 2026: until then a window left the recordings out of account, and every one went in).
+    `marked`, a set: the ids of the sightings in the window. A sighting's outcome has no time either, and goes with it.
     """
     steps = _clock_steps(path) if window else []
     later = sum(d for _, d in steps)                  # what lines before the first step still need added
     step_at = dict(steps)
     health = 0
+    marked = set() if marked is None else marked
     at = None                                         # minutes since the start, of the last line with a time
     inside = (lambda m: m is not None and window[0] <= m <= window[1]) if window and start_utc is not None else None
     with open(path, "rb") as fh:
@@ -252,6 +261,14 @@ def events(path, start_utc=None, window=None, everything=False, pace=None, recor
                 continue
             if inside is not None and t is not None and not inside(at):
                 continue
+            if window and kind in ("human_observation", "mark_recording"):
+                if inside is None:
+                    continue                          # no corrected start: it can't be told whether it's in the minutes
+                name = str(event.get("mark_id"))
+                if kind == "human_observation":
+                    marked.add(name)
+                elif name not in marked:
+                    continue
             if kind == "rf_health" and not everything:
                 health += 1
                 if health % CHANNEL_TABLE_EVERY:
@@ -300,7 +317,7 @@ def dropped_now():
 
 def system_text(run=_run):
     parts = []
-    for title, cmd in (("software", ["cat", str(ROOT / "VERSION")]), ("system", ["uname", "-a"]),
+    for title, cmd in (("software", ["echo", version.SOFTWARE]), ("system", ["uname", "-a"]),
                        ("computer", ["cat", "/proc/device-tree/model"]), ("uptime", ["uptime"]),
                        ("power", ["vcgencmd", "get_throttled"]), ("supply", ["vcgencmd", "pmic_read_adc", "EXT5V_V"]),
                        ("temperature", ["vcgencmd", "measure_temp"]), ("usb", ["lsusb"]), ("usb tree", ["lsusb", "-t"]),
@@ -309,6 +326,12 @@ def system_text(run=_run):
                        ("services", ["systemctl", "is-active", *SERVICES]), ("bluetooth", ["bluetoothctl", "show"])):
         parts.append(f"== {title}: {' '.join(cmd)}\n{run(cmd)}\n")
     return redact("".join(parts))
+
+
+def _recording():
+    """Only on or off: whatever else someone wrote in that file stays out of the package."""
+    data = _json(HOME / ".config/slot17-recording.json")
+    return "on" if isinstance(data, dict) and data.get("recording") is True else "off"
 
 
 def settings():
@@ -324,6 +347,7 @@ def settings():
         out["bluetooth"] = bluetooth_config.public(bluetooth_config.load())
     except Exception as exc:                          # noqa: BLE001 - an older p0: say so, carry on
         out["bluetooth"] = f"unreadable: {type(exc).__name__}"
+    out["recording"] = _recording()
     out["pushover_switch"] = _json(HOME / ".config/slot17-notify.json")
     out["display_server"] = "configured" if (HOME / ".config/slot17-display.json").exists() else "not configured"
     out["signed_updates"] = "on" if (HOME / ".config/slot17-release-key.pub").exists() else "off"
@@ -367,7 +391,8 @@ def make(out, session=None, window=None, everything=False, recordings=False, run
     chosen = [r for r in rows if r["session"] == session] if session else []
     if session and not chosen:
         raise ValueError(f"no drive {session}")
-    manifest = {"made_utc": time.time(), "software": (ROOT / "VERSION").read_text().strip() if (ROOT / "VERSION").exists() else None,
+    manifest = {"made_utc": time.time(), "software": version.SOFTWARE,      # not the file VERSION: signed updates don't change it
+               
                 "choice": "everything" if everything else "drive" if session else "quick", "session": session,
                 "window_minutes": list(window) if window else None, "recordings": recordings, "files": {},
                 "left_out": ["display key", "Pushover tokens", "Bluetooth key", "release key", "Wi-Fi passwords", "SSH keys",
@@ -386,7 +411,7 @@ def make(out, session=None, window=None, everything=False, recordings=False, run
         for name, path in (("start-check.json", state_dir / "start-check.json"),
                            ("update-status.json", ROOT / "releases" / "update" / "status.json")):
             try:
-                add(name, path.read_text(encoding="utf-8"))
+                add(name, redact(path.read_text(encoding="utf-8")))
             except (OSError, UnicodeDecodeError):
                 pass
         for i, boot in enumerate(boots(run)[-6:][::-1]):
@@ -405,16 +430,18 @@ def make(out, session=None, window=None, everything=False, recordings=False, run
                 continue
             if progress:
                 progress("the drive's events")
-            recorded = set()
+            recorded, marked = set(), set()
             if (folder / "events.jsonl").exists():
                 with z.open(f"drives/{r['session']}/events.jsonl", "w", force_zip64=True) as fh:
                     size = 0
-                    for line in events(folder / "events.jsonl", r["start_utc"], window, everything, pace, recorded):
+                    for line in events(folder / "events.jsonl", r["start_utc"], window, everything, pace, recorded, marked):
                         data = line.encode("utf-8")
                         fh.write(data)
                         size += len(data)
                 manifest["files"][f"drives/{r['session']}/events.jsonl"] = size
             for mark in sorted((folder / "marks").glob("*")) if (folder / "marks").is_dir() else []:
+                if window and mark.stem not in marked:
+                    continue                          # outside the chosen minutes, or that can't be told
                 if mark.is_file() and mark.stat().st_size < 1 << 20:
                     add(f"drives/{r['session']}/marks/{mark.name}", redact(mark.read_text(encoding="utf-8", errors="replace")))
             if recordings and window and r["start_utc"] is None:

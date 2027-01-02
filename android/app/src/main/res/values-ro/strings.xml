@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/i18n.py. -->
+<resources>
+    <string name="widget_label">Ce am văzut</string>
+    <string name="widget_description">Notați ce ați văzut cu o singură atingere, fără să deschideți aplicația.</string>
+    <string name="saw_police">Am văzut poliție</string>
+    <string name="saw_nothing">N-am văzut nimic</string>
+    <string name="tile_police">Slot17: Am văzut poliție</string>
+    <string name="tile_nothing">Slot17: N-am văzut nimic</string>
+</resources>

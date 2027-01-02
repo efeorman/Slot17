@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/i18n.py. -->
+<resources>
+    <string name="widget_label">Mida nägin</string>
+    <string name="widget_description">Märgi nähtu ühe puudutusega, ilma rakendust avamata.</string>
+    <string name="saw_police">Nägin politseid</string>
+    <string name="saw_nothing">Ei näinud midagi</string>
+    <string name="tile_police">Slot17: Nägin politseid</string>
+    <string name="tile_nothing">Slot17: Ei näinud midagi</string>
+</resources>

@@ -12,8 +12,8 @@ import confirmation
 import diagnostics
 import pulse
 import rfhealth
+import slowmode
 import standby
-from channelize import channelise
 from detect import detect
 import detect as detect_mod
 
@@ -59,16 +59,26 @@ def _pool(workers):
     return _pools[workers]
 
 
+def records(ctx):
+    """False when this computer is set not to record (recording.wanted): what is only worked out for a recording is
+    then left out. True without a recorder, for the offline tools."""
+    return bool(getattr(getattr(ctx, "recorder", None), "recording", True))
+
+
+HEALTH_EVERY = 4            # with recording off, the measurements once a second: the heartbeat isn't written more often
+
+
 def _examine(iq, ctx, h, region, deadline):
     """One region of one candidate. None when the deadline came first; an exception is returned, not raised."""
     if time.monotonic() >= deadline:
         return None
+    only = {} if records(ctx) else {"features": False}
     try:
         if getattr(iq, "is_stick_pair", False):
             # The RTL pair in the Raspberry Pi 4 mode (rtl_split.py): the stick that holds the channel.
             source, fs, centre_hz = iq.source(h)
-            return confirmation.confirm(source, fs, centre_hz, h, selected_index=region)
-        return confirmation.confirm(iq, ctx.fs, ctx.centre * 1e6, h, selected_index=region)
+            return confirmation.confirm(source, fs, centre_hz, h, selected_index=region, **only)
+        return confirmation.confirm(iq, ctx.fs, ctx.centre * 1e6, h, selected_index=region, **only)
     except Exception as exc:                # noqa: BLE001 - one bad region must cost one candidate
         return exc
 
@@ -175,7 +185,49 @@ def emit(ctx, event):
     ctx.events.append(event)
 
 
-def evaluate_candidates(iq, hits, ctx, deadline, window, on_final=None):
+# In a crowded window the time runs out inside the first round, and the round went by each channel's highest point: a
+# click a millisecond long came before a clear burst. So in a large round the bursts that have a burst's length and
+# stand out over both neighbouring channels (the middle of the difference over the burst) go first. The round's first
+# KEEP_FIRST keep their places: they are the strongest, or on a channel with a recent match (found in review).
+CROWDED = 12
+KEEP_FIRST = 6
+STANDS_OUT_DB = 3.0
+
+
+def stands_out(h, region, ch, floors):
+    """True when this burst is over both neighbouring channels, each measured from its own quiet level."""
+    row = ch.row_for(h["tetra_channel"])
+    a, b = confirmation.burst_pairs(h)[region]
+    if row is None or not 0.004 <= b - a <= 0.0165:
+        return False
+    first = max(0, int(round(a / ch.frame_s)))
+    last = max(first + 1, int(round(b / ch.frame_s)))
+    rows = [r for r in (row, row - 1, row + 1) if 0 <= r < len(floors)]
+    own, *beside = (np.maximum(ch.power[r, first:last] / max(float(floors[r]), 1e-30), 1e-12) for r in rows)
+    return own.size > 0 and float(np.median(own / np.maximum.reduce(beside))) > 10 ** (STANDS_OUT_DB / 10)
+
+
+def hits_floor(ch):
+    try:
+        return ch.noise_floor()
+    except Exception:                       # noqa: BLE001
+        return None
+
+
+def clear_first(batch, ch, floors):
+    """The round with the clear bursts first; proposals keep their places."""
+    try:
+        places = [i for i, item in enumerate(batch) if not item[0].get("proposed")][KEEP_FIRST:]
+        clear = {i: stands_out(batch[i][0], batch[i][3], ch, floors) for i in places}
+        out = list(batch)
+        for i, j in zip(places, sorted(places, key=lambda i: not clear[i])):
+            out[i] = batch[j]
+        return out
+    except Exception:                       # noqa: BLE001 - an order is an extra, never worth a window
+        return batch
+
+
+def evaluate_candidates(iq, hits, ctx, deadline, window, on_final=None, ch=None, floors=None):
     """Give each candidate one region before spending more time on any one.
 
     A sampled rejection is not evidence that unexamined regions contain no TETRA.
@@ -252,6 +304,8 @@ def evaluate_candidates(iq, hits, ctx, deadline, window, on_final=None):
                     batch.append((h, row, position, row['order'][position]))
                 if not batch or time.monotonic() >= deadline:
                     continue
+                if tier == 0 and not behind and len(batch) > CROWDED and ch is not None and floors is not None:
+                    batch = clear_first(batch, ch, floors)
                 if workers == 1 or len(batch) == 1:
                     results = [_examine(iq, ctx, h, region, deadline) for h, _, _, region in batch]
                 else:
@@ -330,7 +384,28 @@ def _finish_candidate(h, row, ctx):
                         "seconds": round(sum(r['seconds'] for r in row['reports']), 4),
                         "segments": len(metadata['segments']),
                         "phy": [e for r in row['reports'] for e in r['phy']]}
-    return np.concatenate([part[0] for part in parts]), metadata
+    return (parts[0][0] if len(parts) == 1 else np.concatenate([part[0] for part in parts])), metadata
+
+
+# After a recognised burst or pulse the receiver is not deaf, however low its input: at a place without interference the
+# input of a good antenna is as low as that of an open socket. A user parked indoors got "receiver hears nothing" seven
+# times in half an hour, each within 9 s of a recognised radio (31 December 2026). With the minute of
+# watch.QUIET_INPUT_SECONDS the warning comes ten minutes after the last one at the earliest.
+HEARD_S = 540.0
+
+
+def count_quiet(st, suspect, now_s):
+    """Count the run of windows with an input as low as without an antenna.
+
+    None means the check could not be made (unknown gain, corrupt block): neither a fault nor an all-clear.
+    getattr(): offline callers and tests hand in their own stats objects.
+    """
+    heard = getattr(st, "heard_s", None)
+    if suspect is False or (suspect is True and heard is not None and now_s - heard <= HEARD_S):
+        st.quiet_windows = 0
+    elif suspect is True:
+        st.quiet_windows = getattr(st, "quiet_windows", 0) + 1
+        st.quiet_windows_max = max(getattr(st, "quiet_windows_max", 0), st.quiet_windows)
 
 
 def process_window(iq, ring, read_end, w_now, ctx, t_abs_s=0.0):
@@ -349,24 +424,15 @@ def process_window(iq, ring, read_end, w_now, ctx, t_abs_s=0.0):
     if sig["glitch_block"]:
         st.glitches += 1
         raise ValueError("corrupt IQ block")
-    # Count the run of windows the receiver spent hearing nothing. Only True
-    # resets or extends it: None means the check could not be made (unknown gain,
-    # corrupt block) and must not be read as either a fault or an all-clear.
-    # getattr(): offline callers and tests hand in their own stats objects.
-    if sig.get("antenna_suspect") is True:
-        st.quiet_windows = getattr(st, "quiet_windows", 0) + 1
-        st.quiet_windows_max = max(getattr(st, "quiet_windows_max", 0), st.quiet_windows)
-    elif sig.get("antenna_suspect") is False:
-        st.quiet_windows = 0
+    count_quiet(st, sig.get("antenna_suspect"), t_abs_s)
     if pair:
         # 1.9.14: each stick's own grid, straight from its bytes, as one grid of the band (rtl_split.py).
         ch = iq.grid()
     elif getattr(ctx, "slow", None):
         # The Raspberry Pi 4 mode (slowmode.py, 1.9.7): the same grid bit for bit, a few frames at a time.
-        import slowmode
         ch = slowmode.channelise(iq, float(fs), ctx.centre * 1e6)
     else:
-        ch = channelise(iq, float(fs), ctx.centre * 1e6)
+        ch = slowmode.channelise(iq, float(fs), ctx.centre * 1e6, fine=True)     # 1.14.0: here too
     # Energy candidates may contain ONE burst. Only physical-layer recognition
     # can promote these to an alert; frame repetition is supporting metadata.
     hits = detect(ch, threshold_db=ctx.threshold_db, downlink_channels=ctx.dl,
@@ -379,23 +445,6 @@ def process_window(iq, ring, read_end, w_now, ctx, t_abs_s=0.0):
         st.whole_band_windows = getattr(st, "whole_band_windows", 0) + 1
     channel_seconds = time.monotonic() - began
     writer = getattr(ctx, "recorder", None)
-    if getattr(ctx, "save_power", False) and writer:
-        db = 10 * np.log10(ch.power + 1e-30)
-        baseline = float(np.median(db))
-        # With overlapping windows only the new part is kept, so the saved power still tiles the
-        # session once, as the replay tools expect.
-        lead = int(round(getattr(ctx, "overlap_s", 0.0) / ch.frame_s)) if getattr(ctx, "overlap_s", 0.0) else 0
-        lead = min(lead, db.shape[1] - 1) if db.shape[1] else 0
-        values = np.clip(np.round(db[:, lead:] - baseline), -128, 127).astype(np.int8)
-        state = writer.samples(window_id + ".power", values,
-                               {"format": "int8_db", "shape": list(values.shape), "baseline_db": baseline,
-                                "channel_hz": ch.channel_hz.tolist(), "frame_s": ch.frame_s,
-                                "window_id": window_id, "sample_start": sample_start + int(round(lead * ch.frame_s * fs)),
-                                "utc_start": utc_start + lead * ch.frame_s, "skipped_overlap_frames": lead})
-        if state != "queued":
-            writer.event({"schema_version": 1, "event_type": "recording_refused", "name": window_id + ".power",
-                          "state": state, "window_id": window_id})
-
     if not hasattr(ctx, "last_confirmed_attempt"):
         ctx.last_confirmed_attempt = {}
     if not hasattr(ctx, "last_match_s"):
@@ -456,7 +505,8 @@ def process_window(iq, ring, read_end, w_now, ctx, t_abs_s=0.0):
         st.telemetry_errors += 1
         st.last_telemetry_error = f'pulse: {type(exc).__name__}: {exc}'[:240]
     try:
-        recordings = evaluate_candidates(iq, hits, ctx, deadline, window, on_final=on_final)
+        recordings = evaluate_candidates(iq, hits, ctx, deadline, window, on_final=on_final, ch=ch,
+                                         floors=hits_floor(ch) if len(hits) > CROWDED else None)
         # A proposal that wasn't recognised is no candidate: it isn't counted, recorded or kept.
         hits = [h for h in hits if h.get("confirmed") or not h.get("proposed")]
         for h in hits:
@@ -477,7 +527,7 @@ def process_window(iq, ring, read_end, w_now, ctx, t_abs_s=0.0):
 
     # One shared full-band window for every candidate not reached in time. This
     # closes the old late-hit snippet loss without repeating a 144 MB write.
-    if writer and getattr(ctx, "save_snippets", False) and any(h.get("confirmed") is None or not h["confirmation_coverage"]["complete"] for h in hits):
+    if writer and records(ctx) and getattr(ctx, "save_snippets", False) and any(h.get("confirmed") is None or not h["confirmation_coverage"]["complete"] for h in hits):
         raw_allowed = time.monotonic() - getattr(ctx, "last_backlog_recording", -1e30) >= 30
         if not raw_allowed:
             emit(ctx, {"schema_version": 2, "event_type": "window_recording", "window_id": window_id,
@@ -487,6 +537,8 @@ def process_window(iq, ring, read_end, w_now, ctx, t_abs_s=0.0):
         wide = None
         if raw_allowed and pair:
             wide = iq.raw                       # the window's ring frames as they are (rtl_split.FORMAT)
+        elif raw_allowed and getattr(iq, "raw", None) is not None:
+            wide = iq.raw                       # the window's own int16 samples (iqwindow.py)
         elif raw_allowed:
             wide = np.empty(len(iq) * 2, dtype="<i2")
             wide[0::2] = np.clip(iq.real, -32768, 32767).astype(np.int16)
@@ -509,12 +561,13 @@ def process_window(iq, ring, read_end, w_now, ctx, t_abs_s=0.0):
     try:
         if not hasattr(ctx, 'rf_monitor'):
             ctx.rf_monitor = rfhealth.Monitor()
-        reading = ctx.rf_monitor.update(ch, sig, hits, window_id=window_id, utc_start=utc_start,
-                                        gain=getattr(ctx, 'gain', None), threshold_db=ctx.threshold_db,
-                                        processing_seconds=telemetry_start-began,
-                                        channel_seconds=channel_seconds)
-        emit(ctx, reading)
-        ctx.rf_health = rfhealth.compact(reading)
+        if records(ctx) or window % HEALTH_EVERY == 1 or any(h.get('confirmed') for h in hits):
+            reading = ctx.rf_monitor.update(ch, sig, hits, window_id=window_id, utc_start=utc_start,
+                                            gain=getattr(ctx, 'gain', None), threshold_db=ctx.threshold_db,
+                                            processing_seconds=telemetry_start-began,
+                                            channel_seconds=channel_seconds)
+            emit(ctx, reading)
+            ctx.rf_health = rfhealth.compact(reading)
         st.last_telemetry_error = None
     except Exception as exc:
         st.telemetry_errors += 1
@@ -665,6 +718,7 @@ def find_pulses(iq, ch, hits, ctx, residual_hz, window_id, t_abs_s, until=None, 
 
     def report(p):
         st.pulses = getattr(st, "pulses", 0) + 1
+        st.heard_s = t_abs_s
         if p.get("followed"):
             st.pulses_followed = getattr(st, "pulses_followed", 0) + 1
         stamp = utc_start + p["start_s"]
@@ -743,6 +797,7 @@ def _finish_event(h, recording, ch, floors, ctx, writer, window_id, sample_start
     h["call_like"] = bool(h.get("confirmed") and run >= detect_mod.CALL_MIN_RUN)
     if h.get("confirmed"):
         st.confirmed += 1
+        st.heard_s = t_abs_s
         learner = getattr(ctx, "autocal", None)
         if learner is not None:
             try:
@@ -771,7 +826,7 @@ def _finish_event(h, recording, ch, floors, ctx, writer, window_id, sample_start
         h['notification_state'] = 'not_confirmed'
     if h.get("coincident_channels"):
         st.impulsive += 1
-    if getattr(ctx, "save_snippets", False) and writer and samples is not None:
+    if getattr(ctx, "save_snippets", False) and writer and samples is not None and records(ctx):
         name = h["event_id"] + ".c64"
         h.update(snippet=name, snippet_format="complex64_le", recording_state="requested")
         metadata.update(window_id=window_id, event_id=h["event_id"], utc_start=utc_start,
@@ -792,6 +847,41 @@ def _finish_event(h, recording, ch, floors, ctx, writer, window_id, sample_start
         print(f"  {h['local_time']} {label} ch {h['tetra_channel']} "
               f"{h['frequency_hz']/1e6:.4f} MHz, {strength}, "
               f"{h['proximity_label']} / {h['trend']}", flush=True)
+
+
+# A click of broadband interference inside a burst was shown as the burst's level: 38 dB for one of 10 dB, loud enough
+# for a chime (six of 538 matches in our recordings, found in review). A peak is taken for a click only when it is
+# short, as no radio's own rise and fall is, and many channels of the same receiver jump with it. Its edges go too.
+SPIKE_DB = 6.0
+SPIKE_LONG_S = 0.002        # a burst's own rise and fall takes longer
+SPIKE_BUSY = 8              # channels over their quiet level in that column,
+SPIKE_FAR = 4               # and as many of them, more than two channels away, over their own level in this burst
+
+
+def burst_peak(power, floors, row, frame_s, seam=None):
+    """(the burst's highest power, whether a broadband click was left out of it); `power` has the burst's columns.
+    `seam`: the first row of a second receiver, whose interference says nothing about the first."""
+    own, over = power[row], 10 ** (SPIKE_DB / 10)
+    top, peak = int(own.argmax()), float(own.max())
+    high_own = own > over * float(np.median(own))
+    if not high_own[top]:
+        return peak, False
+    first = last = top
+    while first > 0 and high_own[first - 1]:
+        first -= 1
+    while last + 1 < len(own) and high_own[last + 1]:
+        last += 1
+    if (last - first + 1) * frame_s > SPIKE_LONG_S:
+        return peak, False
+    side = np.ones(len(power), bool) if not seam else (np.arange(len(power)) >= seam) == (row >= seam)
+    high = (power > over * np.asarray(floors)[:, None]) & side[:, None]
+    far = np.abs(np.arange(len(power)) - row) > 2
+    jumps = (high & (power > over * np.median(power, axis=1)[:, None]))[far].sum(axis=0)
+    click = (high.sum(axis=0) >= SPIKE_BUSY) & (jumps >= SPIKE_FAR)
+    clean = ~(click | np.r_[click[1:], False] | np.r_[False, click[:-1]])
+    if not click[top] or clean.sum() * 2 < len(clean):
+        return peak, False
+    return float(own[clean].max()), True
 
 
 def attribute_match(hit, channels, floors):
@@ -820,7 +910,8 @@ def attribute_match(hit, channels, floors):
         if (row is None or not mask.any() or floors is None
                 or not np.isfinite(floors[row]) or floors[row] <= 0):
             raise ValueError('matched burst has no valid channel-power floor')
-        peak = float(channels.power[row, mask].max())
+        peak, spiked = burst_peak(channels.power[:, mask], floors, row, channels.frame_s,
+                                  getattr(channels, "seam_row", None))
         if not np.isfinite(peak) or peak <= 0:
             raise ValueError('matched burst has no valid channel power')
         strength = float(10 * np.log10(peak / floors[row]))
@@ -829,6 +920,8 @@ def attribute_match(hit, channels, floors):
         hit.update(peak_snr_db=round(strength, 1), strength_reliable=True,
                    strength_basis='matched envelope peak / window channel 25th-percentile floor',
                    strength_resolution_s=channels.frame_s)
+        if spiked:
+            hit['strength_without_spike'] = True
     except Exception as exc:
         hit['refinement_warning'] = f'{type(exc).__name__}: {exc}'[:200]
         if not hit['matched_timing_refined']:

@@ -73,11 +73,11 @@ def intervals(hit, fs, size):
             for a, b in burst_pairs(hit)]
 
 
-def confirm(iq, fs, centre_hz, hit, selected_index=None):
+def confirm(iq, fs, centre_hz, hit, selected_index=None, features=True):
     """Mutate a hit with the decision; return its small narrowband recording.
 
     The decision requires physical-layer evidence. The legacy spectral score is
-    retained as diagnostic metadata, never sufficient to trigger an alert.
+    retained as diagnostic metadata, never sufficient to trigger an alert; without `features` it isn't measured.
     """
     began = time.monotonic()
     hit.pop('matched_burst', None)
@@ -94,7 +94,7 @@ def confirm(iq, fs, centre_hz, hit, selected_index=None):
         if hi <= lo:
             continue
         bb, rate = tune(iq[lo:hi], fs, centre_hz, target)
-        r = examine.analyse(bb, rate)
+        r = examine.analyse(bb, rate, features=features)
         spans = _own_spans(hit, lo / fs, rate, len(bb)) if HINT and not r["accepted"] else []
         _look_at_spans(r, bb, rate, spans)
         matched = [b for b in r['phy']['bursts'] if b['accepted']]
@@ -127,11 +127,11 @@ def confirm(iq, fs, centre_hz, hit, selected_index=None):
     hit["confirm"] = {"method": "short-burst-phy-v2", "accepted": accepted,
                       "segments": len(segments), "seconds": round(time.monotonic() - began, 4),
                       "phy": [r["phy"] for r in reports]}
-    if best:
+    if best and features:
         hit["confirm"].update({"signatures": best["signatures_present"],
                               "occ_bw_khz": best["occ_bw_khz"],
                               "spectral_peak_excess_db": best["peak_snr_db"]})
-    samples = np.concatenate(chunks).astype(np.complex64) if chunks else np.empty(0, np.complex64)
+    samples = np.concatenate(chunks).astype(np.complex64, copy=False) if chunks else np.empty(0, np.complex64)
     return samples, {"format": "complex64_le", "sample_rate_hz": rate,
                      "tuning_hz": target, "segments": segments,
                      "original_sample_rate_hz": fs, "centre_hz": centre_hz}

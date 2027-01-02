@@ -1205,7 +1205,7 @@
     if (!alarm) { quietSince = 0; return; }
     const mins = Math.floor(quiet * (Number.isFinite(d.window_s) ? d.window_s : 1.5) / 60);
     const peak = Number.isFinite(d.input_peak_counts) ? `, peak ${Math.round(d.input_peak_counts)} counts` : "";
-    banner.textContent = `RECEIVER HEARS NOTHING for ${mins} min${peak} — check the antenna and cable`;
+    banner.textContent = `VERY LITTLE SIGNAL for ${mins} min${peak} — if you receive nothing, check the antenna`;
     const now = performance.now();
     if (!quietSince) quietSince = now;
     if (soundAllowed() && now - lastQuietTone >= QUIET_TONE_REPEAT_MS) { lastQuietTone = now; warnTone(); }

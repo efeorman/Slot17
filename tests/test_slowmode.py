@@ -443,36 +443,33 @@ class SameNumbers(unittest.TestCase):
             slowmode.channelise(iq, 6e6, 382.5e6, chunk=6)               # not a multiple of four
             self.assertEqual(whole.call_count, 2)
 
-    def test_the_analysis_uses_the_chunked_grid_only_in_this_mode(self):
+    def test_only_this_mode_leaves_out_the_fine_bins(self):
         import pipeline
         iq = slowmode.iq_from_int16(self.window(0.06))
         for slow in (None, slowmode.Session("Raspberry Pi 4 Model B", 0.25)):
             ctx = watch.Ctx(stats=watch.Stats(), fs=6_000_000, centre=382.5, dl=None, threshold_db=6.0,
-                            history=None, recorder=None, save_power=False, save_snippets=False, confirm=False,
+                            history=None, recorder=None, save_snippets=False, confirm=False,
                             trend=watch.TrendTracker(), notifier=None, events=collections.deque(maxlen=100),
                             verbose=False, t_start=0.0, window_start_utc=0.0, confirm_workers=1, slow=slow)
             with patch.object(slowmode, "channelise", wraps=slowmode.channelise) as lean:
                 pipeline.process_window(iq, None, len(iq), len(iq), ctx)
-            self.assertEqual(lean.called, slow is not None)
+            self.assertEqual(lean.call_args.kwargs.get("fine", False), slow is None)
 
 
 class Start(unittest.TestCase):
-    def test_the_mode_sets_the_join_and_leaves_out_save_power(self):
+    def test_the_mode_sets_the_join(self):
         rx = type("RTLPair", (), {"catch_up_s": None, "join_blocks": None})()
-        ctx = watch.Ctx(save_power=True)
-        with redirect_stdout(io.StringIO()) as said:
+        ctx = watch.Ctx()
+        with redirect_stdout(io.StringIO()):
             watch.start_slow_mode(ctx, rx, "Raspberry Pi 4 Model B Rev 1.5")
         self.assertEqual((rx.catch_up_s, rx.join_blocks), (slowmode.CATCH_UP_S, slowmode.JOIN_BLOCKS))
-        self.assertFalse(ctx.save_power)
-        self.assertIn("--save-power is left out", said.getvalue())
 
     def test_another_receiver_keeps_its_own_join(self):
         rx = type("Airspy", (), {})()
-        ctx = watch.Ctx(save_power=False)
+        ctx = watch.Ctx()
         with redirect_stdout(io.StringIO()):
             watch.start_slow_mode(ctx, rx, "Raspberry Pi 4 Model B Rev 1.5")
         self.assertFalse(hasattr(rx, "join_blocks") or hasattr(rx, "catch_up_s"))
-        self.assertFalse(ctx.save_power)
 
 
 if __name__ == "__main__":

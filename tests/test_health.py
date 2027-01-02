@@ -70,7 +70,7 @@ class HealthTests(unittest.TestCase):
         ctx = watch.Ctx(stats=watch.Stats(), fs=1000, centre=382.5, threshold_db=6, dl=None,
                         t_start=time.time(), events=[], verbose=False, save_snippets=False,
                         trend=watch.TrendTracker())
-        with patch.object(pipeline, 'channelise', return_value=self.channels()), \
+        with patch.object(pipeline.slowmode, 'channelise', return_value=self.channels()), \
              patch.object(pipeline, 'detect', return_value=[]), \
              patch.object(rfhealth.Monitor, 'update', side_effect=ValueError('probe failed')):
             pipeline.process_window(np.ones(3000, np.complex64), None, 3000, 3000, ctx)

@@ -102,7 +102,7 @@ final class LiveTileController {
             watch()
         } catch {
             status = "Could not start: \(error.localizedDescription)"
-            note("PROBLEM live activity could not start: \(error.localizedDescription)")
+            note("PROBLEM live activity could not start: \(LogError.words(error))")
         }
     }
 

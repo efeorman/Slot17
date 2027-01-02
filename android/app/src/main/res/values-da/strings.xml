@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/i18n.py. -->
+<resources>
+    <string name="widget_label">Hvad jeg så</string>
+    <string name="widget_description">Notér, hvad du så, med ét tryk, uden at åbne appen.</string>
+    <string name="saw_police">Så politi</string>
+    <string name="saw_nothing">Så intet</string>
+    <string name="tile_police">Slot17: Så politi</string>
+    <string name="tile_nothing">Slot17: Så intet</string>
+</resources>

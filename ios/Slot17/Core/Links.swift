@@ -97,7 +97,7 @@ struct Sighting: Codable, Identifiable, Equatable {
     }
 }
 
-/// Where the phone was. Kept on the phone and sent with sightings, for later analysis only.
+/// Where the phone was. Kept on the phone, and sent only with the drive's data.
 struct Place: Codable, Equatable {
     var lat: Double
     var lon: Double

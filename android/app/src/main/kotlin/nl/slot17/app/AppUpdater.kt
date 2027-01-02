@@ -36,9 +36,9 @@ class AppUpdater(private val context: Context) {
             instanceFollowRedirects = true     // to GitHub's download servers, https only
         }
         try {
-            if (conn.responseCode != 200) error("GitHub answered ${conn.responseCode}")
+            if (conn.responseCode != 200) throw Explained("GitHub answered ${conn.responseCode}")
             val length = conn.contentLengthLong
-            if (length <= 0 || length > MAX_BYTES) error("unexpected size")
+            if (length <= 0 || length > MAX_BYTES) throw Explained("unexpected size")
             val installer = context.packageManager.packageInstaller
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
                 setAppPackageName(context.packageName)

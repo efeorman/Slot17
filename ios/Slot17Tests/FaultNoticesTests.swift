@@ -41,6 +41,6 @@ final class FaultNoticesTests: XCTestCase {
         XCTAssertNotNil(n.step(input("running", quiet: true), now: 0))
         XCTAssertNotNil(n.step(input("degraded", ["a"], quiet: true), now: 100))
         XCTAssertNil(n.step(input("degraded", ["a"]), now: 200), "quiet cleared, a remains")
-        XCTAssertEqual(n.step(input("degraded", ["a"], quiet: true), now: 300)?.title, "Slot17: The receiver hears nothing")
+        XCTAssertEqual(n.step(input("degraded", ["a"], quiet: true), now: 300)?.title, "Slot17: Very little signal")
     }
 }

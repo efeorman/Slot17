@@ -364,6 +364,17 @@ private extension Array where Element == Int {
     }
 }
 
+final class RecordingSwitchTests: XCTestCase {
+    func testItDecodesAndIsOptional() throws {
+        func state(_ extra: String) throws -> PiState? {
+            let text = #"{"boot":"b","seq":1,"server_mono_s":5,"state":{"snapshot_age_s":0,"detector":{"state":"running"},"channels":[],"matches":[]"# + extra + "}}"
+            return try JSONDecoder().decode(ServerMessage.self, from: Data(text.utf8)).state
+        }
+        XCTAssertEqual(try state(#","recording":{"on":false}"#)?.recording, RecordingSwitch(on: false))
+        XCTAssertNil(try state("")?.recording)
+    }
+}
+
 final class NotifySwitchTests: XCTestCase {
     func testThePushoverSwitchDecodesAndIsOptional() throws {
         let with = #"{"boot":"b","seq":1,"server_mono_s":5,"state":{"snapshot_age_s":0,"detector":{"state":"running"},"channels":[],"matches":[],"features":["notify"],"notify":{"pushover":false,"configured":true}}}"#

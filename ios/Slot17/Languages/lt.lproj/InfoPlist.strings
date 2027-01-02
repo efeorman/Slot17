@@ -1,0 +1,2 @@
+"NSBluetoothAlwaysUsageDescription" = "Slot17 naudoja Bluetooth signalų rodmenims gauti tiesiai iš Pi jūsų automobilyje, taip pat be interneto.";
+"NSLocationWhenInUseUsageDescription" = "Slot17 išsaugo, kur buvote per įspėjimą ar žymą, kad vėliau galėtumėte peržiūrėti kelionę. Tai niekada nekeičia, kada skamba garsas.";

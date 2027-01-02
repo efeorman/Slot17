@@ -1,8 +1,10 @@
 """1.2.8: the start-of-drive check runs the full suite only for a tree that has not passed it."""
 import json
 import os
+import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 import unittest
 
@@ -134,8 +136,7 @@ class ChoiceTests(unittest.TestCase):
                 else:
                     os.environ["SLOT17_STATE_DIR"] = saved
 
-    def test_every_real_time_test_exists_and_the_image_build_leaves_out_the_same(self):
-        import re
+    def test_every_real_time_test_exists(self):
         import unittest as ut
 
         def flat(suite):
@@ -144,10 +145,6 @@ class ChoiceTests(unittest.TestCase):
         have = {t.id() for t in flat(ut.defaultTestLoader.discover(str(ROOT / "tests")))}
         for name in preflight.REALTIME_TESTS:
             self.assertIn(name, have)
-        script = ROOT / "scripts" / "build_image.sh"
-        if script.exists():                 # not in the updater's copy
-            block = script.read_text(encoding="utf-8").split("REALTIME = (", 1)[1].split("\n)", 1)[0]
-            self.assertEqual(sorted(re.findall(r'"(test_[^"]+)"', block)), sorted(preflight.REALTIME_TESTS))
 
     def test_every_smoke_test_exists(self):
         """A renamed test must fail here, not silently shrink the start-of-drive check."""
@@ -155,6 +152,76 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual(suite.countTestCases(), len(preflight.SMOKE_TESTS))
         for test in suite:
             self.assertNotIn("FailedTest", type(test).__name__)
+
+
+
+class Parts(unittest.TestCase):
+    """1.14.0: the full suite in several processes, every test in one of them."""
+
+    def run_parts(self, parts=2, **files):
+        with tempfile.TemporaryDirectory() as d:
+            for name, body in files.items():
+                Path(d, f"test_{name}.py").write_text(
+                    "import os, unittest\nclass T(unittest.TestCase):\n    def test_it(self):\n        " + body + "\n")
+            return preflight.run_parts(d, parts, subprocess.DEVNULL)
+
+    def test_all_modules_once_and_their_verdicts_together(self):
+        got = self.run_parts(a="pass", b="self.skipTest('no key')", c="self.skipTest('no key')", d="pass", e="pass")
+        self.assertEqual(got, {"tests": 5, "skips": {"no key": 2}, "detail": [], "failed": [], "passed": True, "broken": []})
+
+    def test_a_failure_is_named(self):
+        got = self.run_parts(a="pass", b="self.fail('wrong')", c="pass")
+        self.assertEqual((got["tests"], got["failed"], got["passed"]), (3, ["test_b.T.test_it"], False))
+        self.assertEqual(got["detail"], [{"test": "test_b.T.test_it", "why": "AssertionError: wrong"}])
+
+    def test_a_module_that_does_not_load_is_a_failure(self):
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "test_a.py").write_text("import nothing_of_this_name\n")
+            got = preflight.run_parts(d, stderr=subprocess.DEVNULL)
+        self.assertEqual((len(got["failed"]), got["passed"], got["broken"]), (1, False, []))
+
+    def test_a_part_that_dies_is_an_error_and_the_rest_still_runs(self):
+        got = self.run_parts(a="os._exit(3)", b="pass")
+        self.assertEqual((got["tests"], got["passed"]), (1, False))
+        self.assertEqual(got["broken"], ["part 1 of the tests stopped early (exit 3)"])
+
+    def test_a_part_that_dies_after_its_verdict_is_an_error_too(self):
+        got = self.run_parts(a="import atexit; atexit.register(os._exit, 9)", b="pass")
+        self.assertEqual((got["tests"], got["passed"], len(got["broken"])), (2, False, 1))
+
+    @unittest.skipIf(os.environ.get("SLOT17_UPDATE_TEST"), "starts the checks once more: in the full checks only")
+    def test_tests_that_start_the_tests_are_stopped(self):
+        """Found on 1 January 2027: a test that started the whole suite by accident did so without end."""
+        done = subprocess.run([sys.executable, "-B", preflight.__file__, "--offline", "--tests"], capture_output=True, text=True,
+                              env=dict(os.environ, SLOT17_TEST_DEPTH="2"), timeout=60)
+        self.assertEqual(done.returncode, 1)
+        # Or refused before that, where a detector is running.
+        self.assertTrue("the tests started the tests" in done.stdout or '"tests_started": false' in done.stdout, done.stdout)
+
+    # Not at the start of a drive: it depends on how soon the system clears a stopped process away.
+    @unittest.skipUnless(sys.platform == "linux" and os.environ.get("CI"), "the release checks on Linux only")
+    def test_a_part_ends_with_the_preflight_that_started_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            pid = Path(d, "pid")
+            Path(d, "test_a.py").write_text(
+                f"import os, time, pathlib\npathlib.Path({str(pid)!r}).write_text(str(os.getpid()))\ntime.sleep(60)\n")
+            code = f"import sys; sys.path.insert(0, {str(Path(preflight.__file__).parent)!r}); import preflight; preflight.run_parts({d!r})"
+            parent = subprocess.Popen([sys.executable, "-B", "-c", code], stderr=subprocess.DEVNULL)
+            until = time.monotonic() + 20
+            while not (pid.exists() and pid.read_text()) and time.monotonic() < until:
+                time.sleep(.05)
+            parent.kill()
+            parent.wait()
+            self.assertTrue(pid.exists(), "the part never started")
+
+            def runs():
+                try:
+                    return bool(Path("/proc", pid.read_text(), "cmdline").read_bytes())
+                except OSError:
+                    return False
+            while runs() and time.monotonic() < until:
+                time.sleep(.05)
+            self.assertFalse(runs())
 
 
 if __name__ == "__main__":

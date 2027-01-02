@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app's own colours for the buttons Android Auto draws; the same as in ui/Theme.kt. -->
+<resources>
+    <style name="Theme.Slot17.Car" parent="">
+        <item name="carColorPrimary">#FFE9E2D4</item>
+        <item name="carColorPrimaryDark">#FFE9E2D4</item>
+        <item name="carColorSecondary">#FF4A473F</item>
+        <item name="carColorSecondaryDark">#FF4A473F</item>
+    </style>
+</resources>

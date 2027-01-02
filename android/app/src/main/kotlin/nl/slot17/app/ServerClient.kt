@@ -56,6 +56,7 @@ class ServerClient(
         closeStream()
     }
 
+    /** Opened by the caller's own thread, so what was made for one link never goes to the next. */
     private fun open(path: String, method: String = "GET", timeoutS: Int = 12): HttpURLConnection? {
         val l = link ?: return null
         val c = URL("${l.base}/$path").openConnection() as HttpURLConnection
@@ -99,7 +100,7 @@ class ServerClient(
                     if (messages.isNotEmpty()) withContext(Dispatchers.Main) { messages.forEach(onMessage) }
                 }
             } catch (e: IOException) {
-                if (isActive && streamConnection === c) withContext(Dispatchers.Main) { onStreamEvent("stream ended: ${e.message}") }
+                if (isActive && streamConnection === c) withContext(Dispatchers.Main) { onStreamEvent("stream ended: ${errorWords(e)}") }
             } finally {
                 mine.aliveAt = minOf(mine.aliveAt, mono() - LinkTracker.HEDGE_AFTER - 0.01)     // ended: ask around at once
                 c.disconnect()
@@ -119,8 +120,9 @@ class ServerClient(
     data class Probe(val message: ServerMessage?, val error: Throwable?, val begin: Double, val end: Double)
 
     /** A timed request. Its duration bounds the clock offset, so it is measured here. */
-    suspend fun probe(timeoutS: Int = 4): Probe? = withContext(Dispatchers.IO) {
-        val c = open("api/state", timeoutS = timeoutS) ?: return@withContext null
+    suspend fun probe(timeoutS: Int = 4): Probe? = open("api/state", timeoutS = timeoutS)?.let { probe(it) }
+
+    private suspend fun probe(c: HttpURLConnection): Probe = withContext(Dispatchers.IO) {
         // Never kept for the next one: after a gap in coverage a kept connection is as stuck as the stream.
         c.setRequestProperty("Connection", "close")
         val begin = mono()
@@ -142,7 +144,7 @@ class ServerClient(
 
     private suspend fun perform(c: HttpURLConnection?, body: ByteArray? = null, type: String? = null): Result<ByteArray> =
         withContext(Dispatchers.IO) {
-            if (c == null) return@withContext Result.failure(IOException("no private link"))
+            if (c == null) return@withContext Result.failure(Explained("no private link"))
             try {
                 if (body != null) {
                     c.doOutput = true
@@ -185,8 +187,10 @@ class ServerClient(
     }
 
     /** A package to a file, streamed: it can be 100 MB. */
-    suspend fun downloadSupport(name: String, dest: java.io.File): Result<java.io.File> = withContext(Dispatchers.IO) {
-        val c = open("api/support/$name", timeoutS = 120) ?: return@withContext Result.failure(IOException("no private link"))
+    suspend fun downloadSupport(name: String, dest: java.io.File): Result<java.io.File> =
+        open("api/support/$name", timeoutS = 120)?.let { download(it, dest) } ?: Result.failure(Explained("no private link"))
+
+    private suspend fun download(c: HttpURLConnection, dest: java.io.File): Result<java.io.File> = withContext(Dispatchers.IO) {
         try {
             val status = c.responseCode
             if (status != 200) return@withContext Result.failure(HttpStatus(status))

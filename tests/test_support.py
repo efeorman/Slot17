@@ -119,6 +119,24 @@ class SupportTests(unittest.TestCase):
         self.assertEqual(settings["display_server"], "configured")
         self.assertNotIn("key", json.dumps(settings.get("bluetooth", {})).replace("key_id", ""))
 
+    def test_places_in_an_older_drives_notes_stay_out(self):
+        note = "from the app; phone_utc=1.5; near the bridge; lat=52.370216;lon=-4.895168;kmh=98;acc_m=6"
+        (support.CAPTURES / self.session / "marks").mkdir(exist_ok=True)
+        (support.CAPTURES / self.session / "marks" / ("a" * 32 + ".request.processed")).write_text(json.dumps({"utc": 1.0, "label": "police", "note": note}))
+        with open(support.CAPTURES / self.session / "events.jsonl", "a") as fh:
+            fh.write("\n" + json.dumps({"event_type": "human_observation", "mark_id": "a" * 32, "utc": 1.0, "label": "police", "note": note}) + "\n")
+        for everything in (False, True):
+            _, _, files = self.make(session=self.session, everything=everything)
+            text = "".join(files.values())
+            self.assertEqual(text.count("near the bridge"), 2)
+            for part in ("52.37", "4.895", "kmh=", "acc_m"):
+                self.assertNotIn(part, text)
+
+    def test_a_place_cut_off_anywhere_is_removed(self):
+        place = "; lat=52.370216;lon=-4.895168;kmh=98;acc_m=6"
+        for n in range(len(place) + 1):
+            self.assertNotRegex(support.redact("near the bridge" + place[:n]), r"[0-9]", place[:n])
+
     def test_a_long_line_is_quick_and_redacted_as_before(self):
         """20 December 2026: a user's package of one long drive seemed never to finish; the secret pattern took 27 ms
         for each 40 KB line of the drive's events. Lines with a word it needs still go through it."""
@@ -226,7 +244,7 @@ class SupportTests(unittest.TestCase):
     def test_the_manifest_says_what_is_in_and_what_never_is(self):
         manifest, z, files = self.make()
         stored = json.loads(files["manifest.json"])
-        self.assertEqual(stored["software"], "1.4.0")
+        self.assertEqual(stored["software"], support.version.SOFTWARE)      # what runs, not the file VERSION (1.4.0 here)
         self.assertIn("Bluetooth key", stored["left_out"])
         self.assertIn("REPORT.txt", stored["files"])
         self.assertEqual(stored["dropped_samples_before"], 1310720)

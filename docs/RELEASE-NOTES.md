@@ -3,7 +3,7 @@
 | File | What it is |
 |---|---|
 | `install.sh` | The installer. On the Pi or server, run: `curl -fsSL https://github.com/efeorman/Slot17/releases/latest/download/install.sh \| bash` |
-| `slot17.tar.gz` | Everything else. The installer downloads this by itself |
+| `slot17.tar.gz` | What the Pi and a display server need. The installer downloads this by itself |
 | `Slot17.ipa` | The iPhone app, unsigned. Sign and install it with Signulous or Sideloadly; see the README's step 4 |
 | `Slot17.apk` | The Android app, signed. Open it on the phone to install; see the README's step 4 |
 | `slot17-…-raspios-lite-arm64.img.xz` | The ready-made image for the Raspberry Pi: write it with Raspberry Pi Imager or any other program, and put `slot17.txt` on the card ([slot17.cloud/setup](https://slot17.cloud/setup/) makes it). See the README's step 1 |
@@ -12,6 +12,18 @@
 | `SHA256SUMS` | Checksums, to check a download with `sha256sum -c SHA256SUMS` |
 
 **First installation:** follow the [README](https://github.com/efeorman/Slot17#readme): the server and the Pi (steps 1 to 3), then the [iPhone](https://github.com/efeorman/Slot17#iphone) or [Android](https://github.com/efeorman/Slot17#android) app. No server? See [Without a server](https://github.com/efeorman/Slot17#without-a-server). The one-line installer always installs the latest release.
+
+**New in 1.14.0:** Slot17 does the same detection with about 40% less work for the processor, and needs less memory. **Recording is now off unless you turn it on**, also on a Pi that updates itself. You keep every alert, sound and idle radio, the **History** page, and the buttons for what you saw: a note keeps its time and text, only without a radio recording. The recordings took about 2 GB an hour and were only needed to study signals. Turn them on in the new app (iPhone app 1.16.0, Android app 1.16.0) under **Pi**, **Recording**, or on the Pi with `python3 ~/Slot17/p0/recording.py on`.
+
+The setup is easier: choose the Pi, and Enter at every other question gives a working Pi with Bluetooth, a typing mistake gets another try, and it ends with a list of your choices. Updates keep them. A support package no longer holds places you didn't choose to add. The apps put the place of a note you made in the note they sent to the Pi, and a package of that drive took it along even with **Places and phone data** off. Places now stay on your phone and, with a private link, your own server; older drives are cleaned when a package is made. This needs both the new app and 1.14.0 on the Pi. A package made before that is not cleaned: make a new one instead of forwarding it.
+
+If you use your own display server, update it too (run the installer there again), also when your phone uses Bluetooth: with an older server the recording switch can stay grey.
+
+**New in 1.13.4:** The antenna warning no longer comes while Slot17 is recognising signals: at a quiet place it said "Receiver hears nothing" with radios on the screen. Once something has been recognised, it now waits until ten minutes have passed without any signal recognised. In very busy moments clear signals are checked first, and a click of interference no longer makes a weak signal look strong. Powering off the Pi over Bluetooth works. Alerts through a server need one trip over 4G instead of two (update your server too), and a second phone on Bluetooth gets the latest signals at once. The apps have clearer words for the antenna warning, and the iPhone app shows a connected phone on its Bluetooth page straight away.
+
+iPhone app 1.15.0 and Android app 1.15.0 have a new design, the same on both phones, with four tabs. **Live** shows the signals. **History** holds every alert, with its sound or the reason it stayed silent, and your own notes. **Pi** says what needs attention and what to do about it, and has the connection, the logs and **Get help**. **Settings** has a page per subject. The apps are dark, and you can switch to light under **Settings**, **Screen and battery**. They follow the phone's language: there are 31, and you can choose another under **Settings**, **Language**. A new install asks once. Found a wrong word? Tell us in the Discord. Your settings, private link and pairing stay, and the sound rules are the same.
+
+Also fixed in the apps: signals of the demo are kept apart from your own history. Places never go into the app's log. **Mute 30 s** and **Unmute** in the Android notification always do what the button says. Bluetooth comes back when you open the iPhone app after it slept. A certain combination of levels no longer closes the settings page on Android. The buttons to stop the detector and power off the Pi can be used again when no answer comes. A second tap on the same button says that it was already noted. A spoken reply in Android Auto is understood in every language of the app. Install the new app on the phone; the Pi doesn't do that for you.
 
 **New in 1.13.2:** Slot17 can now find clear signals that were hidden when a short, strong click of interference fell in the same quarter second. Idle radios are also found better in busy moments. The setup check gives its own advice when it sees a chip in firmware-update mode, as an Airspy Mini shows when its small internal switch has moved, and the setup refuses a hotspot name that is too long for Wi-Fi.
 

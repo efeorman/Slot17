@@ -19,7 +19,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 
-/** The Bluetooth link's frames, as shared/parity/ble-frames.json says the car computer makes them. */
+/** The Bluetooth link's frames, as shared/parity/ble-frames.json says the Pi makes them. */
 class BluetoothTest {
     private val fixture = ProtocolJson.parseToJsonElement(
         File(System.getProperty("slot17.parity") ?: "../../shared/parity", "ble-frames.json").readText(),
@@ -34,7 +34,7 @@ class BluetoothTest {
 
     private fun JsonObject.num(k: String): Double? = this[k]?.jsonPrimitive?.doubleOrNull
 
-    /** The pairing code for Bluetooth without a server (27 November 2026), as the car computer makes it. */
+    /** The pairing code for Bluetooth without a server (27 November 2026), as the Pi makes it. */
     @Test
     fun pairingCodes() {
         for (c in fixture["pairing_codes"]!!.jsonArray.map { it.jsonObject }) {
@@ -215,7 +215,7 @@ class BluetoothTest {
         assertEquals("Car 2", decoded?.state?.bluetooth?.name)
         assertEquals(185, decoded?.state?.bluetooth?.mtu)
         assertEquals(true, decoded?.state?.bluetooth?.phonesPair)
-        assertEquals(null, BluetoothState(on = true).phonesPair)        // an older car computer says nothing
+        assertEquals(null, BluetoothState(on = true).phonesPair)        // an older Pi says nothing
     }
 
     // 1.6.0: everything over Bluetooth

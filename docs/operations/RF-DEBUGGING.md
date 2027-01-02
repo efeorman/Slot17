@@ -6,6 +6,10 @@ showed process counters; the separate antenna meter could not share the receiver
 This update exposes and records reception and processing evidence during a normal
 detector run, without a second SDR connection or retuning.
 
+**Since 1.14.0 recording is off by default.** The live figures then still come about once a second, but the detailed
+readings don't go into the drive's log. Turn recording on before a drive you want to study
+([README](../../README.md#recording)).
+
 ## Why signal strength is measurable but distance is ambiguous
 
 The antenna delivers a voltage waveform. Its level depends on transmitter power,
@@ -38,8 +42,8 @@ bar describes reception; interpreting it as far/near can be wrong.
 | Measurement | Available now | Interpretation |
 |---|---|---|
 | Candidate peak above its channel's quiet-time floor | Yes, existing `peak_snr_db` | Relative burst contrast; includes noise and interference effects |
-| Digital I/Q RMS and component headroom | Yes, live and logged | Receiver output level, not calibrated antenna-port power |
-| Per-channel floor, peak and sampled activity | Yes, every completed window | Find changing or concentrated RF background and compare fixed setups |
+| Digital I/Q RMS and component headroom | Yes, live; logged with recording on | Receiver output level, not calibrated antenna-port power |
+| Per-channel floor, peak and sampled activity | Yes, every completed window with recording on, about once a second with it off | Find changing or concentrated RF background and compare fixed setups |
 | Antenna physically connected | Not certified | Low input can prompt inspection; strong interference can exist with a bad antenna |
 | Antenna efficiency, impedance or VSWR | Not measured by this setup | Requires reference measurements and/or appropriate RF test equipment |
 | Absolute received dBm | Not calibrated | Requires a known input and receiver/gain/frequency calibration |
@@ -64,15 +68,15 @@ Start the detector only as directed by [TESTING.md](TESTING.md). In another
 SSH terminal on the Pi, during that same run:
 
 ```bash
-cd /home/pi/Slot17
-python -B p0/status.py --watch --interval 3
+cd ~/Slot17
+python3 -B p0/status.py --watch --interval 3
 ```
 
 Ctrl-C closes this viewer; it does not stop the detector. It never opens the SDR.
 To retain repeated snapshots in an existing test-evidence directory:
 
 ```bash
-python -B p0/status.py --watch --interval 3 --json | tee "$TEST_RUN/live-status.jsonl"
+python3 -B p0/status.py --watch --interval 3 --json | tee "$TEST_RUN/live-status.jsonl"
 ```
 
 Keep the output in a folder for this test. Normal polling reads the
@@ -122,7 +126,8 @@ about the Pi's rated operating range.
 1. Park in a fixed location. Record each arm's length, dipole orientation, cable
    type/length, connectors, mount position, engine/charger state and receiver gains.
    Do not assume a windscreen's coating or cable loss without measurement.
-2. Keep receiver settings fixed. Record at least 30–60 seconds per arrangement,
+2. Keep receiver settings fixed, and turn on **Pi > Recording** first: without it the measurements aren't
+   written down. Record at least 30–60 seconds per arrangement,
    including exact times. Compare A/B/A so a changing RF environment is less easily
    mistaken for improvement. Physical changes are performed by the operator.
 3. Compare both a repeatable wanted signal and its local background. More digital

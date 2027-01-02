@@ -138,6 +138,14 @@ class ConfigTests(unittest.TestCase):
             config.save(self.path, name="a;b")
         self.assertEqual(config.load(self.path)["name"], "Car 2")
 
+    def test_no_before_the_first_set_up_is_kept_without_a_key(self):
+        """A key no phone has made the next setup say "with the key the phones already use"."""
+        self.assertEqual(config.save(self.path, on=False)["key"], None)
+        self.assertFalse(config.load(self.path)["on"])
+        self.assertTrue(config.save(self.path, on=True)["key"])
+        key = config.load(self.path)["key"]
+        self.assertEqual(config.save(self.path, on=False)["key"], key)     # switched off later: kept
+
     def test_public_never_holds_the_key(self):
         settings = config.save(self.path, on=True)
         shown = json.dumps(config.public(settings))
@@ -325,6 +333,18 @@ class LinkTests(LinkBase):
         kinds = [frames.decode(f, KEY)["kind"] for f in self.p.notified]
         self.assertEqual(kinds, ["matches", "status", "channels"])
         self.assertEqual((self.link.sent_frames, self.link.sent_matches), (3, 1))
+
+    def test_a_second_phone_is_noticed_by_its_read(self):
+        self.link.event("read", 185)            # the first phone reads, then subscribes
+        self.p.subscribed = True
+        self.link.event("subscribed", True)
+        self.assertEqual(self.link.status()["joins"], 0)
+        self.t[0] += 30
+        self.lines.clear()
+        self.link.event("read", 100)
+        self.link.event("read", 100)            # the rest of the same answer
+        self.assertEqual(self.link.status()["joins"], 1)
+        self.assertEqual([line["joins"] for line in self.lines], [1], "told to the publisher at once")
 
     def test_nothing_is_encoded_while_no_phone_listens(self):
         self.link.event("registered", None)

@@ -11,6 +11,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 
@@ -19,6 +20,9 @@ REQUIRED_TESTS = ("test_detection.py", "test_local_config.py", "test_health.py",
                   "test_reliability.py", "test_runtime.py", "test_review_fixes.py", "test_receivers.py",
                   "test_rtlsdr.py", "test_autocal.py", "test_rtl_split.py")
 MIN_TESTS = 70
+# The full suite runs in this many processes, one after the other (1.14.0). In one process everything the tests
+# load adds up, 1.7 GB on the development PC; a computer with 1 or 2 GB may not have that. Every test still runs.
+PARTS = 3
 
 # --tests-if-changed, for the start of every drive. Until 1.2.8 each start ran the whole suite (32 to 34 s
 # on the car computer) before the receiver opened, ready 44 s after power and 76 s after an update -
@@ -200,6 +204,60 @@ def full_seconds(record):
     return seconds / UPDATE_SHARE if record.get("update_mode") else seconds
 
 
+def end_with_parent(parent):
+    """On Linux a part ends when the preflight that started it is gone: the updater stops one that takes too long,
+    and its part would otherwise go on beside the detector."""
+    if sys.platform != "linux":
+        return
+    import ctypes
+    import signal
+    ctypes.CDLL(None).prctl(1, signal.SIGKILL)          # PR_SET_PDEATHSIG
+    if os.getppid() != parent:                          # it was gone before the line above
+        os._exit(1)
+
+
+def run_part(result_file, folder, names):
+    """One part of the suite, in a process of its own (see PARTS): its verdict goes to `result_file`."""
+    sys.path.insert(0, folder)
+    suite = unittest.defaultTestLoader.loadTestsFromNames(names)
+    count = suite.countTestCases()
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    Path(result_file).write_text(json.dumps({
+        "tests": count, "skips": skipped(result), "detail": failures(result),
+        "failed": [test.id() for test, _ in result.failures + result.errors], "passed": result.wasSuccessful()}),
+        encoding="utf-8")
+    return 0
+
+
+def run_parts(folder, parts=PARTS, stderr=None):
+    """Every test module in `folder`, in `parts` processes one after the other. The parts' verdicts as one, with
+    `broken`: what ended without one (a crash, or stopped by the system for lack of memory)."""
+    names = sorted(p.stem for p in Path(folder).glob("test_*.py"))
+    env = dict(os.environ, SLOT17_TEST_DEPTH=str(int(os.environ.get("SLOT17_TEST_DEPTH", "0")) + 1))
+    total = {"tests": 0, "skips": {}, "detail": [], "failed": [], "passed": True, "broken": []}
+    with tempfile.TemporaryDirectory() as tmp:
+        for k in range(min(parts, len(names))):
+            mine, out = names[k::parts], Path(tmp) / f"{k}.json"
+            code = subprocess.run([sys.executable, "-B", str(Path(__file__).resolve()), "--part", str(out), str(os.getpid()),
+                                   str(folder), *mine], stderr=stderr, env=env).returncode
+            try:
+                got = json.loads(out.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                got = {"tests": 0, "skips": {}, "detail": [], "failed": [], "passed": False}
+                code = code or "0, without a verdict"
+            if code:                        # also after its verdict was written: it crashed while ending
+                got["passed"] = False
+                total["broken"].append(f"part {k + 1} of the tests stopped early (exit {code}"
+                                       f"{', killed: probably too little memory' if code == -9 else ''})")
+            total["tests"] += got["tests"]
+            for why, n in got["skips"].items():
+                total["skips"][why] = total["skips"].get(why, 0) + n
+            total["detail"] = (total["detail"] + got["detail"])[:10]
+            total["failed"] += got["failed"]
+            total["passed"] = total["passed"] and got["passed"]
+    return total
+
+
 def choose_run(record, tree):
     """'smoke' when this exact tree passed the full suite and fewer than FULL_EVERY - 1 smoke starts followed, or
     always for that tree on a computer whose full suite takes longer than FULL_AT_START_MAX_S."""
@@ -249,6 +307,9 @@ def slow_note(failed, why=""):
 
 
 def main():
+    if sys.argv[1:2] == ["--part"]:                     # started by run_parts
+        end_with_parent(int(sys.argv[3]))
+        return run_part(sys.argv[2], sys.argv[4], sys.argv[5:])
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--offline", action="store_true", help="explicit no-hardware mode (also the default)")
     ap.add_argument("--tests", action="store_true", help="run the full offline regression suite")
@@ -324,26 +385,29 @@ def main():
             elif not errors:
                 write_record(dict(record, smoke_starts=int(record.get("smoke_starts", 0)) + 1))
         else:
-            suite = unittest.defaultTestLoader.discover(str(root / "tests"))
             have = {p.name for p in (root / "tests").glob("test_*.py")}
             missing = sorted(set(REQUIRED_TESTS) - have)
-            if missing or suite.countTestCases() < MIN_TESTS:
-                errors.append(f"regression suite is incomplete: {suite.countTestCases()} tests; missing {missing or 'none'}")
+            if missing:
+                errors.append(f"regression suite is incomplete: missing {missing}")
+            elif int(os.environ.get("SLOT17_TEST_DEPTH", "0")) > 1:
+                # The updater's test starts the suite once more, in a copy. Any deeper is a test starting itself.
+                errors.append("the tests started the tests: stopped")
             else:
                 began = time.monotonic()
-                result = unittest.TextTestRunner(verbosity=2).run(suite)
+                result = run_parts(root / "tests")
                 seconds = time.monotonic() - began
-                skips = skipped(result)
-                detail = failures(result)
-                failed = [test.id() for test, _ in result.failures + result.errors]
+                skips, detail, failed = result["skips"], result["detail"], result["failed"]
+                errors += result["broken"]
+                if not result["broken"] and result["tests"] < MIN_TESTS:
+                    errors.append(f"regression suite is incomplete: {result['tests']} tests")
                 slow = only_slow(failed, args.strict)
                 if slow:
                     notes.append(slow_note(slow, slowed_down()))
-                if failed and not slow:
+                if not result["passed"] and not slow and not result["broken"]:
                     errors.append("regression tests failed")
                 elif not errors and tree is not None:
                     # How long it took tells the next starts and the updater how slow this computer is.
-                    write_record({"fingerprint": tree, "smoke_starts": 0, "tests": suite.countTestCases(),
+                    write_record({"fingerprint": tree, "smoke_starts": 0, "tests": result["tests"],
                                   "seconds": round(seconds, 1), "update_mode": bool(os.environ.get("SLOT17_UPDATE_TEST")),
                                   **({"realtime_failed": slow} if slow else {})})
     check = None

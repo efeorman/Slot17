@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 import WidgetKit
@@ -12,29 +13,43 @@ struct ActionState: Equatable {
 
 final class AppModel: ObservableObject {
     enum Tab: String, CaseIterable, Identifiable {
-        case live = "Live", sightings = "Sightings", pi = "Pi", logs = "Logs", settings = "Settings"
+        case live, history, pi, settings
         var id: String { rawValue }
     }
 
     @Published var tab: Tab = .live
+    /// A page that lists the app's log is open; see `refresh`.
+    var showsLog = false { didSet { if showsLog != oldValue { refresh() } } }
+    /// The diagnostics page is open.
+    var showsDiagnostics = false { didSet { if showsDiagnostics != oldValue { refresh() } } }
     @Published private(set) var headline = HeadlineStatus(level: .idle, title: "Starting…", detail: "")
     @Published private(set) var chain: [ChainItem] = []
     @Published private(set) var meters: [MeterRow] = []
     @Published private(set) var moreChannels = 0
     /// Channels in the list without the weak idle radios, for the tile's count of others (1.13.0).
     private var activeChannels = 0
-    /// The channels beyond the three meters, most important first, at most six.
+    /// The channels beyond the three meters, most important first.
     @Published private(set) var extraMeters: [MeterRow] = []
     @Published private(set) var showBars = false
     @Published private(set) var receiverQuiet = false
     @Published private(set) var mutedSeconds = 0
     @Published private(set) var soundLine = ""
     @Published private(set) var soundOK = false
+    /// The sound stopped after a problem and is being started again.
+    @Published private(set) var soundRecovering = false
     /// What became of the last sound test, in words; empty before one.
     @Published private(set) var soundTest = ""
     @Published private(set) var soundTestOK = true
-    @Published private(set) var sightings: [Sighting] = []
-    @Published private(set) var alerts: [AlertRecord] = []
+    /// The lists of History. In the demo they are the demo's own and the real ones stand aside.
+    @Published private var records = DriveRecords()
+    private(set) var sightings: [Sighting] {
+        get { records.sightings }
+        set { records.sightings = newValue }
+    }
+    private(set) var alerts: [AlertRecord] {
+        get { records.alerts }
+        set { records.alerts = newValue }
+    }
     @Published private(set) var logLines: [String] = []
     @Published private(set) var serverLogs: [ServerLogEntry] = []
     @Published private(set) var serverLogsNote = ""
@@ -44,10 +59,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var stopAction = ActionState()
     /// The Pushover switch on the car computer: what was last asked from this phone.
     @Published private(set) var pushoverAction = ActionState()
+    @Published private(set) var recordingAction = ActionState()
     @Published private(set) var doctorAction = ActionState()
     @Published private(set) var noticePermission = "Not asked yet"
     /// What this phone asked for, until the car computer reports the same (or the request fails).
     @Published private(set) var pushoverWanted: Bool?
+    @Published private(set) var recordingWanted: Bool?
     @Published private(set) var diagnostics: [(String, String)] = []
     @Published private(set) var hasLink = false
     @Published private(set) var linkHost = ""
@@ -65,6 +82,10 @@ final class AppModel: ObservableObject {
             // Remember what the operator changed by hand, so the server's file leaves it alone.
             // (Setting a property inside its own didSet does not call didSet again.)
             if !applyingRemote { settings.overrides.formUnion(AlertSettings.changedKeys(oldValue, settings)) }
+            if oldValue.sound, !settings.sound {
+                engine.clearWaiting()
+                cancelSounds("sound is switched off")
+            }
             if settings.standbySound != oldValue.standbySound {
                 note("sound for radios on standby: \(settings.standbySound.rawValue)")
             }
@@ -72,7 +93,7 @@ final class AppModel: ObservableObject {
             applyAudioSettings()
             location.trackEvery = settings.trackEvery
             if settings.recordLocation != oldValue.recordLocation {
-                if settings.recordLocation { location.start() } else { location.stop() }
+                if settings.recordLocation { location.start(asking: true) } else { location.stop() }
             }
             if settings.summaryWindow != oldValue.summaryWindow { recomputeSummary() }
             if settings.liveActivity && !oldValue.liveActivity { liveTile?.allowImmediateStart() }
@@ -83,10 +104,15 @@ final class AppModel: ObservableObject {
     @Published var demo = false {
         didSet {
             guard demo != oldValue else { return }
+            newSession()
             resetLink()
-            tracker.demo = demo
             demoStart = Mono.now()
-            if demo { client.closeStream() } else { connect() }
+            if demo { client.closeStream() }
+            applyDemo()
+            if !demo {
+                connect()
+                takePendingMarks()
+            }
             refresh()
         }
     }
@@ -98,6 +124,8 @@ final class AppModel: ObservableObject {
     private var remote: RemoteConfig?
     private var remoteVersion: String?
     private var soundRetryNeeded = false
+    /// The server's sounds still on their way.
+    private var soundsLoading: Set<SoundKind> = []
     private var lastConfigFetch = -Double.infinity
     private var carGoneSince: Double?
     private var driveUploadDoneThisStop = false
@@ -125,12 +153,15 @@ final class AppModel: ObservableObject {
     private var driveRetryAt = -Double.infinity
     /// Bumped whenever the link changes, so a late answer from the previous server is ignored.
     private var linkGeneration = 0
+    /// The link, the pairing and the demo, for work that takes a while (`newSession`).
+    private let session = Session()
+    private var soundLedger = SoundLedger()
     private var lastCarLiveAt = -Double.infinity
     private var tickInterval = 0.25
     private var phoneReports: PhoneReports?
     private var linkWarningRefusalNoted = false
     private var listeningSince = Mono.now()
-    private var expectingSilence = false
+    private var expectedStop = ExpectedStop()
     private var noDataSince: Double?
     private var demoStart = Mono.now()
     private var demoSeq = 0
@@ -161,8 +192,8 @@ final class AppModel: ObservableObject {
 
     init() {
         settings = JSONStore.load("settings.json", as: AlertSettings.self) ?? AlertSettings()
-        sightings = JSONStore.load("sightings.json", as: [Sighting].self) ?? []
-        alerts = JSONStore.load("alerts.json", as: [AlertRecord].self) ?? []
+        records = DriveRecords(alerts: JSONStore.load("alerts.json", as: [AlertRecord].self) ?? [],
+                               sightings: JSONStore.load("sightings.json", as: [Sighting].self) ?? [])
         audio.log = { [weak self] in self?.note($0) }
         audio.onResult = { [weak self] in self?.soundResult($0) }
         audio.onStateChange = { [weak self] in self?.refresh() }
@@ -179,7 +210,14 @@ final class AppModel: ObservableObject {
             if self.listening { self.updateLiveTile(Mono.now()) }
         }
         bluetooth.note = { [weak self] in self?.note($0) }
+        bluetooth.otherPi = { [weak self] in
+            guard let self else { return }
+            self.newSession()
+            self.records.failUnsent(Self.linkChangedDetail)     // kept here, never for the next Pi
+            self.saveSightings()
+        }
         support.client = client
+        support.session = session
         support.sendOp = { [weak self] kind, fields, apply in self?.sendOp(kind: kind, fields: fields, update: apply) }
         support.carState = { [weak self] in self?.demo == true ? nil : self?.carStateNow }
         support.phoneFiles = { [weak self] log, places, then in self?.supportPhoneFiles(log: log, places: places, then: then) }
@@ -212,7 +250,7 @@ final class AppModel: ObservableObject {
         loadLink()
         loadCachedConfig()
         #if DEBUG
-        if arguments.contains("--demo") { demo = true; tracker.demo = true }
+        if arguments.contains("--demo") { demo = true; applyDemo() }
         if let at = arguments.firstIndex(of: "--tab"), at + 1 < arguments.count,
            let wanted = Tab(rawValue: arguments[at + 1]) { tab = wanted }
         #endif
@@ -315,8 +353,14 @@ final class AppModel: ObservableObject {
     private func freshForTests() {
         Keychain.delete()
         log.clear()
-        sightings = []
-        alerts = []
+        records = DriveRecords()
+        for name in ["alerts.json", "sightings.json"] {
+            try? FileManager.default.removeItem(at: Self.configCache.deletingLastPathComponent().appendingPathComponent(name))
+        }
+        MarkInbox.standard.clear()
+        LinkBoundary.since = Date(timeIntervalSince1970: 0)
+        LinkBoundary.pairedSince = Date(timeIntervalSince1970: 0)
+        UserDefaults.standard.removeObject(forKey: Self.driveMoreKey)
         settings = AlertSettings()
         location.clearTrack()
         try? FileManager.default.removeItem(at: Self.configCache)
@@ -340,11 +384,18 @@ final class AppModel: ObservableObject {
 
     /// Returns a reason if the text is not a private link.
     func setLink(_ text: String) -> String? {
-        guard ServerLink.parse(text) != nil else { return "That is not a private link. It looks like http://address:port/?key=..." }
-        guard Keychain.save(text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return "The phone could not store it." }
-        let previousHost = linkHost
+        guard let link = ServerLink.parse(text) else { return "That is not a private link. It looks like http://address:port/?key=..." }
+        // Another key can be another account on the same host, so any change counts. The boundary comes before the link:
+        // whenever the app ends in between, no older record can reach the new server.
+        let other = link != client.link, before = LinkBoundary.since
+        if other { LinkBoundary.since = Date() }
+        guard Keychain.save(text.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            LinkBoundary.since = before
+            return "The phone could not store it."
+        }
+        if other { newSession() }
         loadLink()
-        if linkHost != previousHost { forgetServerSettings() }
+        if other { forgetServerSettings() }
         resetLink()
         connect()
         note("private link changed; server \(linkHost)")
@@ -355,9 +406,33 @@ final class AppModel: ObservableObject {
     func removeLink() {
         Keychain.delete()
         client.closeStream()
+        newSession()
         loadLink()
         resetLink()
         refresh()
+    }
+
+    /// Another link, another Pi, or the demo on or off: work under way ends here, and nothing of it shows or sounds.
+    private func newSession() {
+        cancelSounds("the sound failed: cut off, and the audio was needed for something else")
+        soundLedger.clear()
+        session.change()
+        clearPending()
+        stopAttempt.clear()
+        // Also what already ended well: an old power off must not explain a new fault.
+        powerOff = ActionState()
+        stopAction = ActionState()
+        forgetServerAnswers()
+    }
+
+    /// What the previous server said, and uploads to it that will not be heard of again.
+    private func forgetServerAnswers() {
+        driveUpload = ActionState()
+        logUpload = ActionState()
+        serverLogs = []
+        serverLogsNote = ""
+        driveRetryAt = -Double.infinity
+        support.linkChanged()
     }
 
     /// Another server's rules, words and sounds must not stay in use on this one.
@@ -367,11 +442,9 @@ final class AppModel: ObservableObject {
         remoteVersion = nil
         soundRetryNeeded = false
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "lastDriveUpload")
-        for index in sightings.indices where sightings[index].needsSending {
-            sightings[index].phase = .failed
-            sightings[index].detail = "Not sent: the private link changed"
-        }
-        JSONStore.save(sightings, "sightings.json")
+        UserDefaults.standard.set(false, forKey: Self.driveMoreKey)
+        records.failUnsent(Self.linkChangedDetail)
+        saveSightings()
         applyingRemote = true
         var updated = settings
         updated.restoreBuiltInRules()
@@ -385,14 +458,36 @@ final class AppModel: ObservableObject {
         configStatus = "Built-in settings"
     }
 
+    static let demoNote = Demo.note
+    private static let linkChangedDetail = "Not sent: the private link changed"
+    /// Entering: the real lists stand aside and nothing reaches the Pi. Leaving: they come back, the demo's go.
+    private func applyDemo() {
+        tracker.demo = demo
+        bluetooth.demo = demo
+        support.demo = demo
+        location.setDemo(demo)
+        // On disk before the demo begins: the app may be ended at any moment in it.
+        if demo { saveHistory(); saveSightings(); JSONStore.flush() }
+        if demo { records.enterDemo() } else { records.leaveDemo() }
+        serverLogs = []
+        serverLogsNote = ""
+        saveHistory()
+        recomputeSummary()
+    }
+
+    private func saveSightings() { JSONStore.save(records.saved.sightings, "sightings.json") }
+
     private func resetLink() {
         linkGeneration += 1
+        // Their answers will be dropped: asked for again with the next settings.
+        if !soundsLoading.isEmpty { soundRetryNeeded = true }
+        soundsLoading = []
         probing = false
         tracker.reset()
         engine = AlertEngine()
         wasLiveAt = nil
         linkToneOutageDone = false
-        expectingSilence = false
+        expectedStop = ExpectedStop()
         lastProbeAt = -Double.infinity
     }
 
@@ -456,6 +551,7 @@ final class AppModel: ObservableObject {
         applyingRemote = false
         banner = config.message ?? ""
         soundRetryNeeded = false
+        soundsLoading = []
         var newStyle = DisplayStyle()
         newStyle.apply(config.display)
         if newStyle != style { style = newStyle }
@@ -473,9 +569,11 @@ final class AppModel: ObservableObject {
     }
 
     private func loadServerSound(_ kind: SoundKind, _ name: String) {
-        let generation = linkGeneration
+        let generation = linkGeneration, version = remoteVersion
+        soundsLoading.insert(kind)
         client.fetchSound(name) { [weak self] result in
-            guard let self, generation == self.linkGeneration else { return }
+            guard let self, generation == self.linkGeneration, version == self.remoteVersion else { return }
+            self.soundsLoading.remove(kind)
             if case .success(let data) = result, let samples = self.audio.samples(fromWAV: data) {
                 self.audio.setSound(kind, samples: samples)
                 self.note("sound \(kind.rawValue) now plays \(name) from the server")
@@ -559,7 +657,7 @@ final class AppModel: ObservableObject {
                           channels: message.state?.channels ?? [], scope: tracker.scope)
         }
         flushMatches()
-        applyOps(message.ops ?? [], command: message.command)
+        applyOps(message.ops ?? [], command: message.command, at: message.command?.age.map { message.serverMono - $0 })
     }
 
     /// Matches from the server: counted for the route figures, and an alert first heard over Bluetooth takes the
@@ -570,6 +668,7 @@ final class AppModel: ObservableObject {
             let key = MatchKey.of(match)
             bluetooth.serverMatch(key, at: now)
             if let index = alerts.firstIndex(where: { $0.id == "bt:" + key }) {
+                soundLedger.renamed(alerts[index].id, match.id)
                 alerts[index].id = match.id
                 historyDirty = true
             }
@@ -578,6 +677,7 @@ final class AppModel: ObservableObject {
 
     /// Matches over Bluetooth: their age counts from when they arrived, so no server clock is needed.
     private func bluetoothMatches(_ matches: [MatchRow], receivedAt: Double) {
+        guard !demo else { return }
         engine.ingest(matches, frame: nil, channels: bluetooth.feed.channels, scope: tracker.scope, receivedAt: receivedAt)
         flushMatches()
         refresh()
@@ -586,16 +686,28 @@ final class AppModel: ObservableObject {
 
     private func flushMatches() {
         let now = Mono.now()
+        var started: [Int] = []
         let context = AlertEngine.Context(
-            now: now, live: tracker.live(now) || bluetooth.feed.live(now), mayHold: tracker.mayHoldMatches(now), scope: tracker.scope,
+            now: now, live: tracker.live(now) || (!demo && bluetooth.feed.live(now)), mayHold: tracker.mayHoldMatches(now), scope: tracker.scope,
             settings: settings, armed: audio.armed, audioProblem: audio.problem, mutedUntil: mutedUntil,
             age: { [tracker] waiting in
                 if let receivedAt = waiting.receivedAt { return waiting.match.age + (now - receivedAt) }
                 guard let frame = waiting.frame else { return .infinity }
                 return waiting.match.age + tracker.elapsed(frame, now)
             },
-            play: { [audio] in audio.play($0) })
-        for decision in engine.flush(context) { record(decision) }
+            play: { [audio, self] in
+                let tag = soundLedger.next()
+                let refused = audio.play($0, tag: tag)
+                if refused == nil { started.append(tag) }
+                return refused
+            })
+        // One sound for each alert that played, in the same order.
+        for decision in engine.flush(context) {
+            if case .played = decision.outcome, !started.isEmpty {
+                soundLedger.belongs(started.removeFirst(), to: decision.id, sound: decision.sound)
+            }
+            record(decision)
+        }
     }
 
     private func record(_ d: AlertDecision) {
@@ -610,7 +722,7 @@ final class AppModel: ObservableObject {
             note(String(format: "silent for L%d, %@: %@", d.channel, Self.db(d.strength), why))
         }
         alerts.insert(AlertRecord(id: d.id, at: Date(), channel: d.channel, strength: d.strength, age: d.age,
-                                  sound: sound, reason: reason, place: settings.recordLocation ? location.place : nil,
+                                  sound: sound, reason: reason, place: settings.recordLocation && !demo ? location.place : nil,
                                   rule: d.rule), at: 0)
         if alerts.count > 1000 { alerts.removeLast(alerts.count - 1000) }
         historyDirty = true
@@ -625,20 +737,43 @@ final class AppModel: ObservableObject {
         value.map { String(format: "%.1f dB", $0) } ?? "no strength"
     }
 
+    private static let mutedReason = "muted by the speaker button"
+    private var cancelReason = AppModel.mutedReason
+
+    /// Sounds that have not begun do not begin any more; their alerts say why.
+    private func cancelSounds(_ reason: String) {
+        cancelReason = reason
+        audio.cancelWaiting()
+        cancelReason = Self.mutedReason
+    }
+
+    /// The alert whose sound was not heard says so. Nothing for the sounds of no alert, or of an earlier session.
+    private func notHeard(_ kind: SoundKind, _ tag: Int?, _ reason: String) {
+        guard let tag, let alert = soundLedger.take(tag) else { return }
+        if let index = alerts.firstIndex(where: { $0.id == alert.id }) {
+            alerts[index].sound = nil
+            alerts[index].reason = reason
+            historyDirty = true
+            recomputeSummary()
+        }
+        engine.soundFailed(kind, sound: alert.sound)
+    }
+
     private func soundResult(_ result: AudioAlerts.Result) {
         switch result {
-        case .played(let kind, let peak, true):
+        case .played(let kind, let peak, true, _):
             // The mixer gave signal for the sound's whole length. Whether a speaker made it, the app cannot know.
             note(String(format: "sound test played: %@, peak %.1f dBFS, output %@", kind.rawValue, peak, audio.routeName))
             soundTestOK = true
             soundTest = settings.volume < 0.05
                 ? "Test sent to \(audio.routeName), but the app's volume is at zero."
                 : "Test sent to \(audio.routeName). Heard nothing? Turn up the volume there while it plays."
-        case .failed(let kind, let why, true):
+        case .failed(let kind, let why, true, _):
             note("PROBLEM sound test \(kind.rawValue) \(why)")
             soundTestOK = false
             soundTest = "Test not played: \(why). Try again; if it stays silent, close the app and open it again."
-        case .played(let kind, let peak, false):
+        case .played(let kind, let peak, false, let tag):
+            if let tag { _ = soundLedger.take(tag) }
             // Standby pips: a count once a minute at most, not a line each.
             if kind == .standby || kind == .standbyClose {
                 standbyPips += 1
@@ -650,23 +785,22 @@ final class AppModel: ObservableObject {
                 return
             }
             note(String(format: "sound played: %@, peak %.1f dBFS, output %@", kind.rawValue, peak, audio.routeName))
-        case .failed(let kind, let why, false):
+        case .cancelled(let kind, let tag):
+            // Muted before it began: the match behind it was silent after all.
+            note("\(kind.rawValue) cancelled before it started")
+            notHeard(kind, tag, cancelReason)
+        case .failed(let kind, let why, false, let tag):
             note("PROBLEM sound \(kind.rawValue) \(why)")
-            engine.soundFailed(kind)
-            if let index = alerts.firstIndex(where: { $0.sound == kind && Date().timeIntervalSince($0.at) < 15 }) {
-                alerts[index].sound = nil
-                alerts[index].reason = "the sound failed: \(why)"
-                historyDirty = true
-                recomputeSummary()
-                refresh()
-                if listening, !asleep { updateLiveTile(Mono.now()) }    // it must not go on naming a beep nobody heard
-            }
+            notHeard(kind, tag, "the sound failed: \(why)")
+            refresh()
+            if listening, !asleep { updateLiveTile(Mono.now()) }    // it must not go on naming a beep nobody heard
         }
     }
 
     // MARK: The regular tick
 
     private func startTick() {
+        guard tickTimer == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + tickInterval, repeating: tickInterval, leeway: .milliseconds(50))
         timer.setEventHandler { [weak self] in self?.tick() }
@@ -709,7 +843,8 @@ final class AppModel: ObservableObject {
         checkAutoSleep(now)
         checkDriveEnded(now)
         bluetooth.settle(now)
-        checkBluetoothSent(now)
+        support.settle(now)
+        checkPending(now)
         updateLocationPower(now)
         resendPending(now)
         checkFaultNotices(now)
@@ -745,7 +880,7 @@ final class AppModel: ObservableObject {
         // How late the car's data is, by the fresher route: a slow server never calls Bluetooth's data late.
         var carAge: Double? = tracker.frame != nil ? tracker.carAge(now) : nil
         if bluetoothLive { carAge = min(carAge ?? .infinity, bluetooth.feed.dataAge(now)) }
-        return LiveTileBuilder.make(.init(
+        var tile = LiveTileBuilder.make(.init(
             linkLost: !carFresh && !bluetoothLive && !demo, detectorRunning: tracker.detectorActive || bluetoothLive || demo,
             receiverQuiet: receiverQuiet, top: meters.first,
             lastAlert: lastBeep,
@@ -755,6 +890,8 @@ final class AppModel: ObservableObject {
             software: softwareNote(now),
             othersActive: max(0, activeChannels - 1),
             carAge: carAge))
+        tile.lang = I18n.code
+        return tile
     }
 
     /// The tile's word about the car computer's software, for a few minutes after its state changes: once per
@@ -841,17 +978,24 @@ final class AppModel: ObservableObject {
     }
 
     private func checkEquipmentTones(_ now: Double) {
-        guard !demo, audio.armed, settings.sound, now >= mutedUntil else { return }
+        guard !demo else { return }
         // Live by either route: with the server gone and Bluetooth live there is nothing to warn about (1.6.0).
         let live = tracker.live(now) || bluetooth.feed.live(now)
+        // A stop asked for is expected silence. One by itself (1.6.0 car computers say why) is not: the warning plays.
+        // Followed with the sound off or muted too, because the fault notices use it.
+        let detectorNow = serverCarFresh(now) ? tracker.frame?.message.state?.detector : bluetooth.feed.currentDetector(now)
+        expectedStop.step(live: live, state: detectorNow?.state, reasons: detectorNow?.reasons ?? [], now: now)
+        let expectingSilence = expectedStop.expected
+        // The Pi goes on, or stopped for a reason of its own: a stop that was done explains nothing any more.
+        if !expectingSilence {
+            if powerOff.level == .ok, !powerOff.busy { powerOff = ActionState() }
+            if stopAction.level == .ok, !stopAction.busy { stopAction = ActionState() }
+        }
+        guard audio.armed, settings.sound, now >= mutedUntil else { return }
         if live {
             wasLiveAt = now
             linkToneOutageDone = false
-            expectingSilence = false
         }
-        // A stop asked for is expected silence. One by itself (1.6.0 car computers say why) is not: the warning plays.
-        let detectorNow = serverCarFresh(now) ? tracker.frame?.message.state?.detector : bluetooth.feed.currentDetector(now)
-        if detectorNow?.state == "stopped" && (detectorNow?.reasons ?? []).isEmpty { expectingSilence = true }
         if settings.linkLostTone, let last = wasLiveAt, !live, !expectingSilence, !linkToneOutageDone,
            now - last >= settings.linkLostAfter {
             playLinkWarning(String(format: "link lost for %.0f s: playing the warning, silence no longer means anything", settings.linkLostAfter))
@@ -875,7 +1019,7 @@ final class AppModel: ObservableObject {
         guard settings.faultNotices, !demo, let notices else { return }
         let detector = piState?.detector
         let input = FaultNotices.Input(detectorState: detector?.state, reasons: detector?.reasons ?? [],
-                                       receiverQuiet: receiverQuiet, expectingSilence: expectingSilence)
+                                       receiverQuiet: receiverQuiet, expectingSilence: expectedStop.expected)
         if let notice = faultNotices.step(input, now: now) { notices.post(notice) }
     }
 
@@ -923,10 +1067,13 @@ final class AppModel: ObservableObject {
     private func goToSleep(_ why: String) {
         asleep = true
         note("going to sleep: \(why)")
+        audio.cancelWaiting()
         audio.disarm(why)
         location.stop()
         client.closeStream()
         bluetooth.stop()
+        tickTimer?.cancel()
+        tickTimer = nil
         if liveTile?.isRunning == true {
             liveTile?.end(final: endedTileState(Mono.now()), reason: "asleep", immediately: false)
         }
@@ -985,62 +1132,50 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The last upload was a part of what there was.
+    private static let driveMoreKey = "slot17.driveMore"
+
     private var hasNewDriveData: Bool {
-        alerts.contains { $0.at > lastDriveUpload } || sightings.contains { $0.seenAt > lastDriveUpload }
+        DriveExport.pending(more: UserDefaults.standard.bool(forKey: Self.driveMoreKey), sentUntil: lastDriveUpload, alerts: alerts, sightings: sightings)
     }
 
     /// Alerts, sightings and the location track since the last upload, as one JSON file on the server.
     func uploadDriveData(automatic: Bool = false) {
-        let from = lastDriveUpload
-        var until = Date()
-        let everything = until
-        struct DriveData: Encodable {
-            let kind = "slot17-drive-data"
-            let app: String
-            let from: Date
-            let until: Date
-            let settings: AlertSettings
-            let alerts: [AlertRecord]
-            let sightings: [Sighting]
-            let track: [LocationService.TrackPoint]
-        }
-        let waitingAlerts = alerts.filter { $0.at > from }.sorted { $0.at < $1.at }
-        let waitingTrack = location.track.filter { $0.at > from }.sorted { $0.at < $1.at }
-        let recentSightings = sightings.filter { $0.seenAt > from.addingTimeInterval(-3600) }
-        var data = DriveData(app: Self.version, from: from, until: until, settings: settings, alerts: waitingAlerts,
-                             sightings: recentSightings, track: waitingTrack)
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        guard var body = try? encoder.encode(data) else { return }
-        // The server takes at most 1 MB. Too much goes in parts, oldest first, up to a point in time
-        // that only moves when a part is stored, so no record is ever skipped.
-        var limit = 800
-        while body.count > 950_000, limit >= 25 {
-            let part = Array(waitingAlerts.prefix(limit)), track = Array(waitingTrack.prefix(limit * 5))
-            let ends = [part.count < waitingAlerts.count ? part.last?.at : nil, track.count < waitingTrack.count ? track.last?.at : nil].compactMap { $0 }
-            let oldestFirst = recentSightings.sorted { $0.seenAt < $1.seenAt }
-            let marks = Array(oldestFirst.prefix(limit))
-            let markEnd = marks.count < oldestFirst.count ? marks.last?.seenAt : nil
-            until = (ends + [markEnd].compactMap { $0 }).min() ?? everything
-            data = DriveData(app: Self.version, from: from, until: until, settings: settings, alerts: part.filter { $0.at <= until },
-                             sightings: marks.filter { $0.seenAt <= until }, track: track.filter { $0.at <= until })
-            body = (try? encoder.encode(data)) ?? body
-            limit /= 2
-        }
-        let partial = until < everything
-        let sentUntil = until, sent = data
+        guard !demo, !driveUpload.busy else { return }
         driveUpload = .init(text: "Sending…", busy: true)
-        client.uploadLog(body) { [weak self] result in
+        // The end before the lists: an alert that comes while they are encoded belongs to the next upload.
+        let until = Date(), same = session.token()
+        let version = Self.version, from = lastDriveUpload, since = LinkBoundary.since, settings = settings
+        let alerts = alerts, sightings = sightings, track = location.track
+        // A day's records take a moment to encode: not on the main thread, where the beeps start.
+        DispatchQueue.global(qos: .utility).async {
+            let part = DriveExport.part(app: version, from: from, now: until, linkSince: since, settings: settings,
+                                        alerts: alerts, sightings: sightings, track: track)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, same() else { return }
+                guard let part else { self.driveUpload = ActionState(); return }
+                self.upload(part, automatic: automatic)
+            }
+        }
+    }
+
+    private func upload(_ part: DriveExport.Part, automatic: Bool) {
+        let partial = part.partial, sentUntil = part.until, sent = part.data, same = session.token()
+        client.uploadLog(part.body) { [weak self] result in
             guard let self else { return }
             switch result {
             case .success(let reply):
                 let name = (try? JSONSerialization.jsonObject(with: reply) as? [String: Any])?["name"] as? String ?? "on the server"
+                // The server has it, whatever changed here meanwhile (another link drops the answer itself).
                 UserDefaults.standard.set(sentUntil.timeIntervalSince1970, forKey: "lastDriveUpload")
+                UserDefaults.standard.set(partial, forKey: Self.driveMoreKey)
+                guard same() else { return }
                 if partial { self.driveUploadDoneThisStop = false }   // the next part follows by itself
                 self.driveUpload = .init(text: "\(automatic ? "Sent automatically" : "Sent") as \(name)\(partial ? ", more to come" : "")", level: .ok)
                 self.note("drive data sent as \(name) (\(sent.alerts.count) alerts, \(sent.sightings.count) sightings, \(sent.track.count) places)\(partial ? ", more to come" : "")")
                 self.refreshServerLogs()
             case .failure(let error):
+                guard same() else { return }
                 self.driveUpload = .init(text: "Could not send: \(error.localizedDescription). It stays on this phone and will be tried again.", level: .bad)
                 if automatic {
                     self.driveUploadDoneThisStop = false
@@ -1057,6 +1192,7 @@ final class AppModel: ObservableObject {
         #endif
         note("app opened; output \(audio.routeName)")
         notices?.readPermission()       // it may have been changed in iPhone Settings meanwhile
+        if demo, asleep { demoStart = Mono.now() }
         asleep = false
         noDataSince = nil
         setTickInterval(0.25)
@@ -1068,6 +1204,12 @@ final class AppModel: ObservableObject {
             return
         }
         sendLeftoverDriveRecords()
+        // Sleep ended all of these. The tick starts anew, so the time asleep is not taken for a suspension.
+        if tickTimer == nil {
+            lastTick = Mono.now()
+            startTick()
+        }
+        bluetooth.start()
         if !audio.armed { audio.arm() }
         if settings.recordLocation { location.start() }
         if !demo, hasLink, !tracker.authFailed, Mono.now() - tracker.rxAt > LinkTracker.linkLost { connect() }
@@ -1080,19 +1222,22 @@ final class AppModel: ObservableObject {
         location.saveTrack()
         JSONStore.flush()
         note("app moved to the background; output \(audio.routeName)")
+        // The yellow strip is out of sight: sample signals must not go on sounding like real ones.
+        if demo, listening, !asleep { goToSleep("the demo runs only on screen") }
         log.flush()
     }
 
     private func saveHistory() {
         historyDirty = false
         lastHistorySave = Mono.now()
-        JSONStore.save(alerts, "alerts.json")
+        JSONStore.save(records.saved.alerts, "alerts.json")
     }
 
     // MARK: Refresh what the screen shows
 
     private func refresh() {
         let now = Mono.now()
+        defer { bluetooth.showCar() }
         // Every assignment to a @Published value redraws every screen watching the model, even when
         // nothing changed; this runs four times a second, so only real changes are assigned.
         let view = bluetoothView(now)
@@ -1154,13 +1299,14 @@ final class AppModel: ObservableObject {
         activeChannels = rows.filter { !$0.weakStandby }.count
         let more = max(0, rows.count - 3)
         if more != moreChannels { moreChannels = more }
-        let extra = Array(rows.dropFirst(3).prefix(6))
+        let extra = Array(rows.dropFirst(3))
         if extra != extraMeters { extraMeters = extra }
         let shown = Array(rows.prefix(3))
         if shown != meters { meters = shown }
         let quiet = StatusBuilder.receiverQuiet(tracker, settings: settings, now: now, bluetooth: view)
         if quiet != receiverQuiet { receiverQuiet = quiet }
         settlePushoverWanted()
+        settleRecordingWanted()
         bluetooth.settleWanted()
         let muted = now < mutedUntil ? Int((mutedUntil - now).rounded(.up)) : 0
         if muted != mutedSeconds { mutedSeconds = muted }
@@ -1172,10 +1318,12 @@ final class AppModel: ObservableObject {
             problem = audio.problem
         }
         if soundOK != (problem == nil) { soundOK = problem == nil }
+        let recovering = audio.recovering
+        if soundRecovering != recovering { soundRecovering = recovering }
         let line: String
         if let problem {
             line = "No sound: \(problem)"
-        } else if audio.recovering {
+        } else if recovering {
             line = "Sound is restarting after a problem. It may be silent for a moment."
         } else if !engine.lastSilenceReason.isEmpty {
             line = "Sound ready. Last match was silent: \(engine.lastSilenceReason)"
@@ -1183,14 +1331,19 @@ final class AppModel: ObservableObject {
             line = "Sound ready, output \(audio.routeName)"
         }
         if line != soundLine { soundLine = line }
-        // Only while the Logs screen shows them: a line comes with every match, and each change here
+        // Only while a page shows them: a line comes with every match, and each change here
         // would redraw every screen for a list nobody is looking at.
-        if tab == .logs, log.recent.count != logLines.count || log.recent.last != logLines.last { logLines = log.recent }
-        refreshDiagnostics(now, state)
+        if showsLog, log.recent.count != logLines.count || log.recent.last != logLines.last { logLines = log.recent }
+        if showsDiagnostics { refreshDiagnostics(now, state) }
+    }
+
+    /// The diagnostics as they are now, in English, above every copy of the log that leaves this phone.
+    private func diagnosticsHeader() -> String {
+        refreshDiagnostics(Mono.now(), tracker.frame?.message.state)
+        return (diagnostics.map { "\($0.0): \($0.1)" } + [""]).joined(separator: "\n")
     }
 
     private func refreshDiagnostics(_ now: Double, _ state: PiState?) {
-        guard tab == .logs || tab == .pi else { return }
         let format = { (v: Double) in v.isFinite ? String(format: "%.1f s", v) : "-" }
         let rows: [(String, String)] = [
             ("App version", Self.version),
@@ -1242,7 +1395,7 @@ final class AppModel: ObservableObject {
     var piState: PiState? {
         let now = Mono.now()
         if let frame = tracker.frame, serverCarFresh(now) { return frame.message.state }
-        guard bluetooth.feed.heard(now) else { return nil }
+        guard !demo, bluetooth.feed.heard(now) else { return nil }
         return bluetooth.feed.piState(base: tracker.frame?.message.state, now: now)
     }
 
@@ -1260,7 +1413,7 @@ final class AppModel: ObservableObject {
     private var detectorActiveNow: Bool {
         let now = Mono.now()
         if serverCarFresh(now) { return tracker.detectorActive }
-        return bluetooth.feed.live(now)
+        return !demo && bluetooth.feed.live(now)
     }
 
     /// Why this action cannot be used right now, in words, or nil if it can. Only a sighting needs the detector
@@ -1275,6 +1428,21 @@ final class AppModel: ObservableObject {
         }
         return nil
     }
+
+    /// "Reconnect": both routes from the start, now instead of at the next automatic try.
+    func reconnect() {
+        guard !demo else { return }
+        note("reconnect asked for")
+        bluetooth.reconnect()
+        if hasLink { connect() }
+        refresh()
+    }
+
+    /// Where the sounds go, as the phone names it.
+    var output: String { audio.routeIsCar ? tr("Car audio") : audio.routeName.ifEmpty("–") }
+    /// Why no sound can play apart from the settings, or nil.
+    var soundProblem: String? { audio.problem }
+    var soundArmed: Bool { audio.armed }
 
     // MARK: Sound controls
 
@@ -1294,6 +1462,17 @@ final class AppModel: ObservableObject {
         let now = Mono.now()
         mutedUntil = now < mutedUntil ? -Double.infinity : now + 30
         engine.clearWaiting()
+        if now < mutedUntil { audio.cancelWaiting() }
+        refresh()
+    }
+
+    /// The Location switch: on only once iOS has asked, because until then nothing can be recorded.
+    var recordsPlaces: Bool { settings.recordLocation && location.asked }
+
+    func recordPlaces(_ on: Bool) {
+        // Already on from the start, but never asked: turning the switch on is the moment to ask.
+        if on, settings.recordLocation { location.start(asking: true) }
+        settings.recordLocation = on
         refresh()
     }
 
@@ -1312,17 +1491,17 @@ final class AppModel: ObservableObject {
             note("sighting: \(label.rawValue) again within \(Int(Sighting.repeatWindow)) s, counted once")
             return false
         }
-        let sighting = Sighting(id: Sighting.newID(), label: label, note: text, seenAt: seenAt,
+        let sighting = Sighting(id: (demo ? Demo.mark : "") + Sighting.newID(), label: label, note: text, seenAt: seenAt,
                                 phase: .sending, detail: "", isRecordingRequest: recording,
-                                place: settings.recordLocation && secondsAgo < 30 ? location.place : nil)
+                                place: settings.recordLocation && !demo && secondsAgo < 30 ? location.place : nil)
         sightings.insert(sighting, at: 0)
         if sightings.count > 500 { sightings.removeLast(sightings.count - 500) }
-        JSONStore.save(sightings, "sightings.json")
+        saveSightings()
         recomputeSummary()
-        note("sighting: \(label.rawValue)\(recording ? " (recording request)" : "")\(sighting.place.map { " at " + $0.noteText } ?? "")")
+        note("sighting: \(label.rawValue)\(recording ? " (recording request)" : "")\(sighting.place == nil ? "" : ", place saved")")
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         send(sighting)
-        if !recording { Self.shareMark(label, at: seenAt) }
+        if !recording, !demo { Self.shareMark(label, at: seenAt) }
         return true
     }
 
@@ -1347,7 +1526,7 @@ final class AppModel: ObservableObject {
     /// Taps saved while the app had no model. Kept until they are safely in the sightings file.
     private func takePendingMarks() {
         let pending = MarkInbox.standard.all
-        guard !pending.isEmpty else { return }
+        guard !demo, !pending.isEmpty else { return }
         for p in pending {
             // Its id stays with it, so ending the app between these two saves cannot add it twice.
             let id = p.id ?? Sighting.newID()
@@ -1366,12 +1545,17 @@ final class AppModel: ObservableObject {
     }
 
     private func send(_ s: Sighting) {
-        guard !demo else {
-            update(s.id) { $0.phase = .saved; $0.detail = "Demo only, nothing was sent" }
+        // For another server than this one: it stays on the phone, whichever way it would go.
+        guard demo || LinkBoundary.allows(s, since: LinkBoundary.notes) else {
+            update(s.id) { $0.phase = .failed; $0.detail = Self.linkChangedDetail }
             return
         }
-        let note = [s.note, s.place?.noteText ?? ""].filter { !$0.isEmpty }.joined(separator: "; ")
-        let json: [String: Any] = ["kind": "mark", "id": s.id, "label": s.label.rawValue, "note": String(note.prefix(500)),
+        guard !demo else {
+            update(s.id) { $0.phase = .saved; $0.detail = Self.demoNote }
+            return
+        }
+        // Without the place: that stays on the phone, and goes to the person's own server with the drive's data.
+        let json: [String: Any] = ["kind": "mark", "id": s.id, "label": s.label.rawValue, "note": String(s.note.prefix(500)),
                                    "age_s": max(0, Date().timeIntervalSince(s.seenAt)), "phone_utc": s.seenAt.timeIntervalSince1970]
         // Over Bluetooth first (1.6.0): the car computer answers in its next state; the server is the fallback.
         if sendOverBluetooth(json) {
@@ -1399,7 +1583,7 @@ final class AppModel: ObservableObject {
         // Listed by either route: the server's queue, or the car computer's answers over Bluetooth.
         let listed = Set((tracker.frame?.message.ops?.map(\.id) ?? []) + bluetooth.feed.answers.map(\.id))
         let waiting = sightings.filter { $0.needsSending && ($0.phase == .sending || !listed.contains($0.id))
-            && bluetoothSent[$0.id] == nil }
+            && !pending.waitsForBluetooth($0.id) }
         for s in waiting.prefix(50) { send(s) }
     }
 
@@ -1407,19 +1591,48 @@ final class AppModel: ObservableObject {
         guard let index = sightings.firstIndex(where: { $0.id == id }) else { return }
         let before = sightings[index]
         change(&sightings[index])
-        if sightings[index] != before { JSONStore.save(sightings, "sightings.json") }
+        if sightings[index] != before { saveSightings() }
     }
 
     func deleteSighting(_ id: String) {
         sightings.removeAll { $0.id == id }
-        JSONStore.save(sightings, "sightings.json")
+        saveSightings()
         recomputeSummary()
+    }
+
+    /// "Undo" after removing a note: back in its place. The Pi kept its own copy all the time.
+    func restoreSighting(_ sighting: Sighting) {
+        guard !sightings.contains(where: { $0.id == sighting.id }), demo || !Demo.clean([sighting]).isEmpty else { return }
+        sightings.append(sighting)
+        sightings.sort { $0.seenAt > $1.seenAt }
+        saveSightings()
+        recomputeSummary()
+    }
+
+    /// Everything outside the app's own screens takes the new language: the tile now, notifications from the next on.
+    func languageChanged() {
+        if listening, !asleep { updateLiveTile(Mono.now()) }
+        refresh()
     }
 
     // MARK: Operations
 
-    private func applyOps(_ ops: [OpStatus], command: CommandStatus?) {
+    /// `at`: the command's own moment on the server's clock.
+    private func applyOps(_ ops: [OpStatus], command: CommandStatus?, at moment: Double? = nil) {
+        let now = Mono.now()
         for op in ops {
+            let final = PendingCommands.isFinal(op)
+            // Given up on: only how it ended still counts.
+            guard pending.heard(op.id, final: final) else { continue }
+            if final { sentOps[op.id] = nil }
+            // Also after an earlier "done": the Pi says that before it tries. Once, because Bluetooth repeats it.
+            if final, op.state != "done", op.id == powerOff.id && powerOff.level != .bad || op.id == stopAction.id && stopAction.level != .bad {
+                expectedStop.failed()
+            }
+            // Done after all, when the app had given up waiting: the silence that follows was asked for.
+            if op.state == "done", op.id == powerOff.id && powerOff.level == .bad || op.id == stopAction.id && stopAction.level == .bad {
+                expectedStop.asked(now)
+            }
             switch op.kind {
             case "mark":
                 update(op.id) { $0.apply(state: op.state, detail: op.detail) }
@@ -1429,6 +1642,10 @@ final class AppModel: ObservableObject {
                 if op.id == pushoverAction.id {
                     pushoverAction = Self.actionState(op, waiting: "Waiting for the car computer…",
                                                       done: op.detail.ifEmpty("Saved on the car computer"))
+                }
+            case "recording":
+                if op.id == recordingAction.id {
+                    recordingAction = Self.actionState(op, waiting: "Waiting for the Pi…", done: op.detail.ifEmpty("Saved on the Pi"))
                 }
             case "bluetooth":
                 bluetooth.apply(op)
@@ -1440,7 +1657,9 @@ final class AppModel: ObservableObject {
                 }
             case "logs":
                 // Bluetooth repeats an answer in every state for a few minutes: only one that changes something counts.
-                if op.id == piLogs.id, piLogs.busy || op.state == "failed" {
+                if op.id == piLogs.id, !final {
+                    piLogs = .init(id: op.id, text: "Waiting for the Pi…", level: .idle, busy: true)
+                } else if op.id == piLogs.id, piLogs.busy || op.state == "failed" && piLogs.text != Self.logReceived || piLogs.text == PendingCommands.noConfirmation {
                     let done = op.detail.ifEmpty("Saved on the server")
                     if piLogs.busy && op.state == "done" { refreshServerLogs() }
                     piLogs = Self.actionState(op, waiting: "Waiting for the Pi…", done: done)
@@ -1455,9 +1674,18 @@ final class AppModel: ObservableObject {
                 break
             }
         }
-        if stopAction.id == "stop", stopAction.busy, tracker.detectorState == "stopped" {
+        // A late answer still counts after the app gave up waiting for it.
+        let stopFinal = command?.state == "done" || command?.state == "expired"
+        let ofThisStop = command == nil || stopAttempt.counts(final: stopFinal, moment: moment)
+        let stopOpen = stopAction.id == "stop" && (stopAction.busy || stopAction.text == PendingCommands.noConfirmation)
+        if stopOpen, tracker.detectorState == "stopped" {
+            pending.heard("stop", final: true)
+            sentOps["stop"] = nil
             stopAction = .init(id: "stop", text: "Stopped. It starts again when the Pi next powers up.", level: .ok)
-        } else if let command, stopAction.id == "stop", stopAction.busy {
+        } else if let command, stopOpen, ofThisStop, pending.heard("stop", final: stopFinal) {
+            if stopFinal { sentOps["stop"] = nil }
+            if command.state == "expired" { expectedStop.failed() }
+            if command.state == "done", stopAction.level == .bad { expectedStop.asked(now) }
             switch command.state {
             case "pending": stopAction = .init(id: "stop", text: "Waiting for the Pi to collect it…", level: .idle, busy: true)
             case "sent": stopAction = .init(id: "stop", text: "The Pi has it. It should stop within seconds.", level: .ok, busy: true)
@@ -1478,28 +1706,49 @@ final class AppModel: ObservableObject {
 
     /// What may go over Bluetooth (1.6.0). The Bluetooth switch has its own way (control frames), and its key
     /// only ever comes through the server.
-    private static let bluetoothOpKinds: Set<String> = ["mark", "poweroff", "logs", "notify", "doctor", "support", "stop"]
-    /// Seconds an operation sent over Bluetooth waits for the car computer's first word before it goes through the
-    /// server as well; the car computer carries an id out once, whichever route brings it.
-    static let bluetoothAnswerWait = 8.0
-    /// Operations sent over Bluetooth and not yet heard of, for that fallback.
-    private var bluetoothSent: [String: (json: [String: Any], at: Double)] = [:]
+    private static let bluetoothOpKinds: Set<String> = ["mark", "poweroff", "logs", "notify", "recording", "doctor", "support", "stop"]
+    /// Requests without a final answer yet, and what each needs to be sent again or ended.
+    private var pending = PendingCommands()
+    private var stopAttempt = StopAttempt()
+    private var sentOps: [String: (json: [String: Any], apply: (ActionState) -> Void)] = [:]
     /// The meters show Bluetooth's data (LinkTracker.bluetoothFirst), so the Live Activity dates its burst by it.
     private var metersOverBluetooth = false
 
     private func sendOp(kind: String, fields: [String: Any] = [:], update apply: @escaping (ActionState) -> Void) {
+        guard !demo else { return apply(.init(text: Demo.unavailable, level: .bad)) }
         let id = Sighting.newID()
         apply(.init(id: id, text: "Sending…", level: .idle, busy: true))
         var json = fields
         json["kind"] = kind
         json["id"] = id
+        sentOps[id] = (json, apply)
         if sendOverBluetooth(json) {
             apply(.init(id: id, text: "Sent over Bluetooth…", level: .idle, busy: true))
             return
         }
-        client.send(path: "api/op", json: json) { result in
-            if case .failure(let error) = result { apply(.init(id: id, text: Self.notSent(error), level: .bad)) }
+        pending.sent(id, overBluetooth: false, long: kind == "support", limit: PendingCommands.limit(kind), now: Mono.now())
+        client.send(path: "api/op", json: json) { [weak self] result in
+            if case .failure(let error) = result { self?.endOp(id, Self.notSent(error)) }
         }
+    }
+
+    /// The request came to nothing: its button works again, and a stop is no longer expected.
+    private func endOp(_ id: String, _ why: String) {
+        pending.heard(id, final: true)
+        guard let op = sentOps.removeValue(forKey: id) else { return }
+        if id == powerOff.id || id == stopAction.id { expectedStop.failed() }
+        op.apply(.init(id: id, text: why, level: .bad))
+    }
+
+    /// Another link, another Pi or the demo: nothing asked for before may still be sent, and no button waits for it.
+    private func clearPending() {
+        pending.clear()
+        let ops = sentOps.values
+        sentOps = [:]
+        for op in ops { op.apply(ActionState()) }
+        pushoverWanted = nil
+        recordingWanted = nil
+        expectedStop.failed()
     }
 
     /// Why an operation didn't go: without a server (1.8.0) only Bluetooth carries it.
@@ -1512,37 +1761,68 @@ final class AppModel: ObservableObject {
     private func sendOverBluetooth(_ json: [String: Any]) -> Bool {
         guard !demo, let kind = json["kind"] as? String, let id = json["id"] as? String,
               Self.bluetoothOpKinds.contains(kind), bluetooth.send(json) else { return false }
-        bluetoothSent[id] = (json, Mono.now())
+        if sentOps[id] == nil { sentOps[id] = (json, { _ in }) }
+        pending.sent(id, overBluetooth: true, long: kind == "support",
+                     limit: PendingCommands.limit(kind), now: Mono.now())
         note("sent over Bluetooth: \(kind)")
         return true
     }
 
     /// The car computer's answers in its newest state over Bluetooth: applied like the server's.
     private func bluetoothAnswers(_ ops: [OpStatus]) {
-        for op in ops { bluetoothSent.removeValue(forKey: op.id) }
+        guard !demo else { return }
         applyOps(ops, command: nil)
     }
 
     /// No word over Bluetooth in time: the same operation through the server too, when there is one. A Pi log asked
     /// for over Bluetooth then goes to the server instead.
-    private func checkBluetoothSent(_ now: Double) {
-        for (id, sent) in bluetoothSent where now - sent.at >= Self.bluetoothAnswerWait {
-            bluetoothSent.removeValue(forKey: id)
-            guard hasLink else { continue }
-            var json = sent.json
-            json.removeValue(forKey: "to")
-            note("no answer over Bluetooth for \(json["kind"] ?? "?"): sending it through the server as well")
-            if json["kind"] as? String == "stop" {
-                stopAction = .init(id: "stop", text: "No answer over Bluetooth: sent through the server", level: .idle, busy: true)
-                client.send(path: "api/command", json: ["action": "stop", "note": "from the iPhone app"]) { _ in }
-            } else {
-                client.send(path: "api/op", json: json) { _ in }
+    private func checkPending(_ now: Double) {
+        for step in pending.due(now) {
+            switch step {
+            case .giveUp(let id):
+                note("no confirmation from the Pi for \(sentOps[id]?.json["kind"] ?? "?")")
+                endOp(id, PendingCommands.noConfirmation)
+            case .fallBack(let id):
+                guard let sent = sentOps[id] else { continue }
+                var json = sent.json
+                let kind = json["kind"] as? String ?? "?"
+                // A note is sent again by itself until the Pi has it (`resendPending`).
+                if kind == "mark" {
+                    pending.forget(id)
+                    sentOps[id] = nil
+                }
+                guard hasLink else { continue }
+                json.removeValue(forKey: "to")
+                // How long ago it was seen, now: with the age of the first try the Pi would record 8 s too late.
+                if let seen = json["phone_utc"] as? Double { json["age_s"] = max(0, Date().timeIntervalSince1970 - seen) }
+                note("no answer over Bluetooth for \(kind): sending it through the server as well")
+                if kind == "stop" {
+                    pending.forget(id)
+                    sentOps[id] = nil
+                    stopAction = .init(id: "stop", text: "No answer over Bluetooth: sent through the server", level: .idle, busy: true)
+                    sendStopCommand()
+                } else {
+                    if kind != "mark" { pending.sent(id, overBluetooth: false, now: now) }
+                    client.send(path: "api/op", json: json) { _ in }
+                }
             }
         }
     }
 
+    /// A stop through the server is a command of its own, without an id.
+    private func sendStopCommand() {
+        let attempt = stopAttempt.start()
+        sentOps["stop"] = (["kind": "stop"], { [weak self] in self?.stopAction = $0 })
+        pending.sent("stop", overBluetooth: false, now: Mono.now())
+        client.send(path: "api/command", json: ["action": "stop", "note": "from the iPhone app"]) { [weak self] result in
+            guard let self, attempt == self.stopAttempt.number else { return }
+            if case .failure(let error) = result { self.endOp("stop", Self.notSent(error)) }
+        }
+    }
+
     func requestPowerOff() {
-        expectingSilence = true
+        guard !demo else { return }
+        expectedStop.asked(Mono.now())
         note("power off requested")
         sendOp(kind: "poweroff") { [weak self] in self?.powerOff = $0 }
     }
@@ -1558,6 +1838,36 @@ final class AppModel: ObservableObject {
 
     /// The car computer's own report, or nil when it has not sent one.
     var pushoverOnCar: NotifySwitch? { carStateNow?.notify }
+
+    /// Whether the Pi saves recordings (1.14.0 and later), as it says itself; nil when it has no such switch.
+    var recordingOnPi: Bool? { carStateNow?.recording?.on }
+    /// The switch as shown: the request on its way, else the Pi's report.
+    var recordingShown: Bool { recordingWanted ?? recordingOnPi ?? false }
+    /// Only when the Pi says so: one without the switch always records.
+    var recordingIsOff: Bool { recordingOnPi == false }
+
+    /// Turns saving recordings on the Pi on or off. Like the Pushover switch it waits on the server for the next
+    /// drive, a day at most.
+    func setRecording(_ on: Bool) {
+        guard recordingUnavailable == nil else { return }
+        recordingWanted = on
+        note("recording \(on ? "on" : "off") requested")
+        sendOp(kind: "recording", fields: ["on": on]) { [weak self] in self?.recordingAction = $0 }
+    }
+
+    /// Why the switch cannot be used, or nil.
+    var recordingUnavailable: String? {
+        if demo { return "Not available in demo mode" }
+        if !hasLink && !bluetooth.canSendOps { return "Add the private link first, or connect over Bluetooth" }
+        guard let state = carStateNow else { return "The Pi has not reported yet" }
+        if state.recording == nil { return "Recording needs newer software on the Pi, and on your own server if you use one" }
+        return nil
+    }
+
+    private func settleRecordingWanted() {
+        guard let wanted = recordingWanted, !recordingAction.busy else { return }
+        if recordingOnPi == wanted || recordingAction.level == .bad { recordingWanted = nil }
+    }
 
     // MARK: Updates
 
@@ -1620,37 +1930,39 @@ final class AppModel: ObservableObject {
     }
 
     func requestStop() {
-        expectingSilence = true
+        guard !demo else { return }
+        expectedStop.asked(Mono.now())
         note("detector stop requested")
         let id = Sighting.newID()
-        if sendOverBluetooth(["kind": "stop", "id": id, "note": "from the iPhone app, over Bluetooth"]) {
+        let json: [String: Any] = ["kind": "stop", "id": id, "note": "from the iPhone app, over Bluetooth"]
+        if sendOverBluetooth(json) {
+            sentOps[id] = (json, { [weak self] in self?.stopAction = $0 })
             stopAction = .init(id: id, text: "Sent over Bluetooth…", level: .idle, busy: true)
             return
         }
         stopAction = .init(id: "stop", text: "Sending…", level: .idle, busy: true)
-        client.send(path: "api/command", json: ["action": "stop", "note": "from the iPhone app"]) { [weak self] result in
-            if case .failure(let error) = result {
-                self?.stopAction = .init(id: "stop", text: Self.notSent(error), level: .bad)
-            }
-        }
+        sendStopCommand()
     }
 
     // MARK: Logs
 
     func uploadAppLog() {
+        guard !demo, !logUpload.busy else { return }
         logUpload = .init(text: "Sending…", busy: true)
         note("sending this log to the server")
-        let header = (diagnostics.map { "\($0.0): \($0.1)" } + [""]).joined(separator: "\n")
-        log.tail(maxBytes: 900_000) { [weak self] tail in
+        let header = diagnosticsHeader(), same = session.token()
+        log.tail(maxBytes: 900_000, since: LinkBoundary.since) { [weak self] tail in
+            guard let self, same() else { return }
             var body = Data(header.utf8)
             body.append(tail)
-            self?.sendAppLog(body)
+            self.sendAppLog(body)
         }
     }
 
     private func sendAppLog(_ body: Data) {
+        let same = session.token()
         client.uploadLog(body) { [weak self] result in
-            guard let self else { return }
+            guard let self, same() else { return }
             switch result {
             case .success(let data):
                 let name = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["name"] as? String ?? "on the server"
@@ -1665,40 +1977,35 @@ final class AppModel: ObservableObject {
 
     /// This phone's log and, only when asked, the last day's drive data with places, as (name in a package, bytes),
     /// for a support package: to the server, or straight to the Slot17 team's inbox (1.12).
-    private func supportPhoneData(log withLog: Bool, places: Bool, done: @escaping ([(String, Data)]) -> Void) {
+    /// `since`: for the server, nothing from before its link was set.
+    private func supportPhoneData(log withLog: Bool, places: Bool, since: Date? = nil, done: @escaping ([(String, Data)]) -> Void) {
+        let same = session.token()
         let placesStep = { [weak self] (files: [(String, Data)]) in
-            guard let self, places else { return done(files) }
-            struct DriveData: Encodable {
-                let kind = "slot17-drive-data"
-                let app: String
-                let from: Date
-                let until: Date
-                let settings: AlertSettings
-                let alerts: [AlertRecord]
-                let sightings: [Sighting]
-                let track: [LocationService.TrackPoint]
+            guard let self, same() else { return }
+            guard places, !self.demo else { return done(files) }
+            let until = Date(), from = max(until.addingTimeInterval(-86_400), since ?? .distantPast)
+            let places = self.location.track, alerts = self.alerts, sightings = self.sightings
+            let settings = self.settings, version = Self.version
+            DispatchQueue.global(qos: .utility).async {
+                var track = places.filter { $0.at > from }.sorted { $0.at < $1.at }
+                let recent = Array(Demo.clean(alerts).filter { $0.at > from }.sorted { $0.at < $1.at }.suffix(2000))
+                let marks = Demo.clean(sightings).filter { $0.seenAt > from }
+                func encode() -> Data? {
+                    DriveExport.encode(DriveData(app: version, from: from, until: until, settings: settings,
+                                                 alerts: recent, sightings: marks, track: track))
+                }
+                var body = encode()
+                while let b = body, b.count > DriveExport.maxBytes, track.count > 10 {      // the newest places, when a day is too much
+                    track = Array(track.suffix(track.count / 2))
+                    body = encode()
+                }
+                let all = body.map { files + [("drive-data-with-places.json", $0)] } ?? files
+                DispatchQueue.main.async { done(all) }
             }
-            let until = Date(), from = until.addingTimeInterval(-86_400)
-            var track = self.location.track.filter { $0.at > from }.sorted { $0.at < $1.at }
-            let recent = Array(self.alerts.filter { $0.at > from }.sorted { $0.at < $1.at }.suffix(2000))
-            let marks = self.sightings.filter { $0.seenAt > from }
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
-            func encode() -> Data? {
-                try? encoder.encode(DriveData(app: Self.version, from: from, until: until, settings: self.settings,
-                                              alerts: recent, sightings: marks, track: track))
-            }
-            var body = encode()
-            while let b = body, b.count > 950_000, track.count > 10 {      // the newest places, when a day is too much
-                track = Array(track.suffix(track.count / 2))
-                body = encode()
-            }
-            guard let body else { return done(files) }
-            done(files + [("drive-data-with-places.json", body)])
         }
         guard withLog else { return placesStep([]) }
-        let header = (diagnostics.map { "\($0.0): \($0.1)" } + [""]).joined(separator: "\n")
-        log.tail(maxBytes: 900_000) { tail in
+        let header = diagnosticsHeader()
+        log.tail(maxBytes: 900_000, since: since) { tail in
             var body = Data(header.utf8)
             body.append(tail)
             placesStep([("app-log.txt", body)])
@@ -1706,21 +2013,27 @@ final class AppModel: ObservableObject {
     }
 
     /// Before a support package to the server: this phone's files go to the server, which adds the newest of each to
-    /// the package. Then `then` asks the car computer.
-    private func supportPhoneFiles(log withLog: Bool, places: Bool, then: @escaping () -> Void) {
-        supportPhoneData(log: withLog, places: places) { [weak self] files in
-            self?.uploadPhoneFiles(files[...], then: then)
+    /// the package. Then `then` asks the car computer; it hears whether every file arrived.
+    private func supportPhoneFiles(log withLog: Bool, places: Bool, then: @escaping (Bool) -> Void) {
+        let same = session.token()
+        supportPhoneData(log: withLog, places: places, since: LinkBoundary.since) { [weak self] files in
+            guard let self, same() else { return }
+            self.uploadPhoneFiles(files[...], same, complete: files.count == (withLog ? 1 : 0) + (places ? 1 : 0), then: then)
         }
     }
 
-    private func uploadPhoneFiles(_ files: ArraySlice<(String, Data)>, then: @escaping () -> Void) {
-        guard let first = files.first else { return then() }
+    private func uploadPhoneFiles(_ files: ArraySlice<(String, Data)>, _ same: @escaping () -> Bool, complete: Bool,
+                                  then: @escaping (Bool) -> Void) {
+        guard same() else { return }
+        guard let first = files.first else { return then(complete) }
         client.uploadLog(first.1) { [weak self] result in
+            var arrived = true
             if case .failure(let error) = result {
+                arrived = false
                 let what = first.0 == "app-log.txt" ? "this phone's log" : "the drive data"
-                self?.note("support package: \(what) did not reach the server: \(error.localizedDescription)")
+                self?.note("support package: \(what) did not reach the server: \(LogError.words(error))")
             }
-            self?.uploadPhoneFiles(files.dropFirst(), then: then)
+            self?.uploadPhoneFiles(files.dropFirst(), same, complete: complete && arrived, then: then)
         }
     }
 
@@ -1734,6 +2047,7 @@ final class AppModel: ObservableObject {
     }
     @Published private(set) var phonePiLogs: [PhoneLog] = []
     private static let phonePiLogsKept = 10
+    private static let logReceived = "Received over Bluetooth: see Logs"
 
     private static var piLogFolder: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("pi-logs", isDirectory: true)
@@ -1754,37 +2068,103 @@ final class AppModel: ObservableObject {
             note("PROBLEM a file over Bluetooth could not be read")
             return
         }
+        // Only the request this file answers ends with it; a late one is kept all the same.
+        let answers = !file.op.isEmpty && file.op == piLogs.id
+        if answers {
+            pending.heard(file.op, final: true)
+            sentOps[file.op] = nil
+        }
         let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "")
         let folder = Self.piLogFolder
         let url = folder.appendingPathComponent("pi-\(stamp)-bluetooth.log")
-        do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try Data(file.text.utf8).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        } catch {
-            note("PROBLEM the Pi log from Bluetooth could not be saved: \(error.localizedDescription)")
+        let same = session.token()
+        DispatchQueue.global(qos: .utility).async {
+            let result = Result {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try Data(file.text.utf8).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            }
+            DispatchQueue.main.async { [weak self] in self?.logSaved(file, result, answers: answers && same() && file.op == self?.piLogs.id) }
+        }
+    }
+
+    private func logSaved(_ file: BluetoothFile, _ result: Result<Void, Error>, answers: Bool) {
+        if case .failure(let error) = result {
+            note("PROBLEM the Pi log from Bluetooth could not be saved: \(LogError.words(error))")
+            if answers { piLogs = .init(id: file.op, text: "The phone could not store it.", level: .bad) }
             return
         }
         loadPhonePiLogs()
         for old in phonePiLogs.dropFirst(Self.phonePiLogsKept) { try? FileManager.default.removeItem(at: old.url) }
         loadPhonePiLogs()
         note("Pi log received over Bluetooth (\(file.text.utf8.count) bytes)")
-        if file.op == piLogs.id || piLogs.busy {
-            piLogs = .init(id: piLogs.id, text: "Received over Bluetooth: see Logs, On server", level: .ok)
+        if answers { piLogs = .init(id: file.op, text: Self.logReceived, level: .ok) }
+    }
+
+    /// A log to look at, and the whole of it as a file to share.
+    enum LoadedLog {
+        case loaded(text: String, file: URL, cut: Bool)
+        case failed(String)
+    }
+    private static let shownCharacters = 200_000
+
+    /// A log of the Pi on this phone, or one on the server. Read, cleaned and written off the main thread.
+    func loadLog(_ name: String, onServer: Bool, done: @escaping (LoadedLog) -> Void) {
+        let prepare = { (read: @escaping () -> String?) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let out: LoadedLog
+                if let text = read().map(LogExport.withoutPlaces), let file = Self.copyToShare(Data(text.utf8), name: name) {
+                    let part = String(text.prefix(Self.shownCharacters))
+                    out = .loaded(text: part, file: file, cut: part.utf8.count < text.utf8.count)
+                } else {
+                    out = .failed("Could not read it")
+                }
+                DispatchQueue.main.async { done(out) }
+            }
+        }
+        if onServer {
+            client.fetchLog(name) { result in
+                switch result {
+                case .success(let text): prepare { text }
+                case .failure(let error): done(.failed("Could not load it: \(error.localizedDescription)"))
+                }
+            }
+        } else {
+            let url = Self.piLogFolder.appendingPathComponent((name as NSString).lastPathComponent)
+            prepare { try? String(contentsOf: url, encoding: .utf8) }
         }
     }
 
-    func readPhonePiLog(_ log: PhoneLog) -> String {
-        (try? String(contentsOf: log.url, encoding: .utf8)) ?? "Could not read it"
+    /// This phone's log for the share sheet: a copy without coordinates.
+    func appLogToShare(_ done: @escaping (URL?) -> Void) {
+        log.tail(maxBytes: 4_000_000) { data in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let file = Self.copyToShare(data, name: "slot17.log")
+                DispatchQueue.main.async { done(file) }
+            }
+        }
     }
+
+    private static func copyToShare(_ data: Data, name: String) -> URL? {
+        let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("logs", isDirectory: true)
+        let url = folder.appendingPathComponent((name as NSString).lastPathComponent)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return (try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) == nil ? nil : url
+    }
+
+    private var logListing = 0
 
     func refreshServerLogs() {
         loadPhonePiLogs()
-        guard hasLink else {             // without a server: the Pi logs that came over Bluetooth, nothing to ask for
+        guard hasLink, !demo else {      // without a server: the Pi logs that came over Bluetooth, nothing to ask for
             serverLogs = []
             serverLogsNote = ""
             return
         }
+        let same = session.token()
+        logListing += 1
+        let asked = logListing
         client.listLogs { [weak self] result in
+            guard same(), asked == self?.logListing else { return }
             switch result {
             case .success(let logs):
                 self?.serverLogs = logs
@@ -1795,18 +2175,17 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func fetchServerLog(_ name: String, done: @escaping (String) -> Void) {
-        client.fetchLog(name) { result in
-            switch result {
-            case .success(let text): done(text)
-            case .failure(let error): done("Could not load it: \(error.localizedDescription)")
-            }
-        }
-    }
-
     func clearLocalLog() {
         log.clear()
         note("log cleared")
+    }
+
+    /// "Undo" after clearing, with whatever came in since on top.
+    func restoreAlertHistory(_ old: [AlertRecord]) {
+        let now = Set(alerts.map(\.id)), old = demo ? old : Demo.clean(old)
+        alerts = Array((alerts + old.filter { !now.contains($0.id) }).prefix(1000))
+        saveHistory()
+        recomputeSummary()
     }
 
     func clearAlertHistory() {
@@ -1816,7 +2195,7 @@ final class AppModel: ObservableObject {
     }
 
     private func note(_ text: String) {
-        log.write(text)
+        log.write(demo ? "demo: " + text : text)
     }
 
     // MARK: Demo
@@ -1828,7 +2207,7 @@ final class AppModel: ObservableObject {
         let strength = (t < 50 ? 8 + t * 0.55 : 35.5 - (t - 50) * 1.2)
         let beat = Int(t / 4)
         var matches: [MatchRow] = []
-        if beat != demoBeat { matches = [MatchRow(id: "demo/\(Int(now * 1000))", ch: 154, strength: strength, age: 0.4)] }
+        if beat != demoBeat { matches = [MatchRow(id: "\(Demo.mark)\(Int(now * 1000))", ch: 154, strength: strength, age: 0.4)] }
         demoBeat = beat
         demoSeq += 1
         let isScreenshot = ProcessInfo.processInfo.arguments.contains("--screenshot-values")

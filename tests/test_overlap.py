@@ -35,14 +35,13 @@ def recording():
         tx = tetra_gen.make_transmission(SECONDS, 75000, kind="cub", frames=[0], seed=ch, first_frame_offset_s=start)
         tx = resample_poly(tx, 80, 1)[:n]
         offset = (380.0125e6 + ch * 25000) * (1 + cal * 1e-6) - 382.5e6
-        tx *= np.exp(2j * np.pi * offset * np.arange(n) / FS).astype(np.complex64)
-        iq += tx * np.sqrt(1800 * 10 ** (16 / 10) * tetra_gen.snr_bandwidth_hz() / FS)
+        tetra_gen.add_shifted(iq, tx, offset, FS, np.sqrt(1800 * 10 ** (16 / 10) * tetra_gen.snr_bandwidth_hz() / FS))
     return iq
 
 
 def context(overlap):
     return watch.Ctx(stats=watch.Stats(), fs=FS, centre=382.5, dl=None, threshold_db=6.0, history=None,
-                     recorder=None, save_power=False, save_snippets=False, confirm=True, last_confirmed_attempt={},
+                     recorder=None, save_snippets=False, confirm=True, last_confirmed_attempt={},
                      trend=watch.TrendTracker(), notifier=None, events=deque(maxlen=10_000), verbose=False,
                      t_start=0.0, window_start_utc=0.0, hop_s=HOP if overlap else None,
                      overlap_s=LEAD if overlap else 0.0, confirm_workers=1)
@@ -109,7 +108,7 @@ class WorkerCutsTheStream(unittest.TestCase):
         seen, done = [], threading.Event()
 
         def process(iq, ring_, read_end, w_now, ctx_, t_abs_s=0.0):
-            seen.append((int(round(iq[0].real)), len(iq), read_end, round(t_abs_s, 3), ctx_.own_s))
+            seen.append((int(round(iq[:1][0].real)), len(iq), read_end, round(t_abs_s, 3), ctx_.own_s))
             if len(seen) == 3:
                 done.set()
         watch._stop.clear()

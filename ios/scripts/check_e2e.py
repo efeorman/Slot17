@@ -44,6 +44,8 @@ check(any(m["label"] == "unknown" for m in marks), "Save a recording reached the
 police = next((m for m in marks if m["label"] == "police"), {})
 check("phone_utc=" in police.get("note", ""), "the sighting carries the phone's time in its note")
 check(abs(police.get("entered_utc", 0) - police.get("utc", 1e12)) < 10, "the sighting's time is close to when it arrived")
+check(any(m["label"] == "police" and "blue lights" in m.get("note", "").lower() and m["id"] != police.get("id") for m in marks),
+      "the Police note from the form arrived as well, with its text")
 check(len(labels) == len(set(m["id"] for m in marks)), "no sighting was saved twice")
 
 check(report["poweroffs"] == 1, "power off arrived exactly once")
@@ -78,8 +80,8 @@ check(any("sound urgent now plays test_bell.wav" in l for l in log), "the urgent
 check(any("(Quiet mode)" in l for l in log), "Quiet mode silenced a chime below its level")
 nothing = [m for m in marks if m["label"] == "noise"]
 check(bool(nothing), "Saw nothing reached the detector inbox")
-check(any("lat=" in m.get("note", "") for m in marks), "a sighting carried the phone's location to the Pi")
-drive = [p for p in (out / "server-logs").glob("app-*.log") if b"slot17-drive-data" in p.read_bytes()]
+check(not any("lat=" in m.get("note", "") for m in marks), "no sighting carried the phone's location to the Pi")
+drive = [p for p in sorted((out / "server-logs").glob("app-*.log")) if b"slot17-drive-data" in p.read_bytes()]
 check(bool(drive), "drive data was uploaded and stored")
 if drive:
     data = json.loads(drive[0].read_text())

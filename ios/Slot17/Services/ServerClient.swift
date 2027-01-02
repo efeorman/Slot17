@@ -5,12 +5,19 @@ import Foundation
 /// The operator has chosen plain HTTP to this server, so the key and all of this traffic travel
 /// unencrypted; that includes power off and stop.
 final class ServerClient: NSObject, URLSessionDataDelegate {
-    enum HTTPError: LocalizedError {
+    enum HTTPError: LocalizedError, ServerError {
         case status(Int), noData, noLink
         /// No link: until 27 November 2026 such a request never answered, and its button said "Sending…" for good.
         var errorDescription: String? {
             if case .noLink = self { return "no server is set up" }
             return nil
+        }
+        var words: String {
+            switch self {
+            case .status(let code): return "the server answered \(code)"
+            case .noData: return "no usable answer"
+            case .noLink: return "no server is set up"
+            }
         }
     }
 
@@ -46,7 +53,11 @@ final class ServerClient: NSObject, URLSessionDataDelegate {
     private var parser = SSEParser()
     private let decoder = JSONDecoder()
 
+    /// Bumped with another link: an answer to a request of the old one is dropped.
+    private var generation = 0
+
     func configure(_ link: ServerLink?) {
+        if link != self.link { generation += 1 }
         self.link = link
         closeStream()
     }
@@ -112,7 +123,7 @@ final class ServerClient: NSObject, URLSessionDataDelegate {
         let failure = error as NSError?
         if failure?.code == NSURLErrorCancelled { return }
         streamAliveAt = min(streamAliveAt, Mono.now() - LinkTracker.hedgeAfter - 0.01)     // ended: ask around at once
-        if let failure { onStreamEvent("stream ended: \(failure.localizedDescription)") }
+        if let failure { onStreamEvent("stream ended: \(LogError.words(failure))") }
     }
 
     // MARK: Requests
@@ -202,9 +213,17 @@ final class ServerClient: NSObject, URLSessionDataDelegate {
         }
     }
 
-    /// A package to a file in Caches/support, for the share sheet: it can be 100 MB, so it is not held in memory.
-    func downloadSupport(_ name: String, done: @escaping (Result<URL, Error>) -> Void) {
+    private static var downloads: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("support", isDirectory: true)
+    }
+    static func clearDownloads() { try? FileManager.default.removeItem(at: downloads) }
+
+    /// A package to a file in Caches/support, for the share sheet: it can be 100 MB, so it is not held in memory. Each
+    /// in a folder of its own, so one that comes too late (`wanted` says no) takes only itself away.
+    func downloadSupport(_ name: String, wanted: @escaping () -> Bool = { true }, done: @escaping (Result<URL, Error>) -> Void) {
         guard let request = request("api/support/\(name)", timeout: 120) else { return done(.failure(HTTPError.noData)) }
+        let generation = generation
+        let folder = Self.downloads.appendingPathComponent(UUID().uuidString, isDirectory: true)
         session.downloadTask(with: request) { temp, response, error in
             let result: Result<URL, Error>
             if let error {
@@ -213,9 +232,6 @@ final class ServerClient: NSObject, URLSessionDataDelegate {
                 result = .failure(HTTPError.status(status))
             } else if let temp {
                 result = Result {
-                    let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-                        .appendingPathComponent("support", isDirectory: true)
-                    try? FileManager.default.removeItem(at: folder)          // only the newest one is kept
                     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                     let dest = folder.appendingPathComponent(name)
                     try FileManager.default.moveItem(at: temp, to: dest)
@@ -224,7 +240,13 @@ final class ServerClient: NSObject, URLSessionDataDelegate {
             } else {
                 result = .failure(HTTPError.noData)
             }
-            DispatchQueue.main.async { done(result) }
+            DispatchQueue.main.async {
+                guard generation == self.generation, wanted() else {
+                    try? FileManager.default.removeItem(at: folder)
+                    return
+                }
+                done(result)
+            }
         }.resume()
     }
 
@@ -238,6 +260,7 @@ final class ServerClient: NSObject, URLSessionDataDelegate {
     }
 
     private func perform(_ request: URLRequest, _ done: @escaping (Result<Data, Error>) -> Void) {
+        let generation = generation
         session.dataTask(with: request) { data, response, error in
             let result: Result<Data, Error>
             if let error {
@@ -247,7 +270,7 @@ final class ServerClient: NSObject, URLSessionDataDelegate {
             } else {
                 result = .success(data ?? Data())
             }
-            DispatchQueue.main.async { done(result) }
+            DispatchQueue.main.async { if generation == self.generation { done(result) } }
         }.resume()
     }
 }

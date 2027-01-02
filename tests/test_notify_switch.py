@@ -37,6 +37,16 @@ class SwitchFileTests(unittest.TestCase):
         self.assertEqual(os.listdir(self.dir.name), ["slot17-notify.json"])     # no partial file left
 
 
+class NewCredentials(unittest.TestCase):
+    def test_they_keep_the_other_choices(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "tetra-pushover.json")
+            Path(path).write_text(json.dumps({"token": "a", "user": "b", "device": "phone", "rf_alerts": False}))
+            notify.save_config("c", "d", path=path)
+            self.assertEqual(json.loads(Path(path).read_text()),
+                             {"token": "c", "user": "d", "device": "phone", "rf_alerts": False})
+
+
 class SwitchedOffTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()

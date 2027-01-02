@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/i18n.py. -->
+<resources>
+    <string name="widget_label">Τι είδα</string>
+    <string name="widget_description">Σημειώστε τι είδατε με ένα πάτημα, χωρίς να ανοίξετε την εφαρμογή.</string>
+    <string name="saw_police">Είδα αστυνομία</string>
+    <string name="saw_nothing">Δεν είδα τίποτα</string>
+    <string name="tile_police">Slot17: Είδα αστυνομία</string>
+    <string name="tile_nothing">Slot17: Δεν είδα τίποτα</string>
+</resources>

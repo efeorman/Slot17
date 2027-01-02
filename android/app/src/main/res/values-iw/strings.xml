@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/i18n.py. -->
+<resources>
+    <string name="widget_label">מה ראיתי</string>
+    <string name="widget_description">סמן מה ראית בהקשה אחת, בלי לפתוח את האפליקציה.</string>
+    <string name="saw_police">ראיתי משטרה</string>
+    <string name="saw_nothing">לא ראיתי כלום</string>
+    <string name="tile_police">Slot17: ראיתי משטרה</string>
+    <string name="tile_nothing">Slot17: לא ראיתי כלום</string>
+</resources>

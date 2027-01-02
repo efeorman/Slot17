@@ -68,13 +68,14 @@ final class EventLog {
         queue.sync {}
     }
 
-    /// The newest part of the log, within what the server accepts. Read off the main thread; the
-    /// answer comes back on it.
-    func tail(maxBytes: Int, done: @escaping (Data) -> Void) {
+    /// The newest part of the log, within what the server accepts, without coordinates and without lines from before
+    /// `since`. Read off the main thread; the answer comes back on it.
+    func tail(maxBytes: Int, since: Date? = nil, done: @escaping (Data) -> Void) {
         queue.async {
             var data = Data()
             for path in [self.older, self.url] { if let part = try? Data(contentsOf: path) { data.append(part) } }
-            let newest = data.count > maxBytes ? Data(data.suffix(maxBytes)) : data
+            let cut = data.count > maxBytes
+            let newest = LogExport.clean(cut ? Data(data.suffix(maxBytes)) : data, cut: cut, since: since)
             DispatchQueue.main.async { done(newest) }
         }
     }

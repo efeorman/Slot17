@@ -1,0 +1,2 @@
+"NSBluetoothAlwaysUsageDescription" = "Slot17 izmanto Bluetooth, lai signālu rādījumus saņemtu tieši no Pi jūsu auto, arī bez interneta.";
+"NSLocationWhenInUseUsageDescription" = "Slot17 saglabā, kur bijāt brīdinājuma vai piezīmes brīdī, lai vēlāk varētu apskatīt braucienu. Tas nekad nemaina, kad atskan skaņa.";

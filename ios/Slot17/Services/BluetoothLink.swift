@@ -19,6 +19,12 @@ final class BluetoothLink: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     var onFrame: (Data) -> Void = { _ in }
     var onChange: () -> Void = {}
     var note: (String) -> Void = { _ in }
+    /// The system picker closed: with a car computer chosen, or without one.
+    var onPickerClosed: (_ chosen: Bool) -> Void = { _ in }
+    private var chosen = false
+    /// The Pi was removed in iOS's own settings, not by this app.
+    var onRemoved: () -> Void = {}
+    private var forgetting = false
     /// Which car computer is expected: the key id the server gave with the key.
     var expectedKeyID: String?
 
@@ -27,6 +33,8 @@ final class BluetoothLink: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     private var peripheral: CBPeripheral?
     private var accessory: ASAccessory?
     private var wanted = false
+    /// Changes when the link starts again, ends or works: a retry planned before that does nothing.
+    private var attempt = 0
     private static let service = CBUUID(string: BluetoothFormat.serviceUUID)
     private static let frames = CBUUID(string: BluetoothFormat.framesUUID)
     private static let info = CBUUID(string: BluetoothFormat.infoUUID)
@@ -48,8 +56,9 @@ final class BluetoothLink: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     func showPicker(failed: @escaping (String) -> Void) {
         let descriptor = ASDiscoveryDescriptor()
         descriptor.bluetoothServiceUUID = Self.service
-        let item = ASPickerDisplayItem(name: "Slot17 car computer",
+        let item = ASPickerDisplayItem(name: "Slot17",
                                        productImage: UIImage(systemName: "car.fill") ?? UIImage(), descriptor: descriptor)
+        chosen = false
         session.showPicker(for: [item]) { error in
             if let error { DispatchQueue.main.async { failed(error.localizedDescription) } }
         }
@@ -63,6 +72,7 @@ final class BluetoothLink: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
 
     func stop() {
         wanted = false
+        attempt += 1
         if let peripheral { central?.cancelPeripheralConnection(peripheral) }
         state = accessory == nil ? .notSetUp : .off
     }
@@ -70,6 +80,7 @@ final class BluetoothLink: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     /// Connects again from the start, for a new key or after "Set up again", without the picker.
     func reconnect() {
         wanted = true
+        attempt += 1
         state = accessory == nil ? .notSetUp : .connecting
         if let peripheral, peripheral.state != .disconnected {
             central?.cancelPeripheralConnection(peripheral)      // didDisconnect connects again
@@ -87,8 +98,10 @@ final class BluetoothLink: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             lastProblemNote = now
             note("PROBLEM Bluetooth: \(why); connecting again")
         }
+        let planned = attempt
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.retryAfter) { [weak self] in
-            guard let self, self.wanted, self.state != .wrongCar, peripheral.state != .disconnected else { return }
+            guard let self, planned == self.attempt, peripheral === self.peripheral,
+                  self.wanted, self.state != .wrongCar, peripheral.state != .disconnected else { return }
             self.central?.cancelPeripheralConnection(peripheral)
         }
     }
@@ -106,7 +119,11 @@ final class BluetoothLink: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     /// Removes the car computer from this app, through AccessorySetupKit.
     func forget() {
         stop()
-        if let accessory { session.removeAccessory(accessory) { _ in } }
+        guard let accessory else { return }
+        forgetting = true
+        session.removeAccessory(accessory) { [weak self] error in
+            if error != nil { DispatchQueue.main.async { self?.forgetting = false } }
+        }
     }
 
     private func handle(_ event: ASAccessoryEvent) {
@@ -116,17 +133,23 @@ final class BluetoothLink: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
             connectIfReady()
         case .accessoryAdded:
             accessory = event.accessory ?? session.accessories.first
+            chosen = true
             note("Bluetooth: the car computer was added")
             connectIfReady()
+        case .pickerDidDismiss:
+            onPickerClosed(chosen)
         case .accessoryRemoved:
             // Removed under iOS Settings (forgetting "Slot17" there does this). Before 1.6.0 the connection request
             // stayed: iOS still connected and frames came, while the app said "Not set up on this phone".
             if let peripheral { central?.cancelPeripheralConnection(peripheral) }
             note("Bluetooth: the car computer was removed from this phone; Set up connects it again")
+            attempt += 1
             accessory = nil
             peripheral = nil
             can = []
             state = .notSetUp
+            if !forgetting { onRemoved() }
+            forgetting = false
         default:
             break
         }
@@ -182,16 +205,20 @@ final class BluetoothLink: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        guard peripheral === self.peripheral else { return }
         mtu = nil
+        attempt += 1
         guard wanted, state != .wrongCar, accessory != nil else { return }
         state = .connecting
         central.connect(peripheral)
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
-        guard wanted, state != .wrongCar else { return }
+        guard wanted, state != .wrongCar, peripheral === self.peripheral else { return }
+        let planned = attempt
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.retryAfter) { [weak self] in
-            guard let self, self.wanted, self.state != .wrongCar else { return }
+            guard let self, planned == self.attempt, peripheral === self.peripheral, self.accessory != nil,
+                  self.wanted, self.state != .wrongCar else { return }
             central.connect(peripheral)
         }
     }
@@ -201,7 +228,7 @@ final class BluetoothLink: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard let service = peripheral.services?.first(where: { $0.uuid == Self.service }) else {
             // Also while the car computer's own Bluetooth link starts again: its service is back moments later.
-            retry(peripheral, error.map { "services: \($0.localizedDescription)" } ?? "the car computer has no Slot17 service yet")
+            retry(peripheral, error.map { "services: \(LogError.words($0))" } ?? "the car computer has no Slot17 service yet")
             return
         }
         peripheral.discoverCharacteristics([Self.frames, Self.info, Self.control], for: service)
@@ -210,15 +237,16 @@ final class BluetoothLink: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         controlCharacteristic = service.characteristics?.first { $0.uuid == Self.control }
         guard let info = service.characteristics?.first(where: { $0.uuid == Self.info }) else {
-            retry(peripheral, error.map { "characteristics: \($0.localizedDescription)" } ?? "the Slot17 service is incomplete")
+            retry(peripheral, error.map { "characteristics: \(LogError.words($0))" } ?? "the Slot17 service is incomplete")
             return
         }
         peripheral.readValue(for: info)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard peripheral === self.peripheral else { return }
         if let error {
-            if characteristic.uuid == Self.info { retry(peripheral, "reading the car computer: \(error.localizedDescription)") }
+            if characteristic.uuid == Self.info { retry(peripheral, "reading the car computer: \(LogError.words(error))") }
             return
         }
         guard let value = characteristic.value else { return }
@@ -241,18 +269,19 @@ final class BluetoothLink: NSObject, CBCentralManagerDelegate, CBPeripheralDeleg
     }
 
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
-        if let error { note("PROBLEM Bluetooth: the car computer refused a command: \(error.localizedDescription)") }
+        if let error { note("PROBLEM Bluetooth: the car computer refused a command: \(LogError.words(error))") }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
-        guard characteristic.uuid == Self.frames else { return }
+        guard characteristic.uuid == Self.frames, peripheral === self.peripheral else { return }
         if characteristic.isNotifying {
+            attempt += 1
             // CoreBluetooth finishes MTU negotiation after didConnect; re-read here so logs report the negotiated MTU.
             mtu = peripheral.maximumWriteValueLength(for: .withoutResponse) + 3
             state = .connected
             note("Bluetooth connected to the car computer (MTU \(mtu.map(String.init) ?? "default"))")
         } else if let error {
-            retry(peripheral, "no notifications: \(error.localizedDescription)")
+            retry(peripheral, "no notifications: \(LogError.words(error))")
         }
     }
 }

@@ -331,6 +331,18 @@ final class AlertEngineTests: XCTestCase {
         XCTAssertEqual(run([match("e", db: 57)], now: 200.5).first?.outcome, .played(.urgent))
     }
 
+    func testALateFailureLeavesTheNewerBeepsPause() {
+        let a = run([match("a", db: 57)], now: 100).first
+        XCTAssertEqual(a?.outcome, .played(.urgent))
+        let b = run([match("b", db: 57)], now: 110).first
+        XCTAssertEqual(b?.outcome, .played(.urgent))
+        XCTAssertNotEqual(a?.sound, b?.sound)
+        engine.soundFailed(.urgent, sound: a?.sound)
+        XCTAssertNotEqual(run([match("c", db: 57)], now: 110.2).first?.outcome, .played(.urgent), "b was heard")
+        engine.soundFailed(.urgent, sound: b?.sound)
+        XCTAssertEqual(run([match("d", db: 57)], now: 110.4).first?.outcome, .played(.urgent))
+    }
+
     func testAnUnheardBeepKeepsTheEarlierPausesAndOtherKinds() {
         XCTAssertEqual(run([match("a", ch: 1, db: 40)], now: 100).first?.outcome, .played(.chime))
         XCTAssertEqual(run([match("b", ch: 2, db: 57)], now: 101).first?.outcome, .played(.urgent))

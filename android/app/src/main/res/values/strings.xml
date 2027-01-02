@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/i18n.py. -->
 <resources>
+    <string name="widget_label">What I saw</string>
     <string name="widget_description">Mark what you saw with one tap, without opening the app.</string>
+    <string name="saw_police">Saw police</string>
+    <string name="saw_nothing">Saw nothing</string>
+    <string name="tile_police">Slot17: Saw police</string>
+    <string name="tile_nothing">Slot17: Saw nothing</string>
 </resources>

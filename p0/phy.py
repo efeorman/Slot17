@@ -72,6 +72,27 @@ def matching_rule(kind, coherence, corr, errors, worst_deg):
     return "weak" if word and coherence >= WEAK_NUB_COHERENCE else None
 
 
+@lru_cache(maxsize=16)
+def _resample_taps(up, down):
+    """The low-pass resample_poly designs on every call for this ratio and complex64 samples, made once (1.14.0).
+    None when this scipy's own answer turns out to differ in any bit: then it designs its own, as before."""
+    from scipy.signal import firwin
+    widest = max(up, down)
+    taps = firwin(20 * widest + 1, 1.0 / widest, window=("kaiser", 5.0)).astype(np.complex64)
+    rng = np.random.default_rng(1)
+    x = (rng.normal(size=3 * widest + 7) + 1j * rng.normal(size=3 * widest + 7)).astype(np.complex64)
+    a, b = resample_poly(x, up, down), resample_poly(x, up, down, window=taps)
+    return taps if a.dtype == b.dtype and np.array_equal(a, b) else None
+
+
+def resample(x, up, down):
+    """scipy's resample_poly for complex64 samples, bit for bit, without designing its filter again."""
+    g = math.gcd(up, down)
+    plain = up == down or max(up, down) // g > 1000 or x.dtype != np.complex64       # 1000: a filter of 160 KB
+    taps = None if plain else _resample_taps(up // g, down // g)
+    return resample_poly(x, up, down) if taps is None else resample_poly(x, up, down, window=taps)
+
+
 @lru_cache(maxsize=3)
 def template(kind):
     bits = np.fromiter((int(b) for b in TRAINING_BITS[kind]), dtype=int).reshape(-1, 2)
@@ -201,7 +222,7 @@ def inspect_burst(bb, fs, start=0, stop=None):
     pad = int(math.ceil(fs * 0.001))
     lo, hi = max(0, start - pad), min(len(bb), stop + pad)
     g = math.gcd(int(round(fs)), FS)
-    x = resample_poly(np.asarray(bb[lo:hi], np.complex64), FS // g, int(round(fs)) // g)
+    x = resample(np.asarray(bb[lo:hi], np.complex64), FS // g, int(round(fs)) // g)
     if not len(x) or not np.isfinite(x).all():
         return empty
     y = np.convolve(x, matched_taps(), mode="same")

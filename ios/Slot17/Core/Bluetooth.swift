@@ -559,6 +559,21 @@ enum BluetoothName {
 
 /// The car computer's Bluetooth state in plain words.
 enum BluetoothWords {
+    /// What setting up says while iOS shows its picker, while this phone connects, and once it has.
+    static let choose = "Choose the car computer in the list iOS shows…"
+    static let connecting = "Set up: connecting to the car computer"
+    static let connected = "This phone is connected"
+
+    /// The set-up line once this phone is connected, or nil when it says something else that must stay. Until
+    /// 1.13.1 "Choose the car computer" kept spinning after the choice was made and the link worked.
+    static func afterConnecting(_ line: String) -> String? { line == choose || line == connecting ? connected : nil }
+
+    /// Everything the card shows from the car computer's own report. The card is drawn again when this changes:
+    /// until 1.13.1 only a change on the phone did that, so "waiting for a phone" stayed with a phone connected.
+    static func shown(_ b: BluetoothState?, old: String?) -> String {
+        [car(b), b?.on == true ? "on" : "off", b?.name ?? "", b?.phonesPair == true ? "pair" : "", old ?? ""].joined(separator: "|")
+    }
+
     static func car(_ b: BluetoothState?) -> String {
         guard let b else { return "The car computer has not reported its Bluetooth yet" }
         if !b.on { return "Off" }

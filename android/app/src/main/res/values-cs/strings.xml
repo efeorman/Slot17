@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/i18n.py. -->
+<resources>
+    <string name="widget_label">Moje pozorování</string>
+    <string name="widget_description">Zaznamenejte, co jste viděli, jedním klepnutím a bez otevření aplikace.</string>
+    <string name="saw_police">Byla vidět policie</string>
+    <string name="saw_nothing">Nebylo nic vidět</string>
+    <string name="tile_police">Slot17: Byla vidět policie</string>
+    <string name="tile_nothing">Slot17: Nebylo nic vidět</string>
+</resources>

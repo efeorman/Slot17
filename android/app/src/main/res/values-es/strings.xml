@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/i18n.py. -->
+<resources>
+    <string name="widget_label">Lo que vi</string>
+    <string name="widget_description">Anota lo que has visto con un toque, sin abrir la app.</string>
+    <string name="saw_police">He visto policía</string>
+    <string name="saw_nothing">No he visto nada</string>
+    <string name="tile_police">Slot17: He visto policía</string>
+    <string name="tile_nothing">Slot17: No he visto nada</string>
+</resources>

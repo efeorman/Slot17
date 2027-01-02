@@ -40,14 +40,14 @@ object Updates {
     fun announcement(app: String?, software: String?): String? {
         val parts = buildList {
             app?.let { add("app $it") }
-            software?.let { add("car computer software $it") }
+            software?.let { add("Pi software $it") }
         }
         return if (parts.isEmpty()) null else parts.joinToString(" and ")
     }
 }
 
 /**
- * The car computer's faults as notifications from this app, the same faults Pushover reports.
+ * The Pi's faults as notifications from this app, the same faults Pushover reports.
  * Port of FaultNotices.swift: one notice when a fault starts and one when everything is fine again,
  * at most one a minute. No fresh car data is not a fault here: parked, that is normal.
  */
@@ -102,7 +102,8 @@ class FaultNotices {
                     if (reasons.isEmpty()) out["degraded"] = "Detector degraded"
                     for (reason in reasons) out["degraded: $reason"] = reason
                 }
-                "stopped" -> if (!input.expectingSilence) out["stopped"] = "Detector stopped"
+                // A stop that was asked for is no fault; one for which the detector gives a reason is.
+                "stopped" -> if (!input.expectingSilence || input.reasons.any { it.isNotEmpty() }) out["stopped"] = "Detector stopped"
             }
             if (input.receiverQuiet) out["quiet"] = "The receiver hears nothing"
             return out

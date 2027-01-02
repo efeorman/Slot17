@@ -42,7 +42,7 @@ struct FaultNotices {
         default:
             break
         }
-        if input.receiverQuiet { out["quiet"] = "The receiver hears nothing" }
+        if input.receiverQuiet { out["quiet"] = "Very little signal" }
         return out
     }
 
@@ -73,7 +73,7 @@ struct FaultNotices {
 
     private static func advice(_ key: String) -> String {
         switch key {
-        case "quiet": return "Check the antenna cable. Input level is not calibrated, so this is a hint, not a proof."
+        case "quiet": return "If you receive nothing, check the antenna. A quiet place can look the same."
         case "stopped": return "It starts again only when the Pi next powers up."
         default: return "See the Pi screen in the app for details."
         }

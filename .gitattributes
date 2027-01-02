@@ -6,6 +6,7 @@
 *.json text eol=lf
 *.txt text eol=lf
 *.issue text eol=lf
+deploy/** text eol=lf
 *.c64 binary
 .gitignore text eol=lf
 .gitattributes text eol=lf

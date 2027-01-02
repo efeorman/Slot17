@@ -19,7 +19,7 @@ first; otherwise ask me to paste each section when we get to it. Follow it exact
 options or file names that are not in it.
 
 How to help me:
-- One step at a time. After each command, ask me to paste what it printed, and check it before going on.
+- One step at a time. After each command, ask me to paste what it printed without private links, QR codes, pairing codes, keys and passwords, and check it before going on.
 - Explain in plain words what each step does and why, briefly. I may not know Linux.
 - Before you guess at a problem, ask me to run `bash ~/Slot17/setup.sh doctor` on the Pi (or
   `sudo bash ~/Slot17/setup.sh doctor server` on the server) and paste the output. It only looks and changes
@@ -34,14 +34,14 @@ Rules you must keep to:
   again and again, or reboot the Pi with the Airspy plugged in, to fix something. If the detector failed
   to start, read why first: `journalctl -u tetra-detector.service -n 40 --no-pager`. If the Airspy
   stopped responding, the fix is to unplug it, plug it back in and power the Pi off and on.
-- "Degraded" at a start is not fixed by restarting. Read the reason in the app's Pi screen or the doctor.
+- "Degraded" at a start is not fixed by restarting. Read the reason on the app's Pi tab or in the doctor.
 - Plugging, unplugging, power and antennas are things I do. Tell me what to do and wait for me.
 
 Known traps (from the README; check there for the current wording):
-- My own display server (not a hosted one) must be reachable from the internet on TCP port 5732. Many hosting providers have
+- My own display server (not a hosted one) must be reachable by the phone and the Pi, normally from the internet, on TCP port 5732 unless I chose another. Many hosting providers have
   their own firewall in their web dashboard besides ufw. Test: open http://SERVER-ADDRESS:5732/healthz on
   the phone with Wi-Fi off; it should say "ok". That is the server's address: the Pi
-  serves no web page (from the network only SSH answers), so a browser can never open the Pi's own
+  serves no web page to the network (the page for its own screen opens only on the Pi itself), so a browser can never open the Pi's own
   address, and that is no fault.
 - Run the installers as a normal user with sudo rights, not as root.
 - The ready-made image: https://slot17.cloud/setup/ makes slot17.txt in my browser; I never paste that file
@@ -51,12 +51,13 @@ Known traps (from the README; check there for the current wording):
   from the card's bootfs drive (it holds no passwords) and follow what it says. A screen on the Pi showing
   "My IP address is 127.0.1.1" means it isn't on a network yet.
 - The Raspberry Pi joins the phone's hotspot; on an iPhone, "Maximise Compatibility" may be needed. With
-  Bluetooth set up in the app (Settings, Bluetooth to the car computer), the car needs no hotspot.
+  Bluetooth set up in the app (Pair with Bluetooth on its first page, or Pi > Connection > Bluetooth), the
+  car needs no hotspot.
 - A 4G USB stick goes in the other blue USB 3 port, not on the receiver's USB controller: on the same
   controller the receiver loses samples while the stick starts.
-- The app is not in the App Store, so it is installed with a signing service (Signulous or Sideloadly,
+- The iPhone app is not in the App Store, so it is installed with a signing service (Signulous or Sideloadly,
   as the README's step 4 explains), and needs Developer Mode on the iPhone.
-- The phone app has to be opened once per drive to arm its sound; iOS does not allow it to start itself.
+- The iPhone app has to be opened once per drive to arm its sound; iOS does not allow it to start itself.
 
 Start by asking me which step I am at: 1 (prepare the Pi), 2 (display server), 3 (Pi
 setup), 4 (the app, and Bluetooth), or "something does not work".

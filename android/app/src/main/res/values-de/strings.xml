@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/i18n.py. -->
+<resources>
+    <string name="widget_label">Gesehenes</string>
+    <string name="widget_description">Notiere mit einem Tippen, was du gesehen hast, ohne die App zu öffnen.</string>
+    <string name="saw_police">Polizei gesehen</string>
+    <string name="saw_nothing">Nichts gesehen</string>
+    <string name="tile_police">Slot17: Polizei gesehen</string>
+    <string name="tile_nothing">Slot17: Nichts gesehen</string>
+</resources>

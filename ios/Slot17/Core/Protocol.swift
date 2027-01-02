@@ -37,6 +37,8 @@ struct PiState: Decodable {
     var link: PiLink? = nil
     /// Whether the car computer sends Pushover messages (release 1.2.9 and later).
     var notify: NotifySwitch? = nil
+    /// Whether the Pi saves recordings (1.14.0 and later).
+    var recording: RecordingSwitch? = nil
     /// The detector's software version, for example "1.2.9" (1.2.9 and later).
     var software: String? = nil
     /// The car computer's own setup check (1.3.1 and later); the server keeps the last one between pushes.
@@ -49,7 +51,7 @@ struct PiState: Decodable {
     var support: SupportProgress? = nil
 
     enum CodingKeys: String, CodingKey {
-        case source, session, detector, channels, matches, features, pi, update, link, notify, software, doctor, bluetooth
+        case source, session, detector, channels, matches, features, pi, update, link, notify, recording, software, doctor, bluetooth
         case drives, support
         case snapshotAge = "snapshot_age_s"
     }
@@ -225,6 +227,11 @@ enum SignalWords {
         default: return "weak"
         }
     }
+}
+
+/// The Pi's recording switch. Without one the Pi always records.
+struct RecordingSwitch: Decodable, Equatable {
+    var on: Bool
 }
 
 /// The car computer's Pushover switch, as it reports it. `configured` is false where Pushover was never set up.

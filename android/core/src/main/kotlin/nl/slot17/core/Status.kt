@@ -65,14 +65,14 @@ object Meters {
     /** Colour by alert eligibility. Quiet mode's higher chime level counts. */
     fun colour(strength: Double?, settings: AlertSettings): MeterColour {
         val s = strength ?: return MeterColour.GREY
-        if (s >= settings.effectiveRed) return MeterColour.RED
+        if (s >= minOf(settings.effectiveRed, settings.urgentLevel)) return MeterColour.RED
         return if (s >= settings.yellow) MeterColour.YELLOW else MeterColour.WEAK
     }
 
     fun isStrong(strength: Double?, settings: AlertSettings): Boolean =
         strength != null && strength >= settings.urgentLevel
 
-    /** Under this an idle radio is weak: from 1.13.0 the car computer sends those too, from 10 dB. */
+    /** Under this an idle radio is weak: from 1.13.0 the Pi sends those too, from 10 dB. */
     const val STANDBY_STRONG_DB = 25.0
 
     private fun weakStandby(r: MeterRow) = r.standby && (r.strength ?: 0.0) < STANDBY_STRONG_DB
@@ -143,7 +143,7 @@ object Format {
         if (quiet == null) "${Fmt.fixed(floor, 1)} dB"
         else "${Fmt.fixed(floor, 1)} dB, ${Fmt.fixed(max(0.0, floor - quiet), 1)} above the receiver alone"
 
-    /** The car computer's software, in a few words for the Pi screen. */
+    /** The Pi's software, in a few words for the Pi screen. */
     fun software(update: UpdateState): String {
         val commit = (update.commit ?: "").take(7)
         val version = commit.ifEmpty { "as installed by hand" }
@@ -170,8 +170,8 @@ object Format {
 }
 
 /**
- * What Bluetooth says of the car computer (1.6.0), for when the server has nothing fresh from it: its detector as
- * the car computer sent it a moment ago.
+ * What Bluetooth says of the Pi (1.6.0), for when the server has nothing fresh from it: its detector as
+ * the Pi sent it a moment ago.
  */
 data class BluetoothView(val detector: DetectorState)
 
@@ -182,12 +182,12 @@ object StatusBuilder {
      * [bluetooth] only when the server has nothing fresh from the car: then Bluetooth's word counts. Before 1.6.0
      * the lights and the line read only the server, so on 23 November they said Pi silent while Bluetooth was live.
      */
-    /** [bluetoothSetUp]: this phone has the car computer's Bluetooth key, so without a server it waits for that. */
+    /** [bluetoothSetUp]: this phone has the Pi's Bluetooth key, so without a server it waits for that. */
     fun headline(t: LinkTracker, now: Double, lastDelay: Double?, hasCredentials: Boolean,
                  bluetooth: BluetoothView? = null, bluetoothSetUp: Boolean = false): HeadlineStatus {
         if (bluetooth != null) return detectorLine(bluetooth.detector, lastDelay, demo = false, overBluetooth = true)
         if (!hasCredentials) {
-            return if (bluetoothSetUp) HeadlineStatus(Level.IDLE, "Waiting for the car computer", "Over Bluetooth, once it is on and in range")
+            return if (bluetoothSetUp) HeadlineStatus(Level.IDLE, "Waiting for the Pi", "Over Bluetooth, once it is on and in range")
             else HeadlineStatus(Level.IDLE, "Not set up", "Add your private link, or set up Bluetooth, in Settings")
         }
         if (t.authFailed) return HeadlineStatus(Level.BAD, "Link not accepted", "Check your private link in Settings")
@@ -217,7 +217,7 @@ object StatusBuilder {
                     ?: "${d.windows ?: 0} windows analysed"
                 when {
                     overBluetooth -> HeadlineStatus(Level.OK, "Live over Bluetooth",
-                        "No link to the server: everything comes straight from the car computer")
+                        "No link to the server: everything comes straight from the Pi")
                     demo -> HeadlineStatus(Level.OK, "Demo running", "Fake data, nothing is being detected")
                     else -> HeadlineStatus(Level.OK, "Detector running", detail)
                 }
@@ -258,11 +258,15 @@ object StatusBuilder {
         return if (own != null && own > 0) own else settings.receiverQuietWindows
     }
 
+    /** The limit behind the words "for 10 minutes". With another one the apps name no time. */
+    fun usualQuietLimit(detector: DetectorState?, settings: AlertSettings): Boolean = quietLimit(detector, settings) == USUAL_QUIET_WINDOWS
+    private const val USUAL_QUIET_WINDOWS = 240
+
     fun chain(t: LinkTracker, now: Double, hasCredentials: Boolean, quietWindows: Int = QUIET_ALARM_WINDOWS,
               bluetooth: BluetoothView? = null): List<ChainItem> {
         val items = serverChain(t, now, hasCredentials, quietWindows)
         if (bluetooth == null || items[1].level == Level.OK) return items
-        // The server has nothing fresh from the car, Bluetooth has: the car computer is there, over Bluetooth.
+        // The server has nothing fresh from the car, Bluetooth has: the Pi is there, over Bluetooth.
         val server = items[0]
         if (server.level != Level.OK) {
             server.level = Level.IDLE

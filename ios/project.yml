@@ -1,13 +1,14 @@
 name: Slot17
 options:
   bundleIdPrefix: nl.slot17
+  developmentLanguage: en
   deploymentTarget:
     iOS: "16.2"
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.13.0"
-    CURRENT_PROJECT_VERSION: "34"
+    MARKETING_VERSION: "1.16.0"
+    CURRENT_PROJECT_VERSION: "40"
     TARGETED_DEVICE_FAMILY: "1"
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "-"
@@ -16,7 +17,13 @@ targets:
   Slot17:
     type: application
     platform: iOS
-    sources: [Slot17, Shared]
+    sources:
+      - Slot17
+      - Shared
+      # The language tables, copied as a folder: read as i18n/<code>.json.
+      - path: ../shared/i18n
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: Slot17Live
     settings:
@@ -33,18 +40,21 @@ targets:
       path: Slot17/Info.plist
       properties:
         CFBundleDisplayName: Slot17
-        CFBundleShortVersionString: "1.13.0"
-        CFBundleVersion: "34"
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, nl, de, fr, it, es, ca, pt-PT, da, sv, nb, fi, is, et, lv, lt, pl, cs, hu, ro, bg, el, hr, sl, sr-Latn, mk, ru, ar, he, zh-Hant, id]
+        CFBundleShortVersionString: "1.16.0"
+        CFBundleVersion: "37"
         NSSupportsLiveActivities: true
         UILaunchScreen:
           UIColorName: LaunchBackground
         UIBackgroundModes: [audio, location, bluetooth-central]
-        NSBluetoothAlwaysUsageDescription: "Slot17 gets alerts straight from your car computer over Bluetooth, besides the server, so they are faster and keep coming without internet."
+        # In every language: Slot17/Languages/<code>.lproj/InfoPlist.strings, written by scripts/i18n.py --write.
+        NSBluetoothAlwaysUsageDescription: "Slot17 uses Bluetooth to get signal readings straight from the Pi in your car, also without internet."
         # iOS 18: the system picker gives the app only the car computer, and from iOS 26 it is what lets iOS
         # relaunch the app for a Bluetooth event (Apple TN3115). The UUID is p0/bluetooth_frames.py's service.
         NSAccessorySetupKitSupports: [Bluetooth]
         NSAccessorySetupBluetoothServices: ["F9CB0001-AA93-4349-A576-0E70A736266F"]
-        NSLocationWhenInUseUsageDescription: "Slot17 records where alerts and sightings happen, so you can later see which roads and distances they come with. It stays on your phone and your own server, and never changes when a sound plays."
+        NSLocationWhenInUseUsageDescription: "Slot17 saves where you were at an alert or a note, so you can look back at a drive. It never changes when a sound plays."
         UIRequiresFullScreen: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
@@ -59,7 +69,13 @@ targets:
     type: app-extension
     platform: iOS
     deploymentTarget: "18.0"
-    sources: [Slot17Live, Shared]
+    sources:
+      - Slot17Live
+      - Shared
+      # The language tables, copied as a folder: read as i18n/<code>.json.
+      - path: ../shared/i18n
+        type: folder
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: nl.slot17.app.live
@@ -70,8 +86,10 @@ targets:
       path: Slot17Live/Info.plist
       properties:
         CFBundleDisplayName: Slot17
-        CFBundleShortVersionString: "1.13.0"
-        CFBundleVersion: "34"
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, nl, de, fr, it, es, ca, pt-PT, da, sv, nb, fi, is, et, lv, lt, pl, cs, hu, ro, bg, el, hr, sl, sr-Latn, mk, ru, ar, he, zh-Hant, id]
+        CFBundleShortVersionString: "1.16.0"
+        CFBundleVersion: "37"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
   Slot17Tests:
@@ -82,6 +100,10 @@ targets:
       - Slot17/Core
       - Slot17/Services/ServerClient.swift
       - Shared
+      # The language tables, copied as a folder: read as i18n/<code>.json.
+      - path: ../shared/i18n
+        type: folder
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: nl.slot17.tests

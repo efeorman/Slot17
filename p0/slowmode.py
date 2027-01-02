@@ -20,8 +20,6 @@ runs beyond `wanted()`, and the detector does exactly what it did before 1.9.6. 
     arrays too large for the processor's cache, not arithmetic. A batch of 25 blocks makes a 3.6 MB spectrum, and a
     computer that has fallen behind joins up to 100 at once, 14 MB; a Raspberry Pi 4 has 1 MB of cache for its four
     cores. A portion of 4 blocks fits. On the development PC the join took 45 % less time and the grid 50 %.
-  * 1.9.7: `--save-power` (the service passes it) saves nothing: a research record of every window's channel power,
-    which nothing in the detector or the apps reads, about 1 GB an hour written to the card.
   * 1.9.14: the RTL pair isn't joined at all (rtl_split.py). On a user's Raspberry Pi 4 the join alone took 1.09 s
     of one core per second of signal, and two to four threads were no faster (1.06 to 1.17 s): the work waits on
     memory, not on the cores. Each stick is now analysed at its own rate: the channel grid from each stick's own
@@ -150,7 +148,7 @@ def join_int16(stitcher, raw_a, raw_b, blocks=JOIN_BLOCKS):
     return out
 
 
-def channelise(iq, fs, centre_hz, frame_ms=None, chunk=GRID_FRAMES):
+def channelise(iq, fs, centre_hz, frame_ms=None, chunk=GRID_FRAMES, fine=False):
     """channelize.channelise for the detector's own windows, `chunk` FFT frames at a time: the same power, channels
     and occupancy bit for bit (tests/test_slowmode.py), in about half the time.
 
@@ -159,7 +157,10 @@ def channelise(iq, fs, centre_hz, frame_ms=None, chunk=GRID_FRAMES):
     the window, the correction's oscillator and the channel bookkeeping are kept from one window to the next. One
     FFT thread: the other cores are the join's and the recognition's. `chunk` is a multiple of four, for the reason
     join_int16 gives: chunks of 2 round the last bit of most frames differently. Anything but the detector's own
-    grid (two frames to a column, eight bins to a channel) goes to channelize.channelise unchanged."""
+    grid (two frames to a column, eight bins to a channel) goes to channelize.channelise unchanged.
+
+    Since 1.14.0 every computer uses this, with `fine`: the grid then keeps the fine bins the pulse search looks in,
+    as channelize.channelise does. The Raspberry Pi 4 mode stays without them. `iq` may be an iqwindow.Int16Window."""
     import channelize as CZ
     frame_ms = CZ.DEFAULT_FRAME_MS if frame_ms is None else frame_ms
     oversample = CZ.OVERSAMPLE
@@ -191,14 +192,20 @@ def channelise(iq, fs, centre_hz, frame_ms=None, chunk=GRID_FRAMES):
     align_bins, win, osc, keep, order, channel_hz, tetra_ch = _GRID[key]
     n_frames = len(iq) // n_fft
     usable = (n_frames // 2) * 2
-    frames = np.asarray(iq)[:usable * n_fft].reshape(usable, n_fft)
+    into = getattr(iq, "into", None)                       # int16 samples, converted a chunk at a time
+    frames = None if into else np.asarray(iq)[:usable * n_fft].reshape(usable, n_fft)
     p = np.empty((usable // 2, n_fft), np.float32)
+    turn = (oversample // 2 + align_bins) % n_fft           # written rolled by this many bins, instead of rolled after
     x = np.empty((chunk, n_fft), np.complex64)
     sq = np.empty((chunk, n_fft), np.float32)
     for f0 in range(0, usable, chunk):
         k = min(chunk, usable - f0)
         xs = x[:k]
-        np.multiply(frames[f0:f0 + k], win, out=xs)            # copy and window in one pass; iq stays as it was
+        if into:
+            into(xs, f0 * n_fft)
+            xs *= win
+        else:
+            np.multiply(frames[f0:f0 + k], win, out=xs)        # copy and window in one pass; iq stays as it was
         if osc is not None:
             xs *= osc
         spec = sfft.fft(xs, axis=1, workers=1, overwrite_x=True)
@@ -206,16 +213,18 @@ def channelise(iq, fs, centre_hz, frame_ms=None, chunk=GRID_FRAMES):
         np.square(spec.real, out=pw)
         pw += np.square(spec.imag)
         dst = p[f0 // 2:(f0 + k) // 2]
-        np.add(pw[0::2], pw[1::2], out=dst)                    # the mean of each pair of frames, as .mean(axis=1)
+        # The mean of each pair of frames, as .mean(axis=1).
+        np.add(pw[0::2, :n_fft - turn], pw[1::2, :n_fft - turn], out=dst[:, turn:])
+        np.add(pw[0::2, n_fft - turn:], pw[1::2, n_fft - turn:], out=dst[:, :turn])
         dst /= np.float32(2)
-    p = np.roll(p, oversample // 2 + align_bins, axis=1)
     pf = p.reshape(p.shape[0], base_bins, oversample)
     CZ.quiet_line(pf, centre_hz, align_bins * fs / n_fft, cal_ppm, oversample)
     pchan = pf.sum(axis=2)
     occ = CZ._occupancy_hz(pf, pchan, oversample)
     p = np.ascontiguousarray(pchan.T)
     return CZ.Channelised(p[keep][order], channel_hz.copy(), tetra_ch.copy(), 2 * n_fft / fs, centre_hz, fs,
-                          occupancy_hz=occ[keep][order], cal_ppm=cal_ppm)
+                          occupancy_hz=occ[keep][order], cal_ppm=cal_ppm,
+                          fine=(pf, np.flatnonzero(keep)[order]) if fine else None)
 
 
 class Session:

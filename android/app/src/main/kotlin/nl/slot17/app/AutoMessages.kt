@@ -18,6 +18,7 @@ import android.os.Bundle
 import android.os.IBinder
 import android.annotation.TargetApi
 import nl.slot17.core.CarMessages
+import nl.slot17.core.tr
 
 /**
  * Urgent beeps as a conversation on the Android Auto screen, read out by Android Auto (see
@@ -32,17 +33,20 @@ class AutoMessages(private val context: Context) {
     private val lines = ArrayDeque<Pair<String, Long>>()   // text and time, newest last
     private var lastAt: Double? = null
 
-    init {
+    init { makeChannel() }
+
+    fun makeChannel() {
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Android Auto", NotificationManager.IMPORTANCE_HIGH).apply {
-            description = "Urgent beeps as a message on the car screen, only while Android Auto is connected."
+            description = tr("Urgent beeps as a message on the car screen, only while Android Auto is connected.")
             setSound(null, null)       // the app beeps itself; Android Auto reads the message out
             enableVibration(false)
             setShowBadge(false)
         })
     }
 
-    /** Whether the phone shows on a car screen right now: what androidx.car.app's CarConnection reads. */
+    /** Whether the phone shows on a car screen right now: what androidx.car.app's CarConnection reads. It asks another app, so not on the main thread. */
     fun connected(): Boolean {
+        if (Build.VERSION.SDK_INT < 28) return false            // messages on a car screen need Android 9
         val state = runCatching {
             context.contentResolver.query(Uri.parse("content://$CONNECTION"), arrayOf("CarConnectionState"), null, null, null)
                 ?.use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
@@ -51,11 +55,9 @@ class AutoMessages(private val context: Context) {
         return context.getSystemService(UiModeManager::class.java)?.currentModeType == Configuration.UI_MODE_TYPE_CAR
     }
 
-    /** Posts one urgent beep. Returns why nothing was posted, or null when it was. */
+    /** Posts one urgent beep, after [connected] said yes. Returns why nothing was posted, or null when it was. */
     fun post(text: String, now: Double, allowed: Boolean): String? {
-        if (Build.VERSION.SDK_INT < 28) return "Android Auto needs Android 9"
         if (!allowed) return "notifications not allowed"
-        if (!connected()) return NOT_CONNECTED
         if (!CarMessages.due(now, lastAt)) return "the last one was less than ${CarMessages.MIN_GAP_S.toInt()} s ago"
         lastAt = now
         lines.addLast(text to System.currentTimeMillis())
@@ -78,19 +80,19 @@ class AutoMessages(private val context: Context) {
     @TargetApi(28)
     private fun show(answer: String?) {
         val slot17 = Person.Builder().setName("Slot17").setKey("slot17").build()
-        val you = Person.Builder().setName("You").setKey("you").build()
+        val you = Person.Builder().setName(tr("You")).setKey("you").build()
         val style = Notification.MessagingStyle(you).setConversationTitle("Slot17").setGroupConversation(false)
         for ((line, at) in lines) style.addMessage(Notification.MessagingStyle.Message(line, at, slot17))
         answer?.let { style.addMessage(Notification.MessagingStyle.Message(it, System.currentTimeMillis(), slot17)) }
         val icon = Icon.createWithResource(context, R.drawable.ic_stat_slot17)
         // What NotificationCompat writes for setShowsUserInterface(false): Android Auto handles these itself.
         val noUi = Bundle().apply { putBoolean("android.support.action.showsUserInterface", false) }
-        val reply = Notification.Action.Builder(icon, "Mark what you saw", pending(REPLY, mutable = true))
-            .addRemoteInput(RemoteInput.Builder(KEY).setLabel("Police, ambulance, fire or nothing").build())
+        val reply = Notification.Action.Builder(icon, tr("Mark what you saw"), pending(REPLY, mutable = true))
+            .addRemoteInput(RemoteInput.Builder(KEY).setLabel(tr("Police, ambulance, fire or nothing")).build())
             .setSemanticAction(Notification.Action.SEMANTIC_ACTION_REPLY)
             .addExtras(noUi)
             .build()
-        val read = Notification.Action.Builder(icon, "Mark as read", pending(READ, mutable = false))
+        val read = Notification.Action.Builder(icon, tr("Mark as read"), pending(READ, mutable = false))
             .setSemanticAction(Notification.Action.SEMANTIC_ACTION_MARK_AS_READ)
             .addExtras(Bundle(noUi))
             .build()
@@ -114,7 +116,6 @@ class AutoMessages(private val context: Context) {
         const val KEY = "seen"
         const val REPLY = "nl.slot17.app.AUTO_REPLY"
         const val READ = "nl.slot17.app.AUTO_READ"
-        const val NOT_CONNECTED = "Android Auto not connected"
         private const val CONNECTION = "androidx.car.app.connection"
         private const val PROJECTION = 2   // CarConnection.CONNECTION_TYPE_PROJECTION
     }
@@ -127,8 +128,10 @@ class AutoReplyService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val model = (application as Slot17App).model
         if (intent != null) when (intent.action) {
-            AutoMessages.REPLY -> model.carReply(
-                RemoteInput.getResultsFromIntent(intent)?.getCharSequence(AutoMessages.KEY)?.toString().orEmpty())
+            AutoMessages.REPLY -> {
+                model.carReply(RemoteInput.getResultsFromIntent(intent)?.getCharSequence(AutoMessages.KEY)?.toString().orEmpty()) { stopSelf(startId) }
+                return START_NOT_STICKY
+            }
             AutoMessages.READ -> model.carRead()
         }
         stopSelf(startId)

@@ -16,6 +16,8 @@ import time
 
 import numpy as np
 
+from recording_switch import main, set_wanted, wanted  # noqa: F401 - python3 p0/recording.py on | off | status
+
 MIN_FREE_BYTES = 5 * (1 << 30)
 MAX_PENDING_BYTES = 256 * (1 << 20)
 # With little space left (1.8.2). Below MIN_FREE_BYTES new recordings are refused at once and the per-window health
@@ -25,7 +27,19 @@ MAX_PENDING_BYTES = 256 * (1 << 20)
 # filled a user's SD card to 0.0 GB, so even the heartbeat could not be written (28 November 2026).
 HEALTH_MIN_FREE_BYTES = 1 << 30
 CHANNEL_TABLE_EVERY = 120
-SPACE_CHECK_S = 10.0        # how often the events thread looks at the free space
+SPACE_CHECK_S = 10.0        # how often the events thread looks at the free space, and at the recording switch
+
+# What off leaves out, by name: anything else is written, so a new kind of fault is never lost in silence (found in
+# review, 1 January 2027: a list of what to keep had forgotten clock_step, which dates a drive's first minutes).
+ONLY_WHEN_ON = {"rf_health", "host_health", "window_recording", "recording_refused"}
+
+
+def kept_when_off(event):
+    """Matches, idle radios, sightings and faults; not the candidates that were refused nor the measurements."""
+    if not isinstance(event, dict):
+        return True
+    kind = event.get("event_type")
+    return event.get("confirmed") is True if kind == "candidate" else kind not in ONLY_WHEN_ON
 
 
 def atomic_json(path, value, durable=True):
@@ -104,7 +118,7 @@ class Recorder:
     """
 
     def __init__(self, directory, max_bytes=MAX_PENDING_BYTES, min_free=MIN_FREE_BYTES,
-                 event_capacity=4096, sync=SYNCFS, health_min_free=HEALTH_MIN_FREE_BYTES):
+                 event_capacity=4096, sync=SYNCFS, health_min_free=HEALTH_MIN_FREE_BYTES, switch=None):
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
         self.events = queue.Queue(maxsize=event_capacity)
@@ -112,6 +126,9 @@ class Recorder:
         self.max_bytes = max_bytes
         self.min_free = min_free
         self.health_min_free = health_min_free
+        self.switch = switch        # asked now and then whether to record; None: always
+        self.recording = True if switch is None else bool(switch())
+        self.recording_since = 0.0  # time.monotonic() when it was last turned on; 0: on since the start
         self.space = "ok"           # "ok", "low" (below min_free) or "very_low" (below health_min_free)
         self.thinned_events = 0     # health lines written without their channel table, or left out: never a fault
         self._health_lines = 0
@@ -141,6 +158,8 @@ class Recorder:
             if self._stop.is_set():
                 self.dropped_events += 1
                 return False
+            if not self.recording and not kept_when_off(event):
+                return True
             if self.space != "ok" and isinstance(event, dict) and event.get("event_type") == "rf_health":
                 event = self._thin_health(event)
                 if event is None:
@@ -168,6 +187,8 @@ class Recorder:
     def samples(self, name, samples, metadata):
         if Path(name).name != name or not name or name in {".", ".."}:
             raise ValueError("recording name must be a plain filename")
+        if not self.recording:
+            return "recording_off"
         samples = np.ascontiguousarray(samples)
         size = samples.nbytes
         if self.space != "ok":                    # the batch writer checks again before each file
@@ -191,7 +212,7 @@ class Recorder:
         return bool(self._threads) and all(t.is_alive() for t in self._threads)
 
     def snapshot(self):
-        return {"pending_bytes": self.pending_bytes, "pending_events": self.events.qsize(),
+        return {"recording": self.recording, "pending_bytes": self.pending_bytes, "pending_events": self.events.qsize(),
                 "pending_recordings": self.data.qsize(),
                 "event_errors": self.event_errors, "data_errors": self.data_errors,
                 "dropped_events": self.dropped_events, "skipped_data": self.skipped_data,
@@ -227,6 +248,7 @@ class Recorder:
                 while not self._stop.is_set() or not self.events.empty():
                     if last_space is None or time.monotonic() - last_space >= SPACE_CHECK_S:
                         self._check_space()
+                        self._check_switch()
                         last_space = time.monotonic()
                     try:
                         line = self.events.get(timeout=0.05)
@@ -256,6 +278,17 @@ class Recorder:
             return                                 # unknown is not full: as it was
         self.space = ("ok" if free >= self.min_free else
                       "low" if free >= self.health_min_free else "very_low")
+
+    def _check_switch(self):
+        if self.switch is None:
+            return
+        on = bool(self.switch())
+        if on != self.recording:
+            if on:
+                self.recording_since = time.monotonic()     # before `recording`: marking.py reads that first
+            self.recording = on
+            self.event({"event_type": "recording_switch", "recording": on, "utc": time.time()})
+            print(f"  recording is now {'on' if on else 'off'}", flush=True)
 
     def _write_event(self, events, line):
         try:
@@ -419,3 +452,7 @@ class Recorder:
                     os.close(fd)
             except OSError as exc:
                 self._error(exc)
+
+
+if __name__ == "__main__":
+    main()

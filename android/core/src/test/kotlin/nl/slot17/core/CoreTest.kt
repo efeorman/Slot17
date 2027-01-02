@@ -111,7 +111,7 @@ class LinkTrackerTest {
         assertFalse(t.mayHoldMatches(57.0), "nothing received for too long")
     }
 
-    /** 1.8.0: with both routes fresh, Bluetooth's data comes straight from the car computer and goes first. */
+    /** 1.8.0: with both routes fresh, Bluetooth's data comes straight from the Pi and goes first. */
     @Test fun bluetoothGoesFirstWhileItsDataIsFresh() {
         assertTrue(LinkTracker.bluetoothFirst(true, 1.2, serverFresh = true), "both fresh")
         assertTrue(LinkTracker.bluetoothFirst(true, LinkTracker.BLUETOOTH_FIRST_WITHIN, serverFresh = true))
@@ -169,7 +169,7 @@ class StatusTest {
     @Test fun headline() {
         val t = LinkTracker()
         assertEquals("Not set up", StatusBuilder.headline(t, 0.0, null, hasCredentials = false).title)
-        assertEquals("Waiting for the car computer", StatusBuilder.headline(t, 0.0, null, hasCredentials = false, bluetoothSetUp = true).title)
+        assertEquals("Waiting for the Pi", StatusBuilder.headline(t, 0.0, null, hasCredentials = false, bluetoothSetUp = true).title)
         assertEquals("Connecting…", StatusBuilder.headline(t, 0.0, null, true).title)
         t.accept(message(seq = 1, mono = 10.0), 100.0)
         t.applyProbe(message(seq = 2, mono = 10.5), begin = 100.4, end = 100.5)
@@ -233,7 +233,7 @@ class NoticesTest {
         assertFalse(Updates.isNewer("1.2.9", "1.2.9"))
         assertEquals("1.6.2", Updates.newer("1.6.2", "1.6.1"))
         assertNull(Updates.newer("1.6.2", ""))
-        assertEquals("app 1.6.2 and car computer software 1.3.0", Updates.announcement("1.6.2", "1.3.0"))
+        assertEquals("app 1.6.2 and Pi software 1.3.0", Updates.announcement("1.6.2", "1.3.0"))
     }
 
     @Test fun faultEpisode() {
@@ -269,7 +269,7 @@ class StandbyTickerTest {
         val t = StandbyTicker()
         val on = StandbySound.STRONG_NEW
         for (step in 0 until 40) assertFalse(t.step(listOf(marked(mark = 999.0)), on, step * 0.25), "no pip-worthy pulse")
-        assertTrue(t.step(listOf(marked(mark = 0.4)), on, 10.0), "the car computer marked a pulse")
+        assertTrue(t.step(listOf(marked(mark = 0.4)), on, 10.0), "the Pi marked a pulse")
         assertFalse(t.step(listOf(marked(mark = 0.9)), on, 10.5), "the same mark later")
         assertFalse(t.step(listOf(marked(mark = 4.5)), on, 14.0))
         assertTrue(t.step(listOf(marked(mark = 0.1)), on, 75.0), "a new mark a minute later")

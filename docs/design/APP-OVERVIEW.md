@@ -6,7 +6,7 @@ Covers the iPhone app and the parts it depends on.
 
 ## The one thing to understand first
 
-Slot17 recognises that **a C2000 TETRA radio transmitted**. It does not know who transmitted, what kind of vehicle it was or how far away it was. Beeps therefore mean "a radio was heard strongly", never "police nearby". On 8 November the operator marked 4 Police and 29 Saw nothing. Whether alerts give useful warning has not been shown.
+Slot17 recognises that **a TETRA radio transmitted**. It does not know who transmitted, what kind of vehicle it was or how far away it was. Beeps therefore mean "a radio was heard strongly", never "police nearby". On 8 November the operator marked 4 Police and 29 Saw nothing. Whether alerts give useful warning has not been shown.
 
 The system is receive-only and does not decrypt or listen to any content.
 
@@ -21,7 +21,7 @@ Airspy Mini -> Pi 5 detector -> publisher -> display server (VPS) -> iPhone app 
 
 | Part | Where | What it does |
 |---|---|---|
-| Detector | `p0/` on the Pi | Finds energy on the 25 kHz channels every 1.5 s, confirms the TETRA training pattern, records events |
+| Detector | `p0/` on the Pi | Finds energy on the 25 kHz channels every 0.25 s, confirms the TETRA training pattern, records events |
 | Publisher | `display/display_publisher.py` on the Pi | Sends the live state to the server, and picks up commands |
 | Display server | `display/server.py` on the VPS | Streams the state to the phone, stores uploads, serves settings and sounds |
 | Settings file | `display/app-config.json` on the VPS | Levels, spacing, colours, words and sounds, changeable without a new app |
@@ -30,15 +30,20 @@ Airspy Mini -> Pi 5 detector -> publisher -> display server (VPS) -> iPhone app 
 
 ## What the app does
 
-### Live screen and dashboard
-- **Meters:** the strongest channels as 10-segment bars, with channel, dB and age.
-- **Meter colours:** grey-blue is weak, yellow is silent, red is chime level, red with a white outline and STRONG is urgent level. Never green, because green reads as safe.
-- **Standby (1.11.0):** violet, with a STANDBY badge, for a channel whose only signals are the 4-second pulses of radios switched on but not talking: how many radios, for how long, and "rising" when they get louder. Never STRONG and never a bell. They show for 13 s after the last pulse, from 10 dB (25 dB in 1.12.0); under 25 dB they come after every match in the list, and the iPhone tile changes for them at most once a minute.
-- **Connection chain:** phone, server, Pi and receiver each show their own state, so a fault can be placed.
-- **Headline:** one line of overall status, such as "Detector running" or "No data from the car".
-- **Sighting buttons:** Police, Ambulance, Fire, Other, and Saw nothing.
+Since 1.15.0 both apps have four tabs: **Live**, **History**, **Pi** and **Settings**. The last three open further pages, and an **i** button explains most pages. The apps are dark unless you choose otherwise under **Settings > Screen and battery**, and follow the phone's language.
+
+### First start
+A new install asks for the language once, then offers **Pair with Bluetooth**, **Use a private link** or **Try the demo**. Someone who updates doesn't see these pages.
+
+### Live and dashboard
+- **Meters:** the strongest channel large, with channel, dB, age and its level in words; up to two more below it, and the rest under "more signals". A tap on one shows its details.
+- **Meter colours:** grey-blue is Weak, yellow is Medium (no chime), red is Strong (may chime), a full red bar with a bold outline is Urgent. Never green, because green reads as safe. **What the colours mean** explains them in the app.
+- **Idle radios (1.11.0, called standby until 1.15.0):** violet, for a channel whose only signals are the 4-second pulses of radios switched on but not talking: how many radios, for how long, and "getting stronger" when they get louder. Never Urgent and never a bell. They show for 13 s after the last pulse, from 10 dB (25 dB in 1.12.0); under 25 dB they come after every match in the list, and the iPhone tile changes for them at most once a minute.
+- **Status line:** "Listening" with the route and the age of the last update, or what is wrong. A tap opens **Is it working?**, where connection, Pi, detector and receiver each show their own state, so a fault can be placed.
+- **Sound line:** whether sound is on, muted or can't play, and where it comes out. **Mute 30 s** mutes, and a second tap ends it.
+- **What I saw:** Police, Ambulance, Fire, Other, and Saw nothing, with **Undo**.
 - **Dashboard:** a sideways layout for a phone holder, also available with the rotation lock on.
-- **Banners:** server messages, Quiet mode, and receiver warnings.
+- **Banners:** server messages, the demo, **Fewer chimes** (called Quiet mode until 1.15.0), and receiver warnings.
 
 ### Sounds
 | Sound | When |
@@ -46,17 +51,23 @@ Airspy Mini -> Pi 5 detector -> publisher -> display server (VPS) -> iPhone app 
 | Chime | 35 dB and up since 8 November (was 22), at most every 30 s per channel and every 6 s overall |
 | Urgent beep | 50 dB and up, at most one per second; in 1.4.1 a chime no longer holds it back |
 | Link warning | No data for 30 s, once per outage |
-| Receiver warning | The receiver input very low for 60 s |
+| Receiver warning | The receiver input very low: after a minute of very little signal when nothing was recognised since the start, otherwise at the earliest ten minutes after the last match or idle radio |
 | Blip | A widget tap was recorded (1.4.0) |
-| Standby tick | Off unless chosen: **Very close** (1.13.0), a double pip when the car computer marks a pulse of 50 dB (`close_age_s`), new radio or not, once a minute per channel, 12 s apart; **Strong new radio** (1.12.0) also a single pip when it marks a pulse that earns one: a channel newly there with 35 dB, or 25 dB after 20 dB from the same radio; once a minute per channel, 12 s apart. Soft, never over a chime or urgent beep, follows mute and the aircraft switch; silent with a car computer before 1.12.0 |
+| Pip for an idle radio | Off unless chosen: **Very strong** (1.13.0, called Very close until 1.15.0), a double pip when the car computer marks a pulse of 50 dB (`close_age_s`), new radio or not, once a minute per channel, 12 s apart; **Strong new radio** (1.12.0) also a single pip when it marks a pulse that earns one: a channel newly there with 35 dB, or 25 dB after 20 dB from the same radio; once a minute per channel, 12 s apart. Soft, never over a chime or urgent beep, follows mute and the aircraft switch; silent with a car computer before 1.12.0 |
 
-Nothing sounds below the chime level, or if the signal reaches the phone over 10 s late. A near-silent audio loop keeps iOS running the app. The app measures that sound really left its mixer, but cannot know that the car played it. The modes are over the music, music dips, or like a navigation voice.
+Below the chime level only a signal in a call gives a soft tone, from 18 dB. Nothing sounds if the signal reaches the phone over 10 s late. A near-silent audio loop keeps iOS running the app. The app measures that sound really left its mixer, but cannot know that the car played it. The modes are over the music, music dips, or like a navigation voice.
 
-### Sightings
-- One tap records label, time and place, and sends it to the Pi, which saves a recording of the moments around it.
+### History
+- **Sounds:** every alert, newest first, by day, with the sound it made or the reason it stayed silent; a filter shows only those that made a sound. The phone keeps the newest 1,000. Idle radios are not listed.
+- **What I saw:** the sightings.
+
+### Sightings (History, What I saw)
+- One tap records label, time and, when allowed, place. The label, time and note go to the Pi; the place stays on the phone and goes with the drive data to your own server. The Pi saves a recording of the moments around it when recording is on.
 - A form allows a note and an earlier time.
-- A summary card counts how often sounds were followed by a mark.
+- **Sounds and what I saw** counts how often sounds were followed by a mark.
 - Unsent sightings are retried until the Pi answers.
+- The same button again within three seconds adds no second note, and the app says so.
+- Alerts and notes made in the demo are kept apart and disappear with it.
 
 ### Tile (Live Activity, Lock Screen, Dynamic Island, CarPlay Dashboard)
 - Shows channel, dB, age, last beep, a meter and a large icon for the signal's level. A bell means a sound played for this signal (app 1.10.3); a crossed-out speaker means it stayed silent.
@@ -72,13 +83,20 @@ Nothing sounds below the chime level, or if the signal reaches the phone over 10
 - A tap while the app is not listening is kept with no blip or tick, and goes to the Pi after the next open.
 - **Never yet seen working on the phone:** it did not appear in the phone's widget list on 8 November.
 
-### Pi screen
-Pi health, session details, save a recording, collect the Pi's logs, stop the detector and power off, each with confirmation. It deliberately cannot start the detector, because repeated starts can wedge this Airspy.
+### Pi
+- **On top:** each thing that needs attention, with one button that helps, or **All is well**. **See all checks** shows the whole chain and the Pi's own check.
+- **Connection:** the route in use, Bluetooth (pairing, the two switches, the name), the private link, and network details.
+- **Health:** faults, this drive, the receiver, the Pi and its software.
+- **Recording:** the switch **Save recordings on the Pi** (off by default), and **Save a recording now**.
+- **Logs:** diagnostics, the app's own log, the Pi's logs, and what is stored on the server. The app's log holds no places and stays in English.
+- **Get help:** a support package for the team or for your own server.
+- **Stop the detector** and **Power off the Pi**, each with confirmation. When no answer comes, the buttons can be used again. The app deliberately cannot start the detector, because repeated starts can wedge this Airspy.
 
-### Logs and Settings
-- **Logs:** alert history with reasons for silence, diagnostics, the app's own log, and what is stored on the server.
-- **Uploads:** the app log and drive data can be sent by hand, and go by themselves 3 minutes after the car disappears or at the next open.
-- **Settings:** private link, volume, sound mode, sound tests, levels, Quiet mode, warnings, sleep time, location recording, keep screen on, and the tile.
+### Settings
+- **Uploads:** the app log and drive data can be sent by hand under **Pi > Logs**, and go by themselves 3 minutes after the car disappears or at the next open.
+- **Alerts:** Sounds (volume, tests, when it sounds, idle radios, music), Signal levels, Notifications and faults.
+- **This phone:** Language, Screen and battery, Location, and on the iPhone Lock Screen and car, on Android Notification and car.
+- **Pi and app:** Connection to the Pi, Demo, and About and updates (versions, updates, what Slot17 cannot tell you, settings from your server).
 - **Rule of precedence:** server settings apply unless the operator changed that value in the app.
 
 ### When the app runs (changed in 1.4.1)
@@ -92,8 +110,8 @@ Sound, link and location start only when the person opens the app. If iOS starts
 - **Sound:** `AVAudioEngine` with sounds generated from descriptions or WAV files from the server.
 - **Tile:** ActivityKit, local updates only, one update in flight at a time, newest wins. The state is under the 4 KB limit.
 - **Storage:** JSON files written off the main thread, the log written line by line, the private link in the Keychain.
-- **Builds:** no Mac here, so an unsigned IPA is built in the cloud and sideloaded with Sideloadly.
-- **Tests:** about 90 unit tests, UI tests of every screen, a pretend drive running the real server and publisher code, and checks of what the logs say really happened.
+- **Builds:** no Mac here, so an unsigned IPA is built in the cloud and installed with Signulous.
+- **Tests:** over 200 unit tests, UI tests of every screen, a pretend drive running the real server and publisher code, and checks of what the logs say really happened.
 
 ## How the decisions were made
 

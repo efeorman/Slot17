@@ -120,7 +120,13 @@ def load_config(path=None):
 def save_config(token, user, device=None, path=USER_CONFIG):
     """Write credentials 0600. They are secrets; treat them like the OAuth token."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    data = {"token": token, "user": user}
+    # New credentials keep the other choices (detection messages off, the device they go to).
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        data = {}
+    data = {**(data if isinstance(data, dict) else {}), "token": token, "user": user}
     if device:
         data["device"] = device
     if os.path.islink(path):

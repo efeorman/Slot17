@@ -529,6 +529,8 @@ class AfterAFailedStartCheck(Base):
             if not passes:
                 raise AssertionError("a failing check")
         suite = unittest.TestSuite([unittest.FunctionTestCase(body)])
+        whole = {"tests": 500, "skips": {}, "broken": [], "passed": passes, "failed": [] if passes else ["body"],
+                 "detail": [] if passes else [{"test": "body", "why": "AssertionError: a failing check"}]}
         calls = []
         out = io.StringIO()
         state = tempfile.TemporaryDirectory()
@@ -544,7 +546,7 @@ class AfterAFailedStartCheck(Base):
              unittest.mock.patch.object(preflight, "read_record", return_value={"fingerprint": "tree", "smoke_starts": 0}), \
              unittest.mock.patch.object(preflight, "write_record"), \
              unittest.mock.patch.object(preflight.unittest.defaultTestLoader, "loadTestsFromNames", return_value=suite), \
-             unittest.mock.patch.object(preflight.unittest.defaultTestLoader, "discover", return_value=suite), \
+             unittest.mock.patch.object(preflight, "run_parts", return_value=whole), \
              unittest.mock.patch.object(update, "fetch_after_failed_check", fetch), \
              unittest.mock.patch.dict(os.environ, dict(env or {}, SLOT17_STATE_DIR=str(self.state))), \
              contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
@@ -633,6 +635,7 @@ class RealChecks(unittest.TestCase):
             # read deploy/ at import was rejected like this, on 24 November 2026, and so was every release with it).
             self.assertNotIn("_FailedTest", updater.status()["detail"])
 
+    @unittest.skipIf(os.environ.get("SLOT17_UPDATE_TEST"), "the copy loads every module itself: in the full checks only")
     def test_every_test_module_loads_in_the_copy_the_updater_tests(self):
         """The updater tests a release in a tree of p0/, tests/ and the publisher only (Updater._test): a test that
         needs deploy/, scripts/ or anything else there can't load, and every release would be rejected."""

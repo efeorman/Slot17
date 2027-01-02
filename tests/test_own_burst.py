@@ -1,4 +1,5 @@
 """A burst at a moment of its own is checked before the broadband moment that flagged its channel."""
+import os
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -162,6 +163,7 @@ class SeveralThreads(unittest.TestCase):
                             (h.get("matched_burst") or {}).get("rule")) for h in hits)
         return decisions, stats
 
+    @unittest.skipIf(os.environ.get("SLOT17_UPDATE_TEST"), "a second or more: in the full checks only")
     def test_three_threads_decide_as_one_does(self):
         iq, fs = self.storm_window()
         one, stats_one = self.decide(iq, fs, 1)
@@ -172,6 +174,7 @@ class SeveralThreads(unittest.TestCase):
         self.assertEqual((stats_one.confirm_attempts, stats_one.confirm_workers), (stats_three.confirm_attempts, 1))
         self.assertEqual(stats_three.confirm_workers, 3)
 
+    @unittest.skipIf(os.environ.get("SLOT17_UPDATE_TEST"), "a second or more: in the full checks only")
     def test_after_dropped_samples_the_work_goes_back_to_one_thread(self):
         iq, fs = self.storm_window()
         decisions, stats = self.decide(iq, fs, 3, dropped=65536)

@@ -113,7 +113,7 @@ removed receiver ends the session.
 | Every structure's size and every field's offset, as ctypes lays them out, compiled as static assertions against SDRplay's 3.15 headers for 64-bit ARM and x86 (`scripts/verify_sdrplay.py`) | 145 of 145 agree on both |
 | Every bound function's arguments and result, parsed from the headers | 14 of 14 agree |
 | A C stand-in for the API, built against the same headers, calling back from its own thread (`scripts/sdrplay_fake.c`, `sdrplay_fake_test.py`) | 14 of 14 checks, on Windows and on the Pi, including the whole detector recognising bursts |
-| SDRplay's installer on the Pi: downloaded, checksum, unpacked, nothing run (`install-sdrplay.sh --download-only`) | works; not installed, which would accept the licence |
+| SDRplay's installer on the Pi: downloaded, checksum, unpacked, nothing run (`install-sdrplay.sh --download-only FOLDER`) | works; not installed, which would accept the licence |
 
 ## A pair of RTL-SDRs
 
@@ -305,15 +305,16 @@ per receiver.
 
 **The RTL-SDR pair**
 
-1. If the sticks share a serial and are not TCXO sticks, give one of them another serial first.
-2. `bash ~/Slot17/setup.sh car --receiver rtlsdr2`, then `bash ~/Slot17/setup.sh doctor`: "Receiver" (both sticks) and
+1. If the sticks share a serial, give one of them another serial first, unless their corrections are within 3 ppm of each other and their
+   bias-T settings are the same (two TCXO sticks usually are).
+2. `bash ~/Slot17/setup.sh car --receiver rtlsdr2 --no-start`, then `bash ~/Slot17/setup.sh doctor`: "Receiver" (both sticks) and
    "librtlsdr" ok.
 3. Sample losses at the rate used, before the detector runs: `rtl_test -d 0 -s 2560000` for five minutes, then
    `-d 1`, then both at once in two terminals. Each should say nothing about lost bytes.
 4. Without a TCXO: `rtl_test -d 0 -p` for a few minutes per stick, and put the figures in `ppm_a` and `ppm_b`.
-5. `bash ~/Slot17/setup.sh car --calibrate --no-display --no-notify` saves `ppm_a` and `ppm_b`. **Calibrate a second
-   time**: both halves should then read within about 1 ppm. That proves the sign of librtlsdr's correction on
-   real sticks.
+5. `bash ~/Slot17/setup.sh car --calibrate --no-start --no-notify` saves `ppm_a` and `ppm_b`, once per power-up.
+   After a later power-up, calibrating again should read within about 1 ppm for both halves. That proves the sign of
+   librtlsdr's correction on real sticks.
 6. Ten minutes parked, then read the heartbeat's `receiver` counters:
    - `lost_samples_a` and `lost_samples_b` should be 0;
    - also read `realignments` and `alignment_ms`;
@@ -332,7 +333,7 @@ per receiver.
 - **The quiet-input fault** ("receiver input very low") compares the input with levels measured on the Airspy
   at its gain. For the other receivers there are no such levels yet, so it reports "unknown" and never raises
   that fault. Measuring them needs the hardware and an antenna.
-- **"Above the receiver alone"** on the apps' Pi screen compares the noise floor with
+- **"Above the receiver alone"** in the apps (Pi, Health) compares the noise floor with
   `floor_quiet_db` in the server's `app-config.json`, 82 dB, read on our Airspy. Another receiver's quiet floor
   differs (an RTL pair's reads about 95 to 105 dB in a simulation), so that figure reads too high until you
   read your own floor with the antenna hearing nothing and put it there (README: Noise floor).

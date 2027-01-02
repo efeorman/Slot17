@@ -2,6 +2,127 @@
 
 What changed, why, and what was tried and left out. Newest first. Figures come from our own car, receiver and drives; yours will differ.
 
+## 1.14.0: the same detection for less work, and recording is off unless you turn it on (2 January 2027)
+
+iPhone app 1.16.0, Android app 1.16.0.
+
+**The detector needs much less processor time, with the same results.** The receiver's samples stay as they are and are converted a few
+thousand at a time, where they are needed, instead of a whole window at once. The channel grid does the same, on one thread, the way the Raspberry Pi 4 mode
+already did. A candidate check no longer looks for the same burst three times or designs the same filters again. On a Raspberry Pi 5 the
+analysis of a quiet window went from about 120 to 70 ms and that of a busy one from 190 to 120 ms, without recordings on either side. The
+decisions were identical to before in everything compared: 121 windows with 149 matches and 9 idle-radio pulses, and 709 saved signals
+of a drive. Where a computer had too little time to check everything, it now gets further, so there it can find more.
+
+**The buffer holds 10 seconds instead of 15**, which saves about 120 MB of memory. A sighting needs 8. With recording off the detector also gives
+back what it has read, so most of the other 240 MB are free as well (on a Pi 5 it uses 146 MB in all instead of 352). When it falls behind, it can still hold the full 10 seconds. On Linux only; elsewhere the buffer keeps its memory.
+
+**Less work in an empty channel.** A channel without four measurements in a row above the threshold can't hold a burst and is passed over at
+once, and the search for idle radios only works out a channel's other tones where something is left to judge. The same hits and the same pulses.
+
+**The map of every window's channel power is no longer written.** Nothing read it, and it took most of the 2 GB an hour of a recorded drive. `--save-power` is
+still accepted, because services installed earlier pass it.
+
+**The Pi checks itself less often.** The full setup check runs every hour instead of every 15 minutes, and sooner when the detector reports a new
+fault (at least five minutes after the last check) or you tap **Check again**. The temperature is read once every 15 seconds and no longer a second time by the analysis.
+
+**The self-test needs much less memory.** It runs in three processes, one after the other, and every test is kept.
+
+**The setup is easier to get through.** It asks whether to save recordings (no, unless you say yes), says what the self-test is doing, and ends with a list
+of your choices as they are on the Pi. Updates keep them, and running the setup again keeps what you chose before, also automatic updates or a start at power-up
+you had switched off. A server that doesn't answer no longer replaces a working one without asking. Enter at every question now gives a working Pi with Bluetooth: until now it stopped at the display server, which asked for an address and a key.
+A mistake in a pairing code, a server key or a choice gets another try. A private link pasted as the server's address works. `--no-screen` also works on a desktop.
+On a new Pi that is still installing its own updates, the setup waits for them instead of stopping.
+Updating a display server keeps its own port, and `--address https://…` gives a working link behind a proxy.
+The 4G stick's setup asks about data roaming, and `--no-roaming` leaves the stick's own setting alone.
+
+**A sighting right after recording is turned on** never holds anything from before that moment.
+
+**The download for the Pi is four times smaller.** The apps' source, the simulator and the guides' pictures are left out. They stay on GitHub.
+
+**Recording is off by default.** The recordings and measurements were for developing Slot17, and filled the storage. With recording off the Pi writes down the matches,
+idle radios, sightings, faults and the drive's summary. `python3 ~/Slot17/p0/recording.py on` turns it on and `off` turns it off again; a running detector follows
+in about ten seconds. On a new installation `bash ~/Slot17/setup.sh recording on` does the same. With recording off, a sighting keeps its time and note, without the radio samples around it,
+and a support package holds less to look into.
+
+**The apps have that switch too**, under **Pi > Recording**, over a server and over Bluetooth. When recording is off, **Save a recording now** is grey and a note says it
+is saved without one. **History** says so too, above your notes. The questions before Stop and Power off no longer speak of a recording that ends. A server of your own needs this version too, or the switch can stay grey, also over Bluetooth.
+
+**Places stay out of a support package unless you add them.** With **Save where I was** on, the apps put the place in the note they sent to the Pi with a
+sighting, and a package of that drive included it, also with **Places and phone data** off. The apps no longer send it, the Pi no longer keeps one from an older app, and places in
+older drives are removed when a package is made. They are still on the phone and in the drive's data on your own server.
+
+**A sighting that goes by server after Bluetooth didn't answer has its right time.** It was sent with the age of the first try, so the recording could be of 8 s later.
+
+**The app says so when its own Bluetooth switch is off**, instead of that it connects by itself.
+
+**A support package of a few minutes holds only the sightings of those minutes.** Those of the whole drive went in. When the drive's
+start time isn't known, none do.
+
+## 1.13.4: fewer false antenna warnings, and alerts in one trip over 4G (31 December 2026)
+
+iPhone app 1.15.0, Android app 1.15.0. (1.13.3 ran in our own car only.)
+
+**A screen of its own in Android Auto, in the Google Play build.** A tile with ten rising bars, the channel, its level and the time it was
+heard, beside it the connection and the sound, with buttons for a note and Mute 30 s. It is an app for a connected device, the Pi, so the map
+stays with the navigation app. It shows a time of day and not an age, because Android Auto spaces out changes of a page while driving. So an urgent beep also comes
+as a pop-up, over the map too, with Saw police and Saw nothing; a chime does while our own page is in front. It is gone after 12 s. Android Auto
+only shows such a screen for an app from a trusted source, so the APK from GitHub keeps the urgent messages, which the Google Play build leaves out. The Google Play build has no updater of its own.
+
+**"Receiver hears nothing" no longer comes while signals are being recognised.** The warning looked only at how strong the
+whole input was. At a quiet place that is as little as without an antenna: a user got it seven times in half an hour, each time
+within 9 seconds of a recognised radio. It now comes ten minutes after the last recognised signal at the earliest, or after a minute
+when nothing has been recognised since the start. In that user's log and in 39 of our own sessions (20 hours) it would
+have stayed away all 12 times. An antenna that comes loose on the way is reported up to ten minutes later. The text is now "Very little signal. If you receive
+nothing, check the antenna."
+
+**Clear bursts are checked first when it is very busy.** With hundreds of candidates in a quarter second, short clicks of interference came
+before clear bursts. With time for only eight checks per window, 124 of the known matches in busy moments are now found instead of
+113, none lost. The strongest six keep their places.
+
+**A click of interference no longer makes a weak burst look strong.** In our recordings five of 538 matches were shown 6 to 17 dB
+too strong. A peak now counts as a click when it is short and many other channels jump with it.
+
+**Secrets are removed from a log in no time.** One unbroken word of 40,000 letters in a log kept that filter busy for almost two minutes.
+What it removes is unchanged.
+
+**Power off over Bluetooth works.** The apps sent the request without its age, and the Pi refused every one as too old. A power
+off also expires 30 seconds after the tap wherever it had to wait, checked again just before it is carried out.
+
+**An alert takes one trip over 4G instead of two.** The Pi asked the server for a ticket before every message, and only then sent
+it. The next ticket now comes with the answer to the last message. With an imitated 4G link on a Raspberry Pi 5 (20 ms each way) a
+message reached the server in 21 ms instead of 61. When an answer stays away for 0.4 s, the Pi also tries new connections, over the
+4G stick and over a hotspot if that is on. That helps when one connection hangs; it can't when the whole 4G link is gone for a few
+seconds, as happened in 23 of 50 minutes of our last motorway drive. Alerts over Bluetooth took 0.4 s in that same drive. Servers and Pis
+from before this version keep working with the new ones.
+
+**A second phone on Bluetooth** gets the matches of the last ten seconds and the whole screen soon after it connects.
+
+**Apps: a new design, the same on both phones.** Four tabs instead of five: Live, History, Pi and Settings. History holds every alert, with its
+sound or the reason for silence, and your own notes under **What I saw**. The Pi tab starts with what needs attention, each with one button that
+helps; the connection, the logs and support packages (**Get help**) are there too. Settings has a page per subject, and an **i** button explains
+most pages. The apps are dark; **Settings > Screen and battery > Dark mode** switches them to light. Some names changed: radios on standby are **idle radios**, Quiet mode is
+**Fewer chimes**, and the levels are called Weak, Medium, Strong and Urgent. The sound rules and your settings stay as they were. The web page
+keeps its own design and names.
+
+**Apps: 31 languages.** The app follows the phone's language. A new install asks once, and **Settings > Language** changes it. Both apps read the
+same tables, `shared/i18n/<code>.json`, and `python scripts/i18n.py` checks them; [BUILD.md](BUILD.md#the-apps-languages) says how to correct a
+word. The app's log stays in English.
+
+**Apps: faults fixed.**
+- Signals and notes of the demo are kept apart from your own history, and disappear when you leave the demo.
+- Places never go into the app's log, and are taken out of older lines when a log is sent.
+- **Mute 30 s** and **Unmute** in the Android notification always do what the button says. Before, a press on a notification that was a moment behind
+  could do the opposite.
+- Bluetooth comes back by itself when you open the iPhone app after it slept.
+- A certain combination of levels closed the settings page on Android.
+- The buttons to stop the detector and power off the Pi can be used again when no answer comes.
+- A second tap on the same button within three seconds adds no second note, and the app now says so.
+- A spoken reply in Android Auto is understood in every language of the app.
+- The iPhone app says that a phone is connected over Bluetooth as soon as it is. "Package sent" is noted once, not every two seconds.
+
+**Tried and left out: channels with all four time slots in use.** Looking for them worked in simulation, but found nothing more on our
+drives, and could turn a base station's own signal into a loud false match.
+
 ## 1.13.2: a clear signal next to a click of interference (31 December 2026)
 
 **Clear bursts hidden by something stronger in the same quarter second can be found.** The detector measures how wide a channel's

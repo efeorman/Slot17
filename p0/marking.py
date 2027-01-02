@@ -35,13 +35,23 @@ class Marks:
         self.inbox.mkdir(exist_ok=True)
         self.pending = []
         self.last_poll = self.last_capture = -1e30
+        self.noticed, self.on_from = self.recording_since(), 0      # the recording switch, and the first sample since
         self.unrenamed = set()      # handled, but the disk would not let them be marked as handled
+
+    def recording_since(self):
+        """When recording was last turned on (time.monotonic(); 0: on since the start), or None while it is off."""
+        if not getattr(self.ctx.recorder, "recording", True):
+            return None
+        return getattr(self.ctx.recorder, "recording_since", 0.0)
 
     def poll(self):
         now = time.monotonic()
         if now - self.last_poll < .5:
             return
         self.last_poll = now
+        since = self.recording_since()
+        if since != self.noticed:       # nothing from before this moment is ever saved (but a start with it on)
+            self.noticed, self.on_from = since, (getattr(self.ring, "reserved", self.ring.write) if since else 0)
         waiting = [p for p in sorted(self.inbox.glob("*.request.json")) if p.name not in self.unrenamed]
         for path in waiting[:16]:
             try:
@@ -56,9 +66,13 @@ class Marks:
                          "utc": utc, "label": str(mark.get("label", "unknown"))[:80],
                          "note": str(mark.get("note", ""))[:2000], "source": "human; not inferred from RF"}
                 emit(self.ctx, event)
-                if 0 <= age <= 5 and now - self.last_capture >= 10 and len(self.pending) < 2:
+                tapped = time.monotonic() - age
+                if since is None or tapped < since:      # decided at the tap, not 3 s later
+                    emit(self.ctx, {"schema_version": 2, "event_type": "mark_recording",
+                                    "mark_id": event["mark_id"], "name": None, "state": "recording_off"})
+                elif 0 <= age <= 5 and now - self.last_capture >= 10 and len(self.pending) < 2:
                     pos = max(0, self.ring.write - int(age * self.ctx.fs))
-                    self.pending.append((pos, now + 5, event))
+                    self.pending.append((pos, now + 5, event, self.on_from, since))
                     self.last_capture = now
                 else:
                     emit(self.ctx, {"event_type": "mark_recording", "mark_id": event["mark_id"],
@@ -70,11 +84,22 @@ class Marks:
             except OSError as exc:
                 self.unrenamed.add(path.name)
                 emit(self.ctx, {"event_type": "mark_error", "request": path.name, "error": type(exc).__name__})
-        for pos, deadline, event in list(self.pending):
+        for item in list(self.pending):
+            pos, deadline, event, oldest, since = item
             if self.ring.write < pos + 3 * self.ctx.fs and now < deadline:
                 continue
-            self.pending.remove((pos, deadline, event))
-            start, stop = max(0, pos - 3 * self.ctx.fs), min(self.ring.write, pos + 3 * self.ctx.fs)
+            self.pending.remove(item)
+            if self.recording_since() != since:             # turned off since; before copying 144 MB
+                emit(self.ctx, {"schema_version": 2, "event_type": "mark_recording",
+                                "mark_id": event["mark_id"], "name": None, "state": "recording_off"})
+                continue
+            kept = max(oldest, getattr(self.ring, "kept_from", 0))
+            if pos + 3 * self.ctx.fs <= kept:
+                emit(self.ctx, {"schema_version": 2, "event_type": "mark_recording",
+                                "mark_id": event["mark_id"], "name": None, "state": "recording_off"})
+                continue
+            # Fewer than 3 s before it when recording was turned on just then; `sample_start` says so.
+            start, stop = max(kept, pos - 3 * self.ctx.fs), min(self.ring.write, pos + 3 * self.ctx.fs)
             try:
                 samples = self.ring.extract(start, stop - start)
                 name = event["mark_id"] + ".iq"
@@ -92,7 +117,7 @@ class Marks:
                             "mark_id": event["mark_id"], "name": name, "state": state})
 
     def finish(self):
-        for _, _, event in self.pending:
+        for _, _, event, *_ in self.pending:
             emit(self.ctx, {"event_type": "mark_recording", "mark_id": event["mark_id"],
                             "state": "stopped_before_postroll"})
         self.pending.clear()

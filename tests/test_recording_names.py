@@ -111,7 +111,7 @@ class OneWindow(unittest.TestCase):
 
         p = np.ones((1, 250), np.float32)
         ch = channelize.Channelised(p, np.array([381.3e6]), np.array([52]), .001, 382.5e6, 1000)
-        with patch.object(pipeline, "channelise", return_value=ch), \
+        with patch.object(pipeline.slowmode, "channelise", return_value=ch), \
              patch.object(pipeline, "detect", return_value=[dict(energy), dict(proposal)]), \
              patch.object(confirmation, "confirm", confirm):
             writer.start()

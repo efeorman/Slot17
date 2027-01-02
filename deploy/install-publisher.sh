@@ -71,7 +71,7 @@ fi
 
 CONFIG="$(getent passwd "$RUN_USER" | cut -d: -f6)/.config/slot17-display.json"
 if [ ! -f "$CONFIG" ]; then
-    echo "note: $CONFIG does not exist: the publisher feeds Bluetooth and the Pi's own screen only" >&2
+    echo "note: no display server set up ($CONFIG): the publisher feeds Bluetooth and the Pi's own screen only"
 fi
 
 # The rules grant exactly /usr/bin/systemctl, so check that is what this machine uses.
@@ -85,7 +85,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 for grant in "${GRANTS[@]}"; do
     sed -e "s/^pi ALL=/$RUN_USER ALL=/" "$HERE/$grant.sudoers" > "$TMP/$grant"
-    /usr/sbin/visudo -c -q -f "$TMP/$grant"
+    /usr/sbin/visudo -c -f "$TMP/$grant" >/dev/null || { echo "$grant.sudoers is not a rule sudo accepts; nothing was installed" >&2; exit 1; }
 done
 for grant in "${GRANTS[@]}"; do
     install -o root -g root -m 0440 "$TMP/$grant" "$SUDOERS_DIR/$grant"
@@ -93,5 +93,5 @@ done
 
 echo "$UNIT_TEXT" > "$UNIT_DIR/$SERVICE"
 systemctl daemon-reload
-systemctl enable "$SERVICE"
+systemctl enable --quiet "$SERVICE"
 echo "installed $SERVICE (user=$RUN_USER); it starts with the detector"

@@ -15,7 +15,8 @@
     "pi": {"uptime_s": 720, "temp_c": 51.2, "load_1m": 0.9, "disk_free_gb": 152.5, "mem_free_mb": 6100, "session_s": 700, "dropped_samples": 0},
     "update": {"state": "current", "commit": "895fda1c0ffee", "seq": 17},
     "link": {"via": "4G stick", "device": "usb0", "pushes": 2800, "failed": 2, "median_ms": 61, "stick": {"connected": true, "provider": "KPN", "rsrp": -98, "bars": 3}},
-    "notify": {"pushover": true, "configured": true}
+    "notify": {"pushover": true, "configured": true},
+    "recording": {"on": false}
   },
   "command": {"action": "stop", "state": "done", "age_s": 12.0},
   "ops": [{"id": "op1", "kind": "mark", "state": "done", "detail": "Saved on the Pi"}],

@@ -233,6 +233,7 @@ class Window:
                             np.concatenate(chans_all).astype(int), lay.frame_s, lay.centre_hz, float(lay.rate),
                             occupancy_hz=np.concatenate(occupancy).astype(np.float32), cal_ppm=cal_ppm)
         ch.min_burst_s = MIN_BURST_S                    # six 0.8 ms columns, not five (1.9.16)
+        ch.seam_row = len(lay.sticks[0][0])             # where the second stick's channels, with its own gain, begin
         return ch
 
     def _powers(self, cal_ppm):

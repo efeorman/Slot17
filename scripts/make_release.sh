@@ -16,7 +16,9 @@ rm -rf dist
 mkdir dist
 # Not sim/: the hardware-free test environment is for development, not for a Pi (found in review,
 # F36). Left out here rather than by export-ignore, so other archives of the tree (a test copy for the Pi) keep it.
-git archive --format=tar --prefix=slot17/ "$ref" -- . ':(exclude)sim' > dist/slot17.tar
+# Since 1.14.0 also without the apps' source, the website and the guides' pictures: nothing on a Pi or a server uses them.
+# LF line endings whatever computer builds it: sudo refuses a rule that ends in CR LF (Git for Windows' default).
+git -c core.autocrlf=false -c core.eol=lf archive --format=tar --prefix=slot17/ "$ref" -- . ':(exclude)sim' ':(exclude)ios' ':(exclude)android' ':(exclude)shared' ':(exclude)website' ':(exclude)hosting' ':(exclude).github' ':(exclude)docs/images' > dist/slot17.tar
 # The page for the Pi's own screen, where signed updates put it too (p0/screen.py prefers p0/web/:
 # signed updates replace p0/ but never display/). The same bytes as display/page.html.
 web="$(mktemp -d)"

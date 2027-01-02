@@ -50,9 +50,10 @@ apt_install() { echo "apt_install $*" >> "$LOG"; }
 lsusb() { :; }
 sudo() { echo "sudo $*" >> "$LOG"; return 0; }
 journalctl() { case "$*" in *"-b -u"*) [ -n "${JOURNAL_THIS_BOOT:-}" ] && echo "$JOURNAL_THIS_BOOT" ;; esac; return 0; }
-systemctl() { [ "$1" = show ] && echo "${ACTIVE_SINCE_BOOT:-0}"; return 0; }   # the service's last start, this boot
+systemctl() { [ "$1" = show ] && echo "${ACTIVE_SINCE_BOOT:-0}"; [ "$1" = is-enabled ] && echo "${ENABLED_IS:-enabled}"; return 0; }   # the service's last start, this boot
 bash() { echo "bash $*" >> "$LOG"; return "${DRIVER_RC:-0}"; }
-curl() { return 1; }                              # no server answers in a test
+recording_now() { echo "${RECORDING_IS:-off}"; }
+curl() { [ "${ANSWERS:-0}" = 1 ]; }                         # no server answers in a test
 python3() {
     echo "python3 $*" >> "$LOG"
     case "$*" in
@@ -63,6 +64,8 @@ python3() {
             if [ "${ADAPTER:-1}" = 1 ]; then echo '{"present": true}'; elif [ -n "${ADAPTER_JSON:-}" ]; then echo "$ADAPTER_JSON"; fi ;;
         *'get("error")'*) if [ -n "${REAL_PYTHON:-}" ]; then "$REAL_PYTHON" "$@"; fi; return ;;   # the reason, read from that
         *key_id*) [ "${KEY_HERE:-0}" = 1 ]; return ;;                    # a key already on this Pi?
+        *"recording.py status"*) echo "recording is ${RECORDING_IS:-off}" ;;
+        *"settings.py --show"*) echo "{\"on\": ${BLUETOOTH_IS:-false}}" ;;
         *--new-code*) echo "0000-0000-0000-0000-0000-0000-00W" ;;
         *"--code -"*) cat > /dev/null ;;                                  # the code, on stdin
         *"import paths"*) echo "$IQ" ;;                                   # where captures go
@@ -100,7 +103,7 @@ class Steps(unittest.TestCase):
             log.write_text("")
             script = t / "steps.sh"
             script.write_text(section(first, until), encoding="utf-8", newline="\n")
-            full = dict(os.environ, LOG=log.as_posix(), IQ=(t / "iq").as_posix(), PROJECT=t.as_posix(),
+            full = dict(os.environ, HOME=t.as_posix(), LOG=log.as_posix(), IQ=(t / "iq").as_posix(), PROJECT=t.as_posix(),
                         HERE=(t / "deploy").as_posix(), SERVICE="tetra-detector.service", CALIBRATE="ask",
                         START="ask", AUTOSTART="1", RECEIVER="airspy", YES="1", PLUGGED="1", NO_SERVICES="0",
                         ACCEPT_SDRPLAY="0", RECEIVER_PY=(t / "p0" / "receiver.py").as_posix())
@@ -122,7 +125,7 @@ class OneOpeningPerSetup(Steps):
         one opening is the detector's."""
         captures, starts, _, out = self.calibrate_and_start()
         self.assertEqual((len(captures), len(starts)), (0, 1), out)
-        self.assertIn("learned by the detector", out)
+        self.assertIn("the detector learns it by itself", out)
 
     def test_calibrating_and_an_explicit_start_still_open_it_once(self):
         captures, starts, _, out = self.calibrate_and_start(CALIBRATE="yes", START="yes")
@@ -164,6 +167,16 @@ class OneOpeningPerSetup(Steps):
         captures, starts, _, out = self.calibrate_and_start(ACTIVE_SINCE_BOOT="81234567", CALIBRATE="no", START="yes")
         self.assertEqual((len(captures), len(starts)), (0, 0), out)
 
+    @unittest.skipUnless(Path("/proc/sys/kernel/random/boot_id").exists(), "needs Linux")
+    def test_a_calibration_in_an_earlier_run_counts_until_the_next_power_up(self):
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+        for noted, opened in ((boot, 0), ("another-boot", 1)):
+            with self.subTest(noted=noted), tempfile.TemporaryDirectory() as home:
+                (Path(home) / ".config").mkdir()
+                (Path(home) / ".config" / "slot17-calibrated-boot").write_text(noted + "\n")
+                captures, starts, _, out = self.calibrate_and_start(CALIBRATE="yes", START="yes", HOME=home)
+                self.assertEqual((len(captures), len(starts)), (opened, 0), out)
+
     def test_a_start_asked_for_still_needs_the_whole_receiver(self):
         """First boot asks to start when any known receiver is on USB; one stick of a pair isn't the receiver."""
         captures, starts, _, out = self.calibrate_and_start(CALIBRATE="no", START="yes", PLUGGED="0",
@@ -190,6 +203,34 @@ class TheScreenWithoutAServer(Steps):
         self.assertEqual(sum("install-publisher.sh" in c for c in calls), 1, calls)
 
 
+class Recordings(Steps):
+    """1.14.0: the setup asks, off unless someone says yes, and a setup run again keeps what was chosen."""
+    def choose(self, **env):
+        rc, calls, out = self.run_section("# --- 7b. recordings", "# The publisher feeds the server", RECORDING="ask", **env)
+        self.assertEqual(rc, 0, out)
+        return [c.split("recording.py ")[1] for c in calls if "recording.py " in c][-1]
+
+    def test_off_by_itself_and_on_when_asked_for(self):
+        self.assertEqual(self.choose(), "off")
+        rc, calls, out = self.run_section("# --- 7b. recordings", "# The publisher feeds the server", RECORDING="yes")
+        self.assertTrue(calls[-1].endswith("recording.py on"), calls)
+
+    def test_the_choices_are_listed_at_the_end(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            key = Path(tmp) / "key"
+            key.write_text("x")
+            rc, calls, out = self.run_section('step "Finished"', "cat <<EOF", KEY_FILE=key.as_posix(), RECORDER="recording.py",
+                                              BT_SETTINGS="settings.py", DISPLAY_CONFIG=(Path(tmp) / "none").as_posix(),
+                                              RECORDING_IS="on", BLUETOOTH_IS="true",
+                                              # What was asked for and didn't happen isn't what the list says:
+                                              RECORDING="no", DISPLAY_LINK="yes", BLUETOOTH="no")
+        self.assertEqual(rc, 0, out)
+        rows = [x.split("  ") for x in out.splitlines()]
+        got = {r[1].strip(): r[-1].strip() for r in rows if len(r) > 2}
+        self.assertEqual(got, {"Receiver": "the airspy", "Updates by themselves": "on", "Starts at power-up": "on", "Recordings": "on",
+                               "Display server": "off", "Bluetooth": "on"}, out)
+
+
 class DisplayServerAddress(Steps):
     """Found in review on 4 December 2026: "203.0.113.5/" lost its port 5732 (the slash went after the port was
     chosen), a hosted name written with http:// would have sent the key over plain HTTP, and an older settings file
@@ -202,19 +243,46 @@ class DisplayServerAddress(Steps):
     def test_the_address_as_people_write_it(self):
         cases = {"203.0.113.5": "http://203.0.113.5:5732", "203.0.113.5/": "http://203.0.113.5:5732",
                  "http://203.0.113.5:8080/": "http://203.0.113.5:8080", "k7f2q.slot17.cloud/": "https://k7f2q.slot17.cloud",
-                 "http://k7f2q.slot17.cloud": "https://k7f2q.slot17.cloud", "https://example.org/": "https://example.org"}
+                 "http://k7f2q.slot17.cloud": "https://k7f2q.slot17.cloud", "https://example.org/": "https://example.org",
+                 # A private link pasted whole, capitals, and a port a hosted server doesn't have:
+                 "http://203.0.113.5:5732/?key=abc": "http://203.0.113.5:5732", "K7F2Q.Slot17.cloud": "https://k7f2q.slot17.cloud",
+                 "http://k7f2q.slot17.cloud:443": "https://k7f2q.slot17.cloud",
+                 "https://https://example.org:8443": "https://example.org:8443",
+                 "https://http://example.org": "https://example.org"}
         for given, used in cases.items():
             with self.subTest(given=given), tempfile.TemporaryDirectory() as tmp:
                 rc, calls, out = self.connect(given, Path(tmp))
                 self.assertEqual(rc, 0, out)
                 self.assertIn(f"url {used}", calls)
 
+    def test_what_is_no_address_changes_nothing(self):
+        for given in ("my server", "http://", "203.0.113.5:port", "-x", "a;b"):
+            with self.subTest(given=given), tempfile.TemporaryDirectory() as tmp:
+                rc, calls, out = self.connect(given.replace(" ", "_"), Path(tmp))
+                self.assertEqual(rc, 1, out)
+                self.assertIn("Nothing was changed", out)
+                self.assertEqual([c for c in calls if c.startswith("url ")], [])
+
+    def test_a_pasted_link_is_never_printed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, calls, out = self.connect("http://bad_host/?key=SECRETKEY", Path(tmp))
+        self.assertEqual(rc, 1, out)
+        self.assertNotIn("SECRETKEY", out)
+
+    def test_a_server_that_does_not_answer_replaces_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "slot17-display.json").write_text("{}")
+            rc, calls, out = self.connect("203.0.113.5", Path(tmp))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("is kept", out)
+        self.assertEqual([c for c in calls if c.startswith("url ")], [])
+
     def test_an_older_settings_file_is_replaced_privately(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "slot17-display.json"
             path.write_text("old")
             os.chmod(path, 0o644)
-            rc, calls, out = self.connect("203.0.113.5", Path(tmp), REAL_PYTHON=Path(sys.executable).as_posix())
+            rc, calls, out = self.connect("203.0.113.5", Path(tmp), REAL_PYTHON=Path(sys.executable).as_posix(), ANSWERS="1")
             self.assertEqual(rc, 0, out)
             import json
             self.assertEqual(json.loads(path.read_text()), {"url": "http://203.0.113.5:5732", "token": "k" * 40})

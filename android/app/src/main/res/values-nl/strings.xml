@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/i18n.py. -->
+<resources>
+    <string name="widget_label">Wat ik zag</string>
+    <string name="widget_description">Noteer met één tik wat je zag, zonder de app te openen.</string>
+    <string name="saw_police">Politie gezien</string>
+    <string name="saw_nothing">Niets gezien</string>
+    <string name="tile_police">Slot17: Politie gezien</string>
+    <string name="tile_nothing">Slot17: Niets gezien</string>
+</resources>

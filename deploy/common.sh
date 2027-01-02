@@ -18,11 +18,11 @@ ask_yes() {
         return
     fi
     while true; do
-        read -r -p "  $question [$hint] " answer
-        answer="${answer:-$default}"
-        case "$answer" in
-            [Yy]*) return 0 ;;
-            [Nn]*) return 1 ;;
+        read -r -p "  $question [$hint] " answer || { echo; die "no answer came in, so the setup stops here. Run it again to go on."; }
+        case "${answer:-$default}" in
+            [Yy]|[Yy][Ee][Ss]) return 0 ;;
+            [Nn]|[Nn][Oo]) return 1 ;;
+            *) echo "  Type y for yes or n for no; Enter takes the one in capitals." ;;
         esac
     done
 }
@@ -31,10 +31,29 @@ ask_yes() {
 ask_text() {
     local answer=""
     if [ "$YES" != 1 ] && [ -t 0 ]; then
-        read -r -p "  $1 " answer
+        read -r -p "  $1 " answer || die "no answer came in, so the setup stops here. Run it again to go on."
     fi
     printf '%s' "$answer"
 }
+
+# run_checks LOG command...: runs it with its output in LOG, and says which part of the self-test is done meanwhile.
+run_checks() {
+    local log="$1" pid done=0 now; shift
+    "$@" >"$log" 2>&1 &
+    pid=$!
+    trap 'kill "$pid" 2>/dev/null; exit 130' INT        # a command in the background doesn't get Ctrl+C by itself
+    while kill -0 "$pid" 2>/dev/null; do
+        sleep 1
+        now="$(grep -c '^Ran ' "$log" || true)"
+        if [ "$now" -gt "$done" ] && [ "$now" -lt 3 ]; then done="$now"; echo "  part $done of 3 done"; fi
+    done
+    wait "$pid" && now=0 || now=$?
+    trap - INT
+    return "$now"
+}
+
+# The comment at the top of the script that is running, as its --help.
+own_help() { awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0"; }
 
 need_debian() {
     command -v apt-get >/dev/null || die "this needs a Debian-based system (Raspberry Pi OS, Debian or Ubuntu)."
@@ -74,6 +93,22 @@ need_normal_user() {
     fi
 }
 
+# apt-get as root. A Pi that was just set up often installs Debian's own updates first, in the background, and apt-get
+# refuses to work beside that: wait for it, up to 10 minutes.
+apt_get() {
+    local err tries=0 status
+    err="$(mktemp)"
+    while :; do
+        status=0
+        sudo env DEBIAN_FRONTEND=noninteractive LC_ALL=C apt-get "$@" >/dev/null 2>"$err" || status=$?
+        if [ "$status" = 0 ] || [ "$tries" -ge 120 ] || ! grep -qE 'Could not get lock|Unable to (acquire|lock)' "$err"; then break; fi
+        [ "$tries" -gt 0 ] || echo "  This computer is installing its own updates at the moment; waiting for it (up to 10 minutes)."
+        tries=$((tries + 1)); sleep "${APT_WAIT_S:-5}"
+    done
+    [ "$status" = 0 ] || cat "$err" >&2
+    rm -f "$err"
+    return "$status"
+}
 apt_install() {
     step "Installing packages"
     echo "  $*"
@@ -84,8 +119,8 @@ apt_install() {
         [ "$(dpkg-query -W -f='${Status}' "$p" 2>/dev/null)" = "install ok installed" ] || missing=1
     done
     if [ "$missing" = 0 ]; then ok "already installed"; return 0; fi
-    sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq || die "apt-get update failed. Is the internet connection working?"
-    sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >/dev/null || die "installing packages failed."
+    apt_get update -qq || die "apt-get update failed. Is the internet connection working?"
+    apt_get install -y -qq "$@" || die "installing packages failed."
     ok "packages installed"
 }
 

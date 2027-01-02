@@ -7,6 +7,7 @@ callback and checks with a clock of their own, so losses, drift and late threads
 a receiver.
 """
 import ctypes
+import gc
 import json
 import os
 import sys
@@ -386,6 +387,7 @@ class BiasT(unittest.TestCase):
         self.assertIn("can't switch it", str(e.exception))
         rx.close()
 
+    @FULL_ONLY
     def test_watch_passes_the_setting_on(self):
         lib = FakeRtl()
         code, session, _, _, _, out = WholeDetectorOnAnRtlPair().run_watch(
@@ -404,12 +406,14 @@ class Clock:
         return self.t
 
 
+@unittest.skipIf(os.environ.get("SLOT17_UPDATE_TEST"), "a second or more: in the full checks only")
 class Timing(unittest.TestCase):
     """The receiver's callback and checks on a clock of the test's own: every arrival time is exact."""
 
     T = 32768 / 2_560_000                            # one transfer of R.BUF_LEN bytes, 12.8 ms
 
     def setUp(self):
+        gc.collect()                                 # the last test's receiver: 40 MB held in a circle
         self.clock = Clock()
         self.rx, self.lib = rx_with(clock=self.clock)
         self.rx.open()
@@ -506,6 +510,7 @@ class Timing(unittest.TestCase):
         self.assertEqual(self.sink.dropped, 0)
         self.assertEqual(self.rx.counters["joined_lost_samples"], 0)
 
+    @FULL_ONLY
     def test_a_drift_that_changes_direction_loses_nothing(self):
         """B fast while cold, then A fast once warm: each skips in its turn, and nothing is lost."""
         self.run_for(100.0, rate_ppm=(0.0, 60.0))
@@ -608,6 +613,7 @@ def tones_at(freqs, phases, amp, t):
     return out
 
 
+@unittest.skipIf(os.environ.get("SLOT17_UPDATE_TEST"), "a second or more: in the full checks only")
 class JoinAccuracy(unittest.TestCase):
     """The join against an independent reference: many tones at random frequencies (not on the FFT's bins, as
     real signals never are) in both halves, evaluated exactly at every stick sample and every output sample.
@@ -709,6 +715,7 @@ class OddTransfers(unittest.TestCase):
         self.assertLessEqual(int(np.abs(got.astype(np.int32) - want).max()), 1)
 
 
+@unittest.skipIf(os.environ.get("SLOT17_UPDATE_TEST"), "a second or more: in the full checks only")
 class Threads(unittest.TestCase):
     """The real threads: two readers in rtlsdr_read_async, calling back through ctypes, and the joining one."""
 

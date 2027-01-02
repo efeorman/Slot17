@@ -99,6 +99,7 @@ class Channelised:
         # The fine bins each channel's power was added up from, kept for what is narrower than a channel (pulse.py):
         # (power [n_frames, all channels, bins], which of those channels each row is), or None.
         self._fine = fine
+        self._floor = None
         self.fine_count = 0 if fine is None else int(fine[0].shape[2])
         self.fine_hz = CHANNEL_HZ / self.fine_count if self.fine_count else None
 
@@ -135,7 +136,9 @@ class Channelised:
         up. The 25th is low enough to ignore a channel busy a quarter of the
         time, and high enough to stay stable on a quiet channel.
         """
-        return np.percentile(self.power, 25, axis=1)
+        if self._floor is None:                 # asked for up to four times a window (1.14.0: worked out once)
+            self._floor = np.percentile(self.power, 25, axis=1)
+        return self._floor.copy()
 
 
 def channelise(iq, fs, centre_hz, frame_ms=DEFAULT_FRAME_MS, apply_cal=True,

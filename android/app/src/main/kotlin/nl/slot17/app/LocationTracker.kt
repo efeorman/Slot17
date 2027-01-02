@@ -8,6 +8,7 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Looper
+import android.os.SystemClock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import nl.slot17.core.Fmt
@@ -36,12 +37,31 @@ class LocationTracker(private val context: Context, private val store: Store, pr
     val permitted: Boolean
         get() = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
+    /** The demo is on: no place is taken and the track stands still. What it had is saved first. */
+    var paused = false
+        set(value) {
+            if (value == field) return
+            if (value) { stop(); saveTrack() }
+            field = value
+            forget()
+        }
+
+    private var notBeforeMs = 0L
+    private var notBeforeNs = 0L
+
+    /** Only a place found from now on counts, also when Android hands out an older one later. */
+    fun forget(nowMs: Long = System.currentTimeMillis(), ns: Long = SystemClock.elapsedRealtimeNanos()) {
+        latest = null
+        notBeforeMs = nowMs
+        notBeforeNs = ns
+        onChange()
+    }
+
     fun start() {
-        if (running) return
+        if (running || paused) return
         if (!permitted) { log("location: no permission"); onChange(); return }
-        running = true
-        request()
-        log("location on")
+        running = request()
+        if (running) log("location on")
         onChange()
     }
 
@@ -50,6 +70,7 @@ class LocationTracker(private val context: Context, private val store: Store, pr
         running = false
         manager.removeUpdates(this)
         saveTrack()
+        forget()
         log("location off")
         onChange()
     }
@@ -58,20 +79,22 @@ class LocationTracker(private val context: Context, private val store: Store, pr
     fun setLowPower(on: Boolean) {
         if (on == lowPower) return
         lowPower = on
-        if (running) { manager.removeUpdates(this); request() }
+        if (running) { manager.removeUpdates(this); running = request(); onChange() }
     }
 
     @SuppressLint("MissingPermission")
-    private fun request() {
-        if (!permitted) return
+    private fun request(): Boolean {
+        if (!permitted) return false
         val provider = if (lowPower || !manager.isProviderEnabled(LocationManager.GPS_PROVIDER)) LocationManager.NETWORK_PROVIDER
             else LocationManager.GPS_PROVIDER
         val every = if (lowPower) 60_000L else (trackEvery * 1000).toLong().coerceAtLeast(2000)
-        runCatching { manager.requestLocationUpdates(provider, every, 0f, this, Looper.getMainLooper()) }
-            .onFailure { log("PROBLEM location could not start: ${it.message}") }
+        return runCatching { manager.requestLocationUpdates(provider, every, 0f, this, Looper.getMainLooper()) }
+            .onFailure { log("PROBLEM location could not start: ${errorWords(it)}") }.isSuccess
     }
 
     override fun onLocationChanged(location: Location) {
+        // By both clocks: that of the satellites may differ a little from the phone's, and the other begins anew with the phone.
+        if (!running || !permitted || location.time <= notBeforeMs || location.elapsedRealtimeNanos < notBeforeNs) return
         latest = location
         if (location.time - lastTrackPoint >= trackEvery * 1000) {
             lastTrackPoint = location.time
@@ -90,7 +113,7 @@ class LocationTracker(private val context: Context, private val store: Store, pr
     /** Where the phone is now, if the fix is fresh enough to mean anything. */
     val place: Place?
         get() {
-            val l = latest ?: return null
+            val l = latest?.takeIf { running && permitted } ?: return null
             if (System.currentTimeMillis() - l.time > 30_000) return null
             return Place(l.latitude, l.longitude, if (l.hasSpeed()) l.speed * 3.6 else null,
                 if (l.hasAccuracy()) l.accuracy.toDouble() else null)
@@ -108,7 +131,7 @@ class LocationTracker(private val context: Context, private val store: Store, pr
             }
         }
 
-    fun saveTrack() { store.save(FILE, ListSerializer(TrackPoint.serializer()), track) }
+    fun saveTrack() { store.save(FILE, ListSerializer(TrackPoint.serializer()), track.toList()) }
 
     fun clearTrack() { track.clear(); store.delete(FILE) }
 

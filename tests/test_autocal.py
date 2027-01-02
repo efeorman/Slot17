@@ -303,6 +303,7 @@ class ThroughTheDetector(unittest.TestCase):
         # 6.5 ppm is 2.5 kHz: past carrier_hz's +-2.25 kHz, so the training word's figure must choose the branch.
         self.assertAlmostEqual(self.learn(6.5, 0.0)["ppm"], 6.5, places=1)
 
+    @unittest.skipIf(os.environ.get("SLOT17_UPDATE_TEST"), "a second or more: in the full checks only")
     def test_an_over_corrected_receiver_comes_back(self):
         # Our Airspy: the downlink said 9.61 ppm, its matches say 4.09.
         self.assertAlmostEqual(self.learn(4.09, 9.61)["ppm"], 4.09, places=1)

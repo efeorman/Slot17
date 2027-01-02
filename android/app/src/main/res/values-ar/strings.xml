@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/i18n.py. -->
+<resources>
+    <string name="widget_label">ما رأيت</string>
+    <string name="widget_description">دوّن ما رأيت بضغطة واحدة دون فتح التطبيق.</string>
+    <string name="saw_police">رأيت الشرطة</string>
+    <string name="saw_nothing">لم أرَ شيئًا</string>
+    <string name="tile_police">Slot17: رأيت الشرطة</string>
+    <string name="tile_nothing">Slot17: لم أرَ شيئًا</string>
+</resources>

@@ -1,4 +1,5 @@
 """1.2.7: the coherent training-word rule, and what it must never do."""
+import os
 import sys
 from pathlib import Path
 import unittest
@@ -28,6 +29,7 @@ def run(kind, snr, seed, limits=None, transform=None):
         phy.COHERENT_LIMITS = saved
 
 
+@unittest.skipIf(os.environ.get("SLOT17_UPDATE_TEST"), "a second or more: in the full checks only")
 class CoherentRuleTests(unittest.TestCase):
     def test_limits_as_chosen(self):
         self.assertEqual(phy.COHERENT_LIMITS, {"cub": 0.899, "nub1": 0.88, "nub2": 0.88})

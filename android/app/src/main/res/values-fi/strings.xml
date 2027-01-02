@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/i18n.py. -->
+<resources>
+    <string name="widget_label">Mitä näin</string>
+    <string name="widget_description">Merkitse näkemäsi yhdellä napautuksella avaamatta sovellusta.</string>
+    <string name="saw_police">Näin poliisin</string>
+    <string name="saw_nothing">En nähnyt mitään</string>
+    <string name="tile_police">Slot17: Näin poliisin</string>
+    <string name="tile_nothing">Slot17: En nähnyt mitään</string>
+</resources>

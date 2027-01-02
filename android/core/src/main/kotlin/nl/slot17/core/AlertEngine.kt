@@ -29,6 +29,8 @@ data class AlertSettings(
     val volume: Double = 1.0,
     val beepStyle: BeepStyle = BeepStyle.MIX,
     val keepScreenOn: Boolean = true,
+    /** The app's own choice, whatever the phone's: dark unless switched to light. */
+    val darkMode: Boolean = true,
     val autoSleepMinutes: Int = 30,
     // Rules the server's settings file can change without an app update.
     val urgentLevel: Double = 50.0,
@@ -51,7 +53,7 @@ data class AlertSettings(
     val recordLocation: Boolean = true,
     /** The ongoing notification (iOS: the Live Activity). */
     val liveActivity: Boolean = true,
-    /** The car computer's faults as notifications from this app (only while the app runs). */
+    /** The Pi's faults as notifications from this app (only while the app runs). */
     val faultNotices: Boolean = false,
     /** Android only: urgent beeps as a message on the Android Auto screen (CarMessages). */
     val carMessages: Boolean = true,
@@ -109,19 +111,23 @@ data class AlertSettings(
     }
 
     companion object {
+        /** What "Use the server settings again" gives back. */
+        val LEVELS = setOf("red", "yellow", "quietRed", "quietGap")
+
         /** The names of settings that differ, used to remember what the operator changed by hand. */
         fun changedKeys(a: AlertSettings, b: AlertSettings): Set<String> = buildSet {
             if (a.red != b.red) add("red")
             if (a.yellow != b.yellow) add("yellow")
             if (a.quietRed != b.quietRed) add("quietRed")
             if (a.quietGap != b.quietGap) add("quietGap")
+            if (a.summaryWindow != b.summaryWindow) add("summaryWindow")
         }
     }
 }
 
 /**
  * When idle radios make a sound. They are not radios in use, and a tick on every pulse can come hundreds of times an
- * hour, so it is a choice here, and Off stays the default. From 1.12.0 the car computer decides which pulse earns a pip
+ * hour, so it is a choice here, and Off stays the default. From 1.12.0 the Pi decides which pulse earns a pip
  * (a strong radio newly there); "New radio" and "Every pulse" of 1.11.0 are read as Strong new radio. From 1.13.0 a
  * radio very close (a pulse of 50 dB, new or already shown) gets a double pip, with Very close alone or with Strong new
  * radio: a user saw police during 60 dB pulses that 1.12.0 left silent.
@@ -133,13 +139,13 @@ enum class StandbySound(val title: String) {
     STRONG_NEW("Strong new radio");
 
     companion object {
-        /** The first car computer software whose pulse_age_s marks only the pulses that earn a pip. */
+        /** The first Pi software whose pulse_age_s marks only the pulses that earn a pip. */
         const val SINCE = "1.12.0"
 
         fun of(value: String): StandbySound = entries.firstOrNull { it.title == value }
             ?: if (value == "New radio" || value == "Every pulse") STRONG_NEW else OFF
 
-        /** The mode to use with this car computer software: Off for an older one (it marks every pulse) or unknown. */
+        /** The mode to use with this Pi software: Off for an older one (it marks every pulse) or unknown. */
         fun effective(chosen: StandbySound, software: String?): StandbySound =
             if (software.isNullOrEmpty() || Updates.isNewer(SINCE, software)) OFF else chosen
     }
@@ -154,7 +160,7 @@ object StandbySoundSerializer : KSerializer<StandbySound> {
 
 /**
  * Decides, step by step from the meter rows, when an idle radio sounds. Port of StandbyTicker in AlertEngine.swift.
- * The car computer marks each channel's last pulse that earns a pip (pulse_age_s): a strong radio newly in the list,
+ * The Pi marks each channel's last pulse that earns a pip (pulse_age_s): a strong radio newly in the list,
  * at most once a minute per channel and 12 s apart. A pip when that mark is new. From 1.13.0 a pulse of 50 dB also
  * marks close_age_s; when the new mark is that one, the double pip.
  */
@@ -261,6 +267,8 @@ data class AlertDecision(
     val age: Double,
     val outcome: Outcome,
     val rule: String? = null,
+    /** This one playing of a sound, or 0: what becomes of it counts for this alert only. */
+    val token: Int = 0,
 ) {
     sealed interface Outcome {
         data class Played(val kind: SoundKind) : Outcome
@@ -313,21 +321,28 @@ class AlertEngine {
     private val lastCall = HashMap<Int, Double>()
     private var lastCallAny = Double.NEGATIVE_INFINITY
 
-    /** What the newest sound of each kind changed above, so that one that was not heard can give it back. */
-    private class Spent(val channel: Int, val at: Double, val beep: Double?, val call: Double?, val any: Double,
+    /** What each of the newest sounds changed above, so that one that was not heard can give it back. */
+    private class Spent(val kind: SoundKind, val channel: Int, val at: Double, val beep: Double?, val call: Double?, val any: Double,
                         val urgent: Double, val callAny: Double)
-    private val spent = HashMap<SoundKind, Spent>()
+    private val spent = LinkedHashMap<Int, Spent>()
+
+    /** The sound [Context.play] is asked for now. Never used twice, also not by a later engine. */
+    var token = 0
+        private set
 
     private fun spend(kind: SoundKind, channel: Int, now: Double) {
-        spent[kind] = Spent(channel, now, lastBeep[channel], lastCall[channel], lastAny, lastUrgent, lastCallAny)
+        spent[token] = Spent(kind, channel, now, lastBeep[channel], lastCall[channel], lastAny, lastUrgent, lastCallAny)
+        if (spent.size > SPENT_LIMIT) spent.remove(spent.keys.first())
     }
 
     /**
-     * The newest sound of this kind started and was never heard: its pauses end, so the next match can sound.
-     * A sound refused at once never used them up; one that failed a moment later must not either.
+     * This sound was accepted and was never heard: its pauses end, so the next match can sound.
+     * A sound refused at once never used them up; one that failed a moment later must not either. The pauses of a
+     * sound that came after it stay.
      */
-    fun soundFailed(kind: SoundKind) {
-        val s = spent.remove(kind) ?: return
+    fun soundFailed(token: Int) {
+        val s = spent.remove(token) ?: return
+        val kind = s.kind
         fun back(map: HashMap<Int, Double>, was: Double?) {
             if (map[s.channel] == s.at) { if (was == null) map.remove(s.channel) else map[s.channel] = was }
         }
@@ -404,7 +419,8 @@ class AlertEngine {
         lastDelay = age
         fun finish(outcome: AlertDecision.Outcome): AlertDecision {
             lastSilenceReason = (outcome as? AlertDecision.Outcome.Silent)?.reason ?: ""
-            return AlertDecision(p.match.id, p.match.ch, p.match.strength, age, outcome, p.match.rule)
+            return AlertDecision(p.match.id, p.match.ch, p.match.strength, age, outcome, p.match.rule,
+                if (outcome is AlertDecision.Outcome.Played) token else 0)
         }
         fun silent(why: String) = finish(AlertDecision.Outcome.Silent(why))
 
@@ -444,6 +460,7 @@ class AlertEngine {
                 return silent("another call tone played under ${Fmt.fixed(s.callAnyGap, 0)} s ago")
             }
             if (c.now - lastAny < 1) return silent("another sound played under 1 s ago")
+            token = ++tokens
             c.play(SoundKind.CALL)?.let { return silent(it) }
             spend(SoundKind.CALL, p.match.ch, c.now)
             lastCall[p.match.ch] = c.now
@@ -458,6 +475,7 @@ class AlertEngine {
             }
             kind = SoundKind.CHIME
         }
+        token = ++tokens
         c.play(kind)?.let { return silent(it) }
         spend(kind, p.match.ch, c.now)
         lastBeep[p.match.ch] = c.now
@@ -467,6 +485,8 @@ class AlertEngine {
     }
 
     companion object {
+        private var tokens = 0
+        private const val SPENT_LIMIT = 20
         private const val SEEN_LIMIT = 400
         private const val WAITING_LIMIT = 120     // as many as the server keeps for a phone that missed some
     }

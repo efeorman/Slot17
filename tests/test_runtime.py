@@ -228,18 +228,10 @@ class RuntimeTests(unittest.TestCase):
 
     def test_quiet_window_run_counts_only_a_definite_verdict(self):
         """`antenna_suspect` is True/False/None; None must neither raise nor clear."""
-        from types import SimpleNamespace
         st = watch.Stats()
-        ctx = SimpleNamespace(stats=st)
 
         def feed(verdict):
-            # Exercise the counter exactly as pipeline.process_window does.
-            sig = {'antenna_suspect': verdict}
-            if sig.get('antenna_suspect') is True:
-                st.quiet_windows = getattr(st, 'quiet_windows', 0) + 1
-                st.quiet_windows_max = max(getattr(st, 'quiet_windows_max', 0), st.quiet_windows)
-            elif sig.get('antenna_suspect') is False:
-                st.quiet_windows = 0
+            pipeline.count_quiet(st, verdict, 0.0)
 
         for _ in range(3):
             feed(True)
@@ -250,7 +242,26 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(st.quiet_windows, 0)
         # The peak survives, so a summary can still show the worst of a session.
         self.assertEqual(st.quiet_windows_max, 3)
-        del ctx
+
+    def test_a_receiver_that_recognised_something_is_not_deaf(self):
+        """A quiet place gives as little input as no antenna (a user's log, 31 December 2026)."""
+        st, step = watch.Stats(), watch.WINDOW_S
+        for i in range(int(1200 / step)):                       # an idle radio every 4 s, for 20 minutes
+            if i % 16 == 0:
+                st.heard_s = i * step
+            pipeline.count_quiet(st, True, i * step)
+        self.assertEqual(st.quiet_windows_max, 0)
+        last, k = st.heard_s, i
+        while st.quiet_windows < watch.QUIET_INPUT_WINDOWS:     # then nothing more, as with a loose antenna
+            k += 1
+            pipeline.count_quiet(st, True, k * step)
+        self.assertAlmostEqual(k * step - last, 600.0, delta=1.0)
+
+    def test_without_a_recognised_signal_the_warning_comes_after_a_minute(self):
+        st = watch.Stats()
+        for i in range(watch.QUIET_INPUT_WINDOWS):
+            pipeline.count_quiet(st, True, i * watch.WINDOW_S)
+        self.assertEqual(st.quiet_windows, watch.QUIET_INPUT_WINDOWS)
 
     def test_session_records_its_corrected_start_time_when_the_clock_steps(self):
         """No RTC is possible: ignition cuts power, so every folder name is wrong."""
@@ -481,7 +492,7 @@ class RuntimeTests(unittest.TestCase):
         output = io.StringIO()
         with patch.object(sys, 'argv', ['preflight.py', '--offline', '--tests']), \
              patch.object(instance, 'acquire_idle', side_effect=RuntimeError('receiver busy')), \
-             patch.object(preflight.unittest.defaultTestLoader, 'discover') as discover, \
+             patch.object(preflight, 'run_parts') as discover, \
              contextlib.redirect_stdout(output):
             self.assertEqual(preflight.main(), 1)
         discover.assert_not_called()
@@ -715,7 +726,7 @@ class RuntimeTests(unittest.TestCase):
 
     def test_pipeline_failure_does_not_advance_completed_windows(self):
         ctx = watch.Ctx(stats=watch.Stats(), fs=1000, t_start=time.time(), centre=382.5)
-        with patch.object(pipeline, "channelise", side_effect=RuntimeError("failure")), \
+        with patch.object(pipeline.slowmode, "channelise", side_effect=RuntimeError("failure")), \
              patch.object(pipeline.diagnostics, "signal_health", return_value={"glitch_block": False}):
             with self.assertRaises(RuntimeError):
                 pipeline.process_window(np.ones(3000, np.complex64), None, 3000, 3000, ctx)

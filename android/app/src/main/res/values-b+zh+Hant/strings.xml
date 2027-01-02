@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/i18n.py. -->
+<resources>
+    <string name="widget_label">我看到的</string>
+    <string name="widget_description">點一下即可標記你看到的，不必開啟 App。</string>
+    <string name="saw_police">看到警察</string>
+    <string name="saw_nothing">沒看到</string>
+    <string name="tile_police">Slot17: 看到警察</string>
+    <string name="tile_nothing">Slot17: 沒看到</string>
+</resources>

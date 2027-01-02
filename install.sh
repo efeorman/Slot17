@@ -61,6 +61,7 @@ case "$TARBALL" in
 esac
 tar -xzf "$work/slot17.tar.gz" -C "$work" || die "the download is damaged; try again"
 [ -f "$work/slot17/setup.sh" ] || die "the download does not look like a Slot17 release"
+refuse_if_busy          # again: the download can take a while
 
 if [ -d "$DIR" ]; then
     echo "Updating $DIR. Your settings, recordings and logs are kept."
@@ -71,6 +72,7 @@ mkdir -p "$DIR"
 # Copy over the old code. Files that only exist on this machine, such as recordings,
 # logs and this machine's calibration, are not in the release and so are left alone.
 cp -a "$work/slot17/." "$DIR/"
+rm -rf "$work"          # here, because "exec" below leaves no moment to do it at the end
 echo "Version: $(cat "$DIR/VERSION" 2>/dev/null || echo unknown)"
 
 cd "$DIR"

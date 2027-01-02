@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/i18n.py. -->
+<resources>
+    <string name="widget_label">Ką mačiau</string>
+    <string name="widget_description">Pažymėkite, ką matėte, vienu palietimu, neatidarę programos.</string>
+    <string name="saw_police">Mačiau policiją</string>
+    <string name="saw_nothing">Nieko nemačiau</string>
+    <string name="tile_police">Slot17: Mačiau policiją</string>
+    <string name="tile_nothing">Slot17: Nieko nemačiau</string>
+</resources>

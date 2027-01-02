@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/i18n.py. -->
+<resources>
+    <string name="widget_label">Увиденное</string>
+    <string name="widget_description">Отмечайте увиденное одним нажатием, не открывая приложение.</string>
+    <string name="saw_police">Была полиция</string>
+    <string name="saw_nothing">Ничего не было</string>
+    <string name="tile_police">Slot17: Была полиция</string>
+    <string name="tile_nothing">Slot17: Ничего не было</string>
+</resources>

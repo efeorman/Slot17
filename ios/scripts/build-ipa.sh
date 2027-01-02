@@ -23,6 +23,11 @@ test -f "$app/Assets.car"
 test -d "$app/PlugIns/Slot17Live.appex"
 /usr/libexec/PlistBuddy -c 'Print :NSSupportsLiveActivities' "$app/Info.plist" | grep -qx true
 /usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$app/PlugIns/Slot17Live.appex/Info.plist"   | grep -qx com.apple.widgetkit-extension
+# The language tables, for the app and for the widget's own process, and iOS's questions in each language.
+for place in "$app" "$app/PlugIns/Slot17Live.appex"; do
+  for table in ../shared/i18n/*.json; do cmp "$table" "$place/i18n/$(basename "$table")"; done
+done
+for folder in Slot17/Languages/*.lproj; do test -f "$app/$(basename "$folder")/InfoPlist.strings"; done
 # The private link must never be built in, and neither may the test harness's key.
 if strings "$app/Slot17" "$app/PlugIns/Slot17Live.appex/Slot17Live" | grep -E "e2e-viewer|192\.253\.211"; then echo "a secret or address is in the app"; exit 1; fi
 rm -rf build/ipa && mkdir -p build/ipa/Payload

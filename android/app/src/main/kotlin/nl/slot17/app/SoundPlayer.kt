@@ -11,6 +11,7 @@ import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.EnumMap
@@ -48,8 +49,43 @@ class SoundPlayer(context: Context, private val log: (String) -> Unit) {
      * What became of a sound that [play] accepted. [played] only once the phone really took sound from the track,
      * and [output] is where that track went. [test]: asked for with a test button, so it says nothing about an alert.
      */
-    class Result(val kind: SoundKind, val test: Boolean, val played: Boolean, val peakDB: Double, val output: String, val why: String)
+    class Result(val kind: SoundKind, val test: Boolean, val played: Boolean, val peakDB: Double, val output: String, val why: String,
+                 /** Called off before it began, by Mute. */
+                 val cancelled: Boolean = false,
+                 /** What [play] was given: whose sound it was. */
+                 val token: Int = 0)
     var onResult: (Result) -> Unit = {}
+    /** The sound with this token has begun. */
+    var onStarted: (Int) -> Unit = {}
+
+    /** Accepted and not begun yet; a test is not among them. */
+    private val waiting = mutableListOf<(String) -> Unit>()
+
+    /** Mute: an alert that waits for the music to go down does not sound after all. */
+    fun cancelWaiting(why: String) {
+        val all = waiting.toList()
+        waiting.clear()
+        for (cancel in all) cancel(why)
+        if (all.isNotEmpty()) log("sounds called off before they began: ${all.size}, $why")
+    }
+
+    /** Begun and not over yet; a test is not among them. */
+    private val playing = mutableListOf<() -> Unit>()
+
+    /** The demo is left or nobody sees it any more: its clip ends too. Nothing is reported. */
+    fun stopPlaying() {
+        val all = playing.toList()
+        playing.clear()
+        for (stop in all) stop()
+    }
+
+    private var session = 0
+
+    /** Another link, Pi or the demo: nothing waiting sounds any more, and what still plays says nothing about the new one. */
+    fun newSession(why: String) {
+        cancelWaiting(why)
+        session++
+    }
 
     init {
         for (kind in SoundKind.entries) sounds[kind] = Sound(SoundSynth.render(kind.builtIn), 44_100)
@@ -104,7 +140,7 @@ class SoundPlayer(context: Context, private val log: (String) -> Unit) {
     }
 
     /** Starts the sound, or says why it cannot. Never queued to play late. What became of it comes in [onResult]. */
-    fun play(kind: SoundKind, test: Boolean = false): String? {
+    fun play(kind: SoundKind, test: Boolean = false, of: Int = 0): String? {
         if (inCall) return "a phone call is using the audio"
         val sound = sounds[kind] ?: return "no sound loaded"
         val pcm = toPcm(sound.samples, volume)
@@ -146,16 +182,37 @@ class SoundPlayer(context: Context, private val log: (String) -> Unit) {
                 heard = maxOf(heard, track.playbackHeadPosition)
                 track.routedDevice?.let { output = label(it) }
             }
-            main.postDelayed({
-                failure = runCatching { track.play() }.exceptionOrNull()?.let { "the phone refused it: ${it.message}" }
-            }, delay)
-            // Some phones put the position back to zero at the end, so it is read halfway too.
-            main.postDelayed({ look() }, delay + lengthMs / 2 + 50)
-            main.postDelayed({
-                look()
+            // Mute takes everything of this one sound back by its token.
+            val token = Any()
+            val mine = session
+            lateinit var cancel: (String) -> Unit
+            cancel = { reason ->
+                main.removeCallbacksAndMessages(token)
+                track.release()
+                focus?.let { audio.abandonAudioFocusRequest(it) }
+                onResult(Result(kind, test, false, -120.0, routeName, reason, cancelled = true, token = of))
+            }
+            val stop = {
+                main.removeCallbacksAndMessages(token)
                 runCatching { track.stop() }
                 track.release()
                 focus?.let { audio.abandonAudioFocusRequest(it) }
+                Unit
+            }
+            if (!test) waiting.add(cancel)
+            fun after(ms: Long, work: () -> Unit) { main.postAtTime(work, token, SystemClock.uptimeMillis() + ms) }
+            after(delay) {
+                waiting.remove(cancel)
+                failure = runCatching { track.play() }.exceptionOrNull()?.let { "the phone refused it: ${errorWords(it)}" }
+                if (!test) playing.add(stop)
+                if (failure == null) onStarted(of)
+            }
+            // Some phones put the position back to zero at the end, so it is read halfway too.
+            after(delay + lengthMs / 2 + 50) { look() }
+            after(delay + lengthMs + 300) {
+                look()
+                playing.remove(stop)
+                stop()
                 val why = failure ?: if (heard == 0) "the phone took no sound from the app" else ""
                 val peak = sound.samples.maxOfOrNull { abs(it) }?.times(volume) ?: 0f
                 val level = if (peak > 0) 20 * log10(peak.toDouble()) else null
@@ -163,12 +220,12 @@ class SoundPlayer(context: Context, private val log: (String) -> Unit) {
                     soundsPlayed++
                     lastPeakDB = level
                 }
-                onResult(Result(kind, test, why.isEmpty(), level ?: -120.0, output.ifEmpty { routeName }, why))
-            }, delay + lengthMs + 300)
+                if (test || mine == session) onResult(Result(kind, test, why.isEmpty(), level ?: -120.0, output.ifEmpty { routeName }, why, token = of))
+            }
             null
         } catch (e: Exception) {
             runCatching { made?.release() }
-            "the sound could not start: ${e.message}"
+            "the sound could not start: ${errorWords(e)}"
         }
     }
 

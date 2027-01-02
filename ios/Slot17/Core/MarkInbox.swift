@@ -23,13 +23,14 @@ struct MarkInbox {
         return (try? JSONDecoder().decode([PendingMark].self, from: data)) ?? []
     }
 
-    /// Written at once, and readable while the phone is locked after its first unlock.
-    func add(_ mark: PendingMark) {
+    /// Written at once, and readable while the phone is locked after its first unlock. False when it was not kept.
+    @discardableResult
+    func add(_ mark: PendingMark) -> Bool {
         var marks = all
         marks.append(mark)
         if marks.count > 200 { marks.removeFirst(marks.count - 200) }
-        guard let data = try? JSONEncoder().encode(marks) else { return }
-        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        guard let data = try? JSONEncoder().encode(marks) else { return false }
+        return (try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil
     }
 
     func clear() { try? FileManager.default.removeItem(at: url) }

@@ -37,26 +37,29 @@ extension LiveTileState {
     /// The shown match is on an aircraft's channel (1.8.0).
     var air: Bool { phase == .signal && Aircraft.isAir(channel) }
 
+    /// The server's word for the urgent level, or the app's own in the reader's language.
+    var badgeText: String { badge == Self.placeholder.badge ? tr("Urgent") : trText(badge) }
+
     /// One short phrase per phase, for places with no room for more.
     var phaseTitle: String {
         switch phase {
-        case .listening: return "Listening"
-        case .signal: return channel.map { "L\($0)" } ?? "Signal"
-        case .linkLost: return "No link"
-        case .stopped: return "Stopped"
-        case .receiverQuiet: return "Receiver quiet"
-        case .ended: return "Ended"
+        case .listening: return tr("Listening")
+        case .signal: return channel.map { "L\($0)" } ?? tr("Signal")
+        case .linkLost: return tr("No link")
+        case .stopped: return tr("Stopped")
+        case .receiverQuiet: return tr("Receiver quiet")
+        case .ended: return tr("Ended")
         }
     }
 
     var phaseDetail: String {
         switch phase {
-        case .listening: return "Connected · nothing recent"
+        case .listening: return tr("Connected · nothing recent")
         case .signal: return ""
-        case .linkLost: return "Silence means nothing now"
-        case .stopped: return "The detector is not running"
-        case .receiverQuiet: return "Check antenna and cable"
-        case .ended: return "Drive over"
+        case .linkLost: return tr("Silence means nothing now")
+        case .stopped: return tr("The detector is not running")
+        case .receiverQuiet: return tr("Check antenna and cable")
+        case .ended: return tr("Drive over")
         }
     }
 
@@ -93,6 +96,16 @@ extension LiveTileState {
     var phaseIsProblem: Bool { phase == .linkLost || phase == .stopped || phase == .receiverQuiet }
 }
 
+extension LiveTileState.Software {
+    /// The app stores one of these in English.
+    var shown: String {
+        let known = [k("Software updated"), k("Update ready for next start"), k("Update failed its checks"), k("Update problem")]
+        if known.contains(text) { return trText(text) }
+        let start = "Updated to "
+        return text.hasPrefix(start) ? tr("Updated to {version}", ["version": String(text.dropFirst(start.count))]) : text
+    }
+}
+
 /// A vertical 10-segment meter, as in the app.
 struct LiveTileMeter: View {
     let state: LiveTileState
@@ -121,7 +134,7 @@ struct LiveTileBadge: View {
     var small = false
 
     var body: some View {
-        Text(state.badge)
+        Text(state.badgeText)
             .font(.system(size: small ? 9 : 11, weight: .heavy))
             .tracking(0.4)
             .lineLimit(1)
@@ -138,7 +151,7 @@ struct LiveTileStandbyBadge: View {
     var small = false
 
     var body: some View {
-        Text("STANDBY")
+        Text(tr("Idle radio"))
             .font(.system(size: small ? 9 : 11, weight: .heavy))
             .tracking(0.4)
             .lineLimit(1)
@@ -198,12 +211,20 @@ struct LiveTileRevision: View {
 /// "Police" with a tick: the sighting was taken. Shown briefly, instead of the last beep.
 struct LiveTileMarkLine: View {
     let mark: LiveTileState.Mark
+
+    /// "L60 12 s before", as the app stored it.
+    static func shown(_ context: String) -> String {
+        let parts = context.split(separator: " ", maxSplits: 3).map(String.init)
+        guard parts.count == 4, parts[2] == "s" else { return context }
+        return parts[3] == "before" ? tr("{ch} {n} s before", ["ch": parts[0], "n": parts[1]]) : tr("{ch} {n} s after", ["ch": parts[0], "n": parts[1]])
+    }
+
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: "checkmark.circle.fill")
-            Text("You marked: \(mark.title)").fontWeight(.semibold).lineLimit(1).minimumScaleFactor(0.7)
+            Text(tr("You marked: {name}", ["name": trText(mark.title)])).fontWeight(.semibold).lineLimit(1).minimumScaleFactor(0.7)
             if let context = mark.context {
-                Text("· \(context)").foregroundColor(LiveTilePalette.dim).lineLimit(1).minimumScaleFactor(0.7)
+                Text("· " + Self.shown(context)).foregroundColor(LiveTilePalette.dim).lineLimit(1).minimumScaleFactor(0.7)
             }
         }
         .foregroundColor(LiveTilePalette.text)
@@ -213,7 +234,7 @@ struct LiveTileMarkLine: View {
 /// The car's data is a few seconds late: what the tile shows may be behind.
 struct LiveTileLateLine: View {
     var body: some View {
-        Label("Car data late", systemImage: "hourglass")
+        Label(tr("Pi data late"), systemImage: "hourglass")
             .foregroundColor(LiveTilePalette.caution).lineLimit(1).minimumScaleFactor(0.7)
     }
 }
@@ -224,7 +245,7 @@ struct LiveTileSoftwareLine: View {
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: software.problem ? "exclamationmark.triangle.fill" : "arrow.down.circle.fill")
-            Text(software.text).fontWeight(.semibold).lineLimit(1).minimumScaleFactor(0.7)
+            Text(software.shown).fontWeight(.semibold).lineLimit(1).minimumScaleFactor(0.7)
         }
         .foregroundColor(software.problem ? LiveTilePalette.caution : LiveTilePalette.text)
     }
@@ -289,14 +310,14 @@ struct LiveTileLockScreen: View {
             }
             Spacer(minLength: 4)
             if state.demo {
-                Text("DEMO").font(.caption2.weight(.heavy)).foregroundColor(LiveTilePalette.caution)
+                Text(tr("Demo")).font(.caption2.weight(.heavy)).foregroundColor(LiveTilePalette.caution)
             }
         }
     }
 
     @ViewBuilder private var detail: some View {
         if isStale {
-            Label("Not updating · open Slot17", systemImage: "clock.badge.exclamationmark")
+            Label(tr("Not updating · open Slot17"), systemImage: "clock.badge.exclamationmark")
                 .font(.footnote.weight(.semibold))
                 .foregroundColor(LiveTilePalette.caution)
         } else if state.phase == .signal, let heard = state.heardAt {
@@ -305,18 +326,18 @@ struct LiveTileLockScreen: View {
                 LiveTileClock(since: heard).frame(width: 44, alignment: .leading)
                 if let radios = state.radios {
                     Image(systemName: "antenna.radiowaves.left.and.right")
-                    Text("\(radios) radios")
+                    Text("×\(radios)")
                 }
                 if state.call == true {
                     Image(systemName: "phone.and.waveform")
-                    Text("In a call")
+                    Text(tr("In a call"))
                 } else if state.frequent {
                     Image(systemName: "waveform")
-                    Text("Frequent bursts")
+                    Text(tr("Frequent bursts"))
                 }
                 if state.rising == true {
                     Image(systemName: "arrow.up.right")
-                    Text("Rising")
+                    Text(tr("Getting stronger"))
                 }
             }
             .font(.footnote)
@@ -325,7 +346,7 @@ struct LiveTileLockScreen: View {
             .minimumScaleFactor(0.8)
         } else if state.phase == .listening, let last = state.lastHeard {
             HStack(spacing: 5) {
-                Text("Last heard L\(last.channel)")
+                Text(tr("Last heard {ch}", ["ch": "L\(last.channel)"]))
                 LiveTileClock(since: last.at).frame(width: 52, alignment: .leading)
             }
             .font(.footnote).foregroundColor(LiveTilePalette.dim).lineLimit(1)
@@ -349,7 +370,7 @@ struct LiveTileLockScreen: View {
                     Image(systemName: "bell.fill")
                         .foregroundColor(alert.urgent ? state.outlineColour : LiveTilePalette.dim)
                 }
-                Text(alert.urgent ? "Urgent" : "Chime").fontWeight(.semibold)
+                Text(alert.urgent ? tr("Urgent beep") : tr("Chime")).fontWeight(.semibold)
                 Text("L\(alert.channel)")
                 if let strength = alert.strength { Text("\(strength) dB") }
                 Spacer(minLength: 4)
@@ -359,7 +380,7 @@ struct LiveTileLockScreen: View {
             .foregroundColor(LiveTilePalette.text.opacity(0.85))
             .lineLimit(1)
         } else {
-            Text("No beep yet").font(.caption).foregroundColor(LiveTilePalette.dim)
+            Text(tr("No sound yet")).font(.caption).foregroundColor(LiveTilePalette.dim)
         }
     }
 }
@@ -376,7 +397,7 @@ struct LiveTileSmall: View {
                 .frame(width: 12)
             VStack(alignment: .leading, spacing: 2) {
                 if state.demo {
-                    Text("DEMO").font(.system(size: 10, weight: .heavy)).foregroundColor(LiveTilePalette.caution)
+                    Text(tr("Demo")).font(.system(size: 10, weight: .heavy)).foregroundColor(LiveTilePalette.caution)
                 }
                 if state.phase == .signal, let channel = state.channel {
                     HStack(spacing: 4) {
@@ -424,14 +445,14 @@ struct LiveTileSmall: View {
                         .foregroundColor(state.phaseIsProblem ? LiveTilePalette.caution : LiveTilePalette.text)
                     if state.phase == .listening, let last = state.lastHeard, !isStale {
                         HStack(spacing: 3) {
-                            Text("Last L\(last.channel)")
+                            Text(tr("Last {ch}", ["ch": "L\(last.channel)"]))
                             LiveTileClock(since: last.at).frame(width: 40, alignment: .leading)
                         }
                         .font(.system(size: 11, weight: .medium)).foregroundColor(LiveTilePalette.dim)
                     }
                 }
                 if isStale {
-                    Text("Not updating").font(.system(size: 11, weight: .semibold)).foregroundColor(LiveTilePalette.caution)
+                    Text(tr("Not updating")).font(.system(size: 11, weight: .semibold)).foregroundColor(LiveTilePalette.caution)
                 } else if state.slow == true {
                     LiveTileLateLine().font(.system(size: 11, weight: .semibold))
                 } else if let mark = state.mark {
@@ -445,7 +466,7 @@ struct LiveTileSmall: View {
                         } else {
                             Image(systemName: "bell.fill")
                         }
-                        Text("\(alert.urgent ? "Urgent" : "Chime") L\(alert.channel)")
+                        Text((alert.urgent ? tr("Urgent beep") : tr("Chime")) + " L\(alert.channel)")
                         LiveTileClock(since: alert.at).frame(width: 36, alignment: .leading)
                     }
                     .font(.system(size: 11, weight: .medium))
@@ -490,7 +511,7 @@ struct LiveTileIslandValue: View {
     var body: some View {
         Group {
             if state.demo {
-                Text("DEMO").font(.system(size: 10, weight: .heavy)).foregroundColor(LiveTilePalette.caution)
+                Text(tr("Demo")).font(.system(size: 10, weight: .heavy)).foregroundColor(LiveTilePalette.caution)
             } else if isStale {
                 // Old numbers must never look current.
                 Text("–").foregroundColor(LiveTilePalette.caution)

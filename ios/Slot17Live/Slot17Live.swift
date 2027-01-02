@@ -18,11 +18,14 @@ struct Slot17LiveBundle: WidgetBundle {
 struct Slot17LiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: SlotActivityAttributes.self) { context in
+            let _ = AppLanguage.useInExtension(context.state.lang)
             Presentation(state: context.state, isStale: context.isStale)
+                .inAppLanguage()
                 .activityBackgroundTint(LiveTilePalette.background.opacity(0.92))
                 .activitySystemActionForegroundColor(LiveTilePalette.text)
         } dynamicIsland: { context in
-            DynamicIsland {
+            AppLanguage.useInExtension(context.state.lang)
+            return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     LiveTileMeter(state: context.state, spacing: 2, dimmed: context.isStale)
                         .frame(width: 16, height: 56)
@@ -48,6 +51,7 @@ struct Slot17LiveActivity: Widget {
                         }
                     }
                     .lineLimit(1)
+                    .inAppLanguage()
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     if let heard = context.state.heardAt, context.state.phase == .signal {
@@ -58,8 +62,9 @@ struct Slot17LiveActivity: Widget {
                     }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
+                    Group {
                     if context.isStale {
-                        Label("Not updating · open Slot17", systemImage: "clock.badge.exclamationmark")
+                        Label(tr("Not updating · open Slot17"), systemImage: "clock.badge.exclamationmark")
                             .font(.caption.weight(.semibold)).foregroundColor(LiveTilePalette.caution)
                     } else if let alert = context.state.lastAlert {
                         HStack(spacing: 5) {
@@ -68,7 +73,7 @@ struct Slot17LiveActivity: Widget {
                             } else {
                                 Image(systemName: "bell.fill")
                             }
-                            Text(alert.urgent ? "Urgent" : "Chime").fontWeight(.semibold)
+                            Text(alert.urgent ? tr("Urgent beep") : tr("Chime")).fontWeight(.semibold)
                             Text("L\(alert.channel)")
                             Spacer(minLength: 4)
                             LiveTileClock(since: alert.at, alignment: .trailing).frame(width: 48, alignment: .trailing)
@@ -76,6 +81,8 @@ struct Slot17LiveActivity: Widget {
                         .font(.caption)
                         .foregroundColor(LiveTilePalette.dim)
                     }
+                    }
+                    .inAppLanguage()
                 }
             } compactLeading: {
                 LiveTileIslandMark(state: context.state, isStale: context.isStale)
@@ -87,6 +94,14 @@ struct Slot17LiveActivity: Widget {
             .keylineTint(context.state.tone == .strong ? context.state.outlineColour : context.state.toneColour)
         }
         .supplementalActivityFamilies([.small])
+    }
+}
+
+extension View {
+    /// The extension's own process follows the phone: the app's language sets the direction and the clocks here too.
+    func inAppLanguage() -> some View {
+        environment(\.layoutDirection, AppLanguage.isRTL ? .rightToLeft : .leftToRight)
+            .environment(\.locale, Locale(identifier: I18n.code))
     }
 }
 

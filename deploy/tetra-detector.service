@@ -50,7 +50,7 @@ ExecStart=__PYTHON__ __PROJECT__/p0/supervise.py \
     --no-restart \
     --heartbeat /run/tetra/watch.heartbeat \
     --log __PROJECT__/logs/supervise.log \
-    -- --band uplink --sensitivity highway --save-power
+    -- --band uplink --sensitivity highway
 
 # A receiver/software failure requires inspection while parked. No reopen loop.
 Restart=no

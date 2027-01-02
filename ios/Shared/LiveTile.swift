@@ -84,6 +84,8 @@ struct LiveTileState: Codable, Hashable {
     var standby: Bool? = nil
     /// Idle radios on the shown channel, when more than one.
     var radios: Int? = nil
+    /// The language to draw it in: the extension is another process and cannot always read the app's choice.
+    var lang: String? = nil
 
     static let placeholder = LiveTileState(phase: .listening, channel: nil, strength: nil, level: 0, tone: .none,
                                            frequent: false, heardAt: nil, lastAlert: nil,

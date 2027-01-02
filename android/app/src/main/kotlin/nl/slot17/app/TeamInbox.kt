@@ -13,7 +13,7 @@ import nl.slot17.core.TeamTicket
 /**
  * The Slot17 team's inbox at support.slot17.cloud, straight from this phone (1.12): no server needed. The phone asks
  * for a code, sends its own log and (only when asked) its drive data there, and hands the code with its upload token to
- * the car computer, which sends the package itself in pieces. Nothing can be read back from the inbox: the upload token
+ * the Pi, which sends the package itself in pieces. Nothing can be read back from the inbox: the upload token
  * only adds to that one package and says how far it is; the delete token takes it back.
  */
 class TeamInbox(private val base: String = BASE) {
@@ -75,7 +75,7 @@ class TeamInbox(private val base: String = BASE) {
             413 -> "it is over 10 GB"
             429 -> "too many packages today; try again tomorrow"
             507 -> "the Slot17 team's inbox is full; try again later"
-            else -> error?.message ?: "unknown"
+            else -> errorWords(error)
         }
     }
 }

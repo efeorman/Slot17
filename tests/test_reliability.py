@@ -1,4 +1,5 @@
 """Regressions for the September drive audit. Offline, with fake transports."""
+import os
 import hashlib
 import json
 from pathlib import Path
@@ -32,6 +33,7 @@ class DeliveryRegressions(unittest.TestCase):
     tearDown = notification_tests.NotificationTests.tearDown
     sender = notification_tests.NotificationTests.sender
 
+    @unittest.skipIf(os.environ.get("SLOT17_UPDATE_TEST"), "a second or more: in the full checks only")
     def test_retry_deadline_is_independent_of_display_and_wall_clock(self):
         calls = []
         def offline(f):
@@ -132,7 +134,7 @@ class ReportingRegressions(unittest.TestCase):
         ctx = watch.Ctx(stats=st, fs=fs, centre=382.5, dl=None, threshold_db=6,
                         trend=watch.TrendTracker(), t_start=1700000000,
                         events=[], verbose=False, confirm=True, save_snippets=False)
-        with patch.object(pipeline, 'channelise', return_value=ch), \
+        with patch.object(pipeline.slowmode, 'channelise', return_value=ch), \
              patch.object(pipeline, 'detect', return_value=[h]), \
              patch.object(pipeline, 'evaluate_candidates', return_value={}):
             pipeline.process_window(iq, None, len(iq), len(iq), ctx, t_abs_s=10)
@@ -187,7 +189,7 @@ class ReportingRegressions(unittest.TestCase):
                                 trend=watch.TrendTracker(),t_start=time.time(),events=[],
                                 verbose=True,save_snippets=True,recorder=writer,notifier=n)
                 floor = np.array([np.nan if cause == 'nan_floor' else 0 if cause == 'zero_floor' else 1.0])
-                with patch.object(pipeline,'channelise',return_value=ch), \
+                with patch.object(pipeline.slowmode, 'channelise',return_value=ch), \
                      patch.object(pipeline,'detect',return_value=[hit]), \
                      patch.object(pipeline,'evaluate_candidates',return_value={id(hit):(np.ones(20,np.complex64),{})}), \
                      patch.object(ch,'noise_floor',side_effect=RuntimeError('floor unavailable') if cause == 'floor_exception' else None,return_value=floor), \

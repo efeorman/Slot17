@@ -45,7 +45,7 @@ if [ -n "$addresses" ]; then
     echo "network: connected ($addresses)"
 else
     echo "network: not connected yet (no Wi-Fi in reach, or a wrong Wi-Fi password: see the lines above)."
-    echo "         The install needs no internet (except SDRplay's driver, for an RSP1A or RSP1B); the car"
+    echo "         The install needs no internet (except for some receivers' drivers: an RSP1A or RSP1B, an RTL-SDR Blog V4 or V4L); the car"
     echo "         computer joins the network by itself later."
 fi
 if systemctl -q is-active ssh.service 2>/dev/null || systemctl -q is-active ssh.socket 2>/dev/null; then
@@ -114,7 +114,7 @@ else
         args+=(--no-start)
     fi
 
-    echo "installing Slot17 (about 5 minutes; no internet needed, except for SDRplay's driver)"
+    echo "installing Slot17 (about 5 minutes; no internet needed, except for an SDRplay's or RTL-SDR Blog V4's driver)"
     # The installer runs as the normal user and uses sudo for a few steps: allow that for this run only.
     printf '%s ALL=(ALL) NOPASSWD: ALL\n' "$user" > "$SUDOERS"
     chmod 440 "$SUDOERS"

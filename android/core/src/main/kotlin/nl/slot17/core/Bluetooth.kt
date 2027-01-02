@@ -11,8 +11,8 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * The car computer's Bluetooth link, version 1: the frames `p0/bluetooth_frames.py` sends, decoded and
- * checked. `shared/parity/ble-frames.json` holds frames that this, the iPhone app and the car computer
+ * The Pi's Bluetooth link, version 1: the frames `p0/bluetooth_frames.py` sends, decoded and
+ * checked. `shared/parity/ble-frames.json` holds frames that this, the iPhone app and the Pi
  * must all read the same way. docs/design/BLUETOOTH.md describes the whole link.
  */
 object BluetoothFormat {
@@ -46,7 +46,7 @@ object BluetoothFormat {
      */
     enum class Action(val code: Int) { OFF(1), RENAME(2), OP(3) }
 
-    /** What comes in pieces (1.6.0): the car computer's whole state, or a file such as its log. */
+    /** What comes in pieces (1.6.0): the Pi's whole state, or a file such as its log. */
     enum class PieceKind(val code: Int) { STATE(5), FILE(6) }
 
     class FrameError(message: String) : Exception(message)
@@ -65,8 +65,8 @@ object BluetoothFormat {
     }
 
     /**
-     * An operation for the car computer (1.6.0): [json], exactly the bytes the server would get, in control frames.
-     * [boot] and [counter] are the newest frame's; every piece may name them, since the car computer carries an
+     * An operation for the Pi (1.6.0): [json], exactly the bytes the server would get, in control frames.
+     * [boot] and [counter] are the newest frame's; every piece may name them, since the Pi carries an
      * operation out once by its id. [message] is this phone's own random number for it.
      */
     fun opFrames(key: ByteArray, boot: Long, counter: Long, message: Int, json: ByteArray): List<ByteArray> {
@@ -82,7 +82,7 @@ object BluetoothFormat {
     }
 
     /**
-     * Raw DEFLATE (RFC 1951), as the car computer packs states and files; null when damaged or over [limit].
+     * Raw DEFLATE (RFC 1951), as the Pi packs states and files; null when damaged or over [limit].
      * Inflater(nowrap = true) wants one byte more than the data in this mode, so a zero is added.
      */
     fun inflate(data: ByteArray, limit: Int): ByteArray? {
@@ -107,7 +107,7 @@ object BluetoothFormat {
     }
 
     /**
-     * A control frame for the car computer: [boot] and [counter] are those of the newest frame from it, and each
+     * A control frame for the Pi: [boot] and [counter] are those of the newest frame from it, and each
      * counter works once, so a recording of the command cannot be played back later.
      */
     fun control(key: ByteArray, boot: Long, counter: Long, action: Action, name: String = ""): ByteArray {
@@ -211,7 +211,7 @@ object BluetoothFormat {
     private fun tenths(v: Short): Double? = if (v == I16_NONE) null else v / 10.0
 }
 
-/** The key of a match id: the first 8 bytes of its SHA-256, the same on the car computer and every route. */
+/** The key of a match id: the first 8 bytes of its SHA-256, the same on the Pi and every route. */
 object MatchKey {
     fun of(id: String): String = sha256(id.toByteArray(Charsets.UTF_8)).copyOf(8).hex()
 
@@ -278,11 +278,11 @@ class PieceAssembler(private val keep: Int = 2, private val limit: Int = Bluetoo
     fun reset() = parts.clear()
 }
 
-/** The car computer's whole state over Bluetooth (1.6.0): what the server gets, and the answers to operations. */
+/** The Pi's whole state over Bluetooth (1.6.0): what the server gets, and the answers to operations. */
 @Serializable
 data class BluetoothMessage(val state: PiState, val ops: List<OpStatus>? = null)
 
-/** A file the car computer sent over Bluetooth (1.6.0): for now its log. */
+/** A file the Pi sent over Bluetooth (1.6.0): for now its log. */
 @Serializable
 data class BluetoothFile(val op: String, val kind: String, val text: String)
 
@@ -343,7 +343,7 @@ class BluetoothFeed(key: ByteArray? = null) {
         data class Matches(val matches: List<MatchRow>) : Received()
         /** A detector state or channel rows; the screens can show them. */
         data object State : Received()
-        /** The car computer's answer to a control frame from this phone. */
+        /** The Pi's answer to a control frame from this phone. */
         data class Reply(val action: BluetoothFormat.Action?, val ok: Boolean, val text: String) : Received()
         data class Refused(val why: String) : Received()
         /** A whole state came in (1.6.0): [carState] and [answers] are new. */
@@ -376,19 +376,19 @@ class BluetoothFeed(key: ByteArray? = null) {
         private set
     private var lastBoot: Long? = null
     private var lastCounter = 0L
-    /** The car computer's whole state, as the server would have it, and when it came (1.6.0 car computers). */
+    /** The Pi's whole state, as the server would have it, and when it came (1.6.0 Pis). */
     var carState: PiState? = null
         private set
     var carStateAt = Double.NEGATIVE_INFINITY
         private set
-    /** The car computer's answers to operations, from its newest state. */
+    /** The Pi's answers to operations, from its newest state. */
     var answers: List<OpStatus> = emptyList()
         private set
     private val stateParts = PieceAssembler(2, BluetoothFormat.STATE_LIMIT)
     private val fileParts = PieceAssembler(1, BluetoothFormat.FILE_LIMIT)
 
     fun receive(bytes: ByteArray, now: Double): Received {
-        val k = key ?: return refuse("no key for this car computer yet")
+        val k = key ?: return refuse("no key for this Pi yet")
         val frame = try {
             BluetoothFormat.decode(bytes, k)
         } catch (e: BluetoothFormat.FrameError) {
@@ -425,7 +425,7 @@ class BluetoothFeed(key: ByteArray? = null) {
         if (!state) return Received.File(raw)
         val doc = runCatching { ProtocolJson.decodeFromString(BluetoothMessage.serializer(), raw.toString(Charsets.UTF_8)) }
             .getOrNull() ?: return refuse("a state that does not read")
-        // A state too long for the car computer's pipe leaves these out: keep the last ones it had.
+        // A state too long for the Pi's pipe leaves these out: keep the last ones it had.
         carState = doc.state.copy(drives = doc.state.drives ?: carState?.drives, doctor = doc.state.doctor ?: carState?.doctor)
         carStateAt = now
         answers = doc.ops ?: emptyList()
@@ -443,7 +443,7 @@ class BluetoothFeed(key: ByteArray? = null) {
 
     /**
      * The detector as Bluetooth last told it: from the whole state (it has the reasons, such as why it stopped),
-     * overlaid by any newer status frame, else from the status frames of a car computer before 1.6.0.
+     * overlaid by any newer status frame, else from the status frames of a Pi before 1.6.0.
      */
     fun currentDetector(now: Double): DetectorState? {
         fullState(now)?.let { s ->
@@ -459,14 +459,14 @@ class BluetoothFeed(key: ByteArray? = null) {
     /** The car is live over Bluetooth: a fresh state that says the detector runs, by LinkTracker's rule. */
     fun live(now: Double): Boolean = currentDetector(now)?.state.let { it == "running" || it == "degraded" }
 
-    /** Any checked frame lately, whatever the detector says: the car computer is there. */
+    /** Any checked frame lately, whatever the detector says: the Pi is there. */
     fun heard(now: Double): Boolean = now - lastFrameAt <= LinkTracker.CAR_STALE
 
     /** Seconds since Bluetooth last brought the car's own data: a whole state, the status or the channels. */
     fun dataAge(now: Double): Double = now - maxOf(carStateAt, statusAt, channelsAt)
 
     /**
-     * What the screens show when Bluetooth brings data. From a 1.6.0 car computer its whole state overlaid with
+     * What the screens show when Bluetooth brings data. From a 1.6.0 Pi its whole state overlaid with
      * any newer immediate status/channels frames (sent on every match, while the whole state goes every 2 s);
      * from an older one the last server state with Bluetooth's detector and channels on top.
      */
@@ -514,14 +514,14 @@ class BluetoothFeed(key: ByteArray? = null) {
         }
     }
 
-    /** A signed control frame for the car computer, or null before any frame came from it. */
+    /** A signed control frame for the Pi, or null before any frame came from it. */
     fun control(action: BluetoothFormat.Action, name: String = ""): ByteArray? {
         val k = key ?: return null
         val boot = lastBoot ?: return null
         return BluetoothFormat.control(k, boot, lastCounter, action, name)
     }
 
-    /** Control frames for an operation (1.6.0), or null before any frame came from the car computer. */
+    /** Control frames for an operation (1.6.0), or null before any frame came from the Pi. */
     fun opFrames(json: ByteArray, message: Int = Random.nextInt(0, 0x10000)): List<ByteArray>? {
         val k = key ?: return null
         val boot = lastBoot ?: return null
@@ -543,7 +543,7 @@ class BluetoothFeed(key: ByteArray? = null) {
     }
 }
 
-/** The name phones show for a car computer: the rule p0/bluetooth_config.py and the server use. */
+/** The name phones show for a Pi: the rule p0/bluetooth_config.py and the server use. */
 object BluetoothName {
     const val DEFAULT = "Slot17"
     const val MAX = 20
@@ -552,10 +552,10 @@ object BluetoothName {
     fun valid(name: String): Boolean = name.length in 1..MAX && name == name.trim() && pattern.matches(name)
 }
 
-/** The car computer's Bluetooth state in plain words. */
+/** The Pi's Bluetooth state in plain words. */
 object BluetoothWords {
     fun car(b: BluetoothState?): String = when {
-        b == null -> "The car computer has not reported its Bluetooth yet"
+        b == null -> "The Pi has not reported its Bluetooth yet"
         !b.on -> "Off"
         b.state == "connected" -> "A phone is connected"
         b.state == "advertising" -> "On, waiting for a phone"
@@ -575,7 +575,7 @@ internal fun sha256(data: ByteArray): ByteArray = MessageDigest.getInstance("SHA
  * The pairing code for Bluetooth without any server (27 November 2026): 16 random bytes in Crockford's base32 (no
  * I, L, O or U), one check character, in groups of four. Made on one side, typed on the other: never sent over the
  * air. The key is the SHA-256 of a fixed label and the 16 bytes. The same as p0/bluetooth_frames.py, and
- * shared/parity/ble-frames.json holds examples the car computer and both apps check.
+ * shared/parity/ble-frames.json holds examples the Pi and both apps check.
  */
 object PairingCode {
     private const val ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"

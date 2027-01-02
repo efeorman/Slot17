@@ -11,7 +11,7 @@ The app plays Slot17's sounds with the screen locked and while connected to CarP
    - **[Signulous](https://www.signulous.com):** $19.99 a year per iPhone, and works for a year. Register the iPhone on [signulous.com/register](https://www.signulous.com/register), ideally from Safari on the iPhone with **Link this device**, install their profile, then upload **Slot17.ipa** with their own-app signing. This is what we use, since app 1.5.1; the sighting widget's App Group then gets a name of Signulous's own, which the app finds by itself.
    - **[Sideloadly](https://sideloadly.io):** free with a normal Apple ID, from Windows (with the web versions of iTunes and iCloud that its page links to) or a Mac. It signs the app for 7 days and can sign it again by itself. We used it at first.
 3. On the iPhone, allow your profile under **Settings > General > VPN & Device Management**. You may also need **Developer Mode** under **Settings > Privacy & Security**.
-4. Open the app and paste your private link, the one that opens the web page. It's stored in the phone's Keychain and is never built into the app.
+4. Open the app, choose your language, tap **Use a private link** and paste the one that opens the web page. It's stored in the phone's Keychain and is never built into the app. Without a server, tap **Pair with Bluetooth** instead.
 
 Signing services depend on Apple's certificates, which Apple can revoke at any time.
 
@@ -21,26 +21,27 @@ Open the app once before driving, then lock the phone. iOS won't let an app star
 
 | Screen | What it does |
 |---|---|
-| Live | Status, the link from server to receiver, three signal bars, last alert and I SAW buttons |
-| Dashboard | Turn the phone sideways, or tap the rotate button if rotation lock is on |
-| Sightings | Everything you marked and whether the Pi saved it, plus adding one with a note |
-| Pi | The setup check, the connection, health, a support package, Save a recording, Collect the Pi's logs, Stop the detector and Power off |
-| Logs | Every alert with why it sounded or not and which recognition rule matched, diagnostics, and logs kept on the server |
-| Settings | Private link, sound, levels, warnings, fault messages, the Pi's Pushover switch, Bluetooth to the car computer and demo mode |
+| Live | Status, the strongest signal and the ones after it, the last sound, Mute 30 s, and the buttons for what you saw. A tap on the status line opens the links from phone to receiver |
+| Dashboard | Turn the phone sideways on Live, or tap the rotate button if rotation lock is on |
+| History | **Sounds**: every alert with why it sounded or not and which recognition rule matched. **What I saw**: everything you marked and whether the Pi saved it, plus adding one with a note |
+| Pi | What needs attention, all checks, Connection (Bluetooth, private link, network details), Health, Recording (the switch, and Save a recording now), Logs, Get help (a support package), Stop the detector and Power off the Pi |
+| Settings | Sounds, Signal levels, Notifications and faults, Screen and battery, Lock Screen and car, Location, Language, Connection to the Pi, Demo, About and updates |
 
-**Fault messages (1.6.0).** Settings, Fault messages: the app can show the faults Pushover sends (detector degraded, receiver hears nothing, detector stopped, and once when all is well again) as its own notifications, and can switch the Pi's Pushover messages off and on. The app's notifications work only while the app runs, as it does with sound armed; Pushover has no such limit. Switching Pushover needs Pi software 1.2.9.
+**New design and languages (1.15.0).** The app starts dark; light is under Settings, Screen and battery. It follows the phone's language. It comes in 31 languages; a new install asks once, and Settings, Language changes it. Its words come from `shared/i18n`, the same tables as the Android app's ([BUILD.md](../docs/BUILD.md#the-apps-languages)).
+
+**Fault messages (1.6.0).** Settings, Notifications and faults: the app can show the faults Pushover sends (detector degraded, receiver hears nothing, detector stopped, and once when all is well again) as its own notifications, and can switch the Pi's Pushover messages off and on. The app's notifications work only while the app runs, as it does with sound armed; Pushover has no such limit. Switching Pushover needs Pi software 1.2.9.
 
 **Without opening the app (1.6.0, iOS 18).** Besides the Home Screen and CarPlay widget, Slot17 offers two controls, *Slot17: saw police* and *Slot17: saw nothing*, for Control Center, the Lock Screen's buttons or the Action button, and Lock Screen widgets with the same taps.
 
-**Bluetooth to the car computer (1.7.0, iOS 18).** Settings, Bluetooth to the car computer: Set up gets the Pi's key through the server and shows iOS's accessory picker (AccessorySetupKit), so there is no Bluetooth permission prompt. Alerts then also come straight from the Pi, and a match that comes both ways plays once. See [BLUETOOTH.md](../docs/design/BLUETOOTH.md).
+**Bluetooth to the Pi (1.7.0, iOS 18).** Pi, Connection, Bluetooth, Pair with Bluetooth: **Get the first key through your server**, or a pairing code, gives the phone the Pi's key, and the app shows iOS's accessory picker (AccessorySetupKit), so there is no Bluetooth permission prompt. Alerts then also come straight from the Pi, and a match that comes both ways plays once. See [BLUETOOTH.md](../docs/design/BLUETOOTH.md).
 
-**Everything over Bluetooth (1.9.0, Pi 1.6.0).** The whole state comes over Bluetooth too: the Pi screen, its health and its setup check. Sightings, stop, power off, the Pushover switch, the setup check, the Pi log and the request for a support package go over it first, and through the server when there is no answer within 8 s. The lights and the link warning follow Bluetooth when the server has nothing fresh, so the app works where neither the phone nor the Pi has internet. Set up again needs no server once the phone has the key.
+**Everything over Bluetooth (1.9.0, Pi 1.6.0; the recording switch: Pi 1.14.0).** The whole state comes over Bluetooth too: the Pi tab, its health and its checks. Sightings, stop, power off, the Pushover and recording switches, the setup check, the Pi log and the request for a support package go over it first, and through the server when there is no answer within 8 s. The lights and the link warning follow Bluetooth when the server has nothing fresh, so the app works where neither the phone nor the Pi has internet. Pairing again needs no server once the phone has the key.
 
 ## Limits
 
 - **Reaching the Pi:** after Stop from the app, the publisher ends with the detector, so Power off is no longer available from the app. A detector that stops by itself (Pi 1.6.0) leaves the publisher running, so the app can still read the Pi, get its log or power it off.
 - **Power off:** coming back needs the power to go off and on. There's no start or reboot button, because cycling this Airspy can wedge it.
-- **Recordings:** a sighting saves a recording only if it reaches the detector within about 5 seconds, and at most one per 10 seconds. Recordings stay on the Pi.
+- **Recordings:** only with recording on (**Pi > Recording**), a sighting saves one if it reaches the detector within about 5 seconds, and at most one per 10 seconds. Those recordings stay on the Pi: **Full recordings** in a support package adds only the recordings of busy moments.
 - **Security:** a hosted server uses HTTPS. A server of your own uses plain HTTP, so there the private link and everything sent with it, including Stop and Power off, isn't encrypted.
 - **App Store:** the near-silent audio loop that keeps the app running breaks App Store rules, so this is for personal install only.
 
@@ -48,7 +49,7 @@ Open the app once before driving, then lock the phone. iOS won't let an app star
 
 You need no Mac of your own. Builds start only by hand, so they don't use cloud minutes unexpectedly.
 
-The release's **Slot17.ipa** comes from the `full` workflow below, so it has passed every test listed here.
+The release's **Slot17.ipa** comes from the `full` workflow below, so it has passed the tests listed here (on a cloud Mac without an audio system: see below).
 
 | Where | How | Workflows |
 |---|---|---|

@@ -71,6 +71,7 @@ class ParityTest {
         assertEquals("coherent", st.matches[0].rule)
         assertEquals("the 4G stick (usb0)", st.link?.viaText)
         assertEquals(true, st.notify?.pushover)
+        assertEquals(false, st.recording?.on)
         assertEquals("1.6.1", m.release?.app)
         assertEquals("done", m.ops?.single()?.state)
     }

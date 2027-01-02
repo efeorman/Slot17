@@ -9,9 +9,9 @@ enum Aircraft {
     static let channels = 190...199
     static func isAir(_ channel: Int?) -> Bool { channel.map { channels.contains($0) } ?? false }
     /// The tag on a meter or an alert.
-    static let word = "Aircraft"
+    static var word: String { tr("Aircraft channel") }
     /// What VoiceOver says.
-    static let spoken = "aircraft channel, likely a police or ambulance helicopter"
+    static var spoken: String { tr("Aircraft channel") }
     /// The app's accent blue, never a strength colour.
     static let colour = Color(red: 0.306, green: 0.639, blue: 1.0)
 }

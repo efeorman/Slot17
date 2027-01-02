@@ -1,5 +1,7 @@
 package nl.slot17.core
 
+import java.text.Normalizer
+
 /**
  * Urgent beeps as messages on an Android Auto screen, which Android Auto reads out. Android only:
  * on an iPhone the Live Activity shows on CarPlay instead.
@@ -19,22 +21,42 @@ object CarMessages {
 
     fun due(nowS: Double, lastS: Double?): Boolean = lastS == null || nowS - lastS >= MIN_GAP_S
 
-    // English, Dutch and German, the languages of the countries Slot17 should work in first.
+    // Understood in every language of the app: English, Dutch and German, and the one word that the Greek buttons shorten.
     private val WORDS: List<Pair<Sighting.Label, List<String>>> = listOf(
         Sighting.Label.NOTHING to listOf("nothing", "none", "niks", "niets", "nichts"),
         Sighting.Label.POLICE to listOf("police", "politie", "polizei"),
         Sighting.Label.AMBULANCE to listOf("ambulance", "ambu", "krankenwagen", "rettungswagen"),
-        Sighting.Label.FIRE to listOf("fire", "brandweer", "feuerwehr"),
+        Sighting.Label.FIRE to listOf("fire", "brandweer", "feuerwehr", "πυροσβεστική"),
         Sighting.Label.UNKNOWN to listOf("other", "anders", "andere", "something"),
+    )
+
+    /** The words on the buttons in the app's language: the ones the app tells people to say. */
+    private fun own(): List<Pair<Sighting.Label, List<String>>> = listOf(
+        Sighting.Label.NOTHING to listOf(tr("Nothing"), tr("Saw nothing")),
+        Sighting.Label.POLICE to listOf(tr("Police")),
+        Sighting.Label.AMBULANCE to listOf(tr("Ambulance")),
+        Sighting.Label.FIRE to listOf(tr("Fire")),
+        Sighting.Label.UNKNOWN to listOf(tr("Other")),
     )
 
     /** What a spoken reply means: "police", "I saw an ambulance", "niks"... or null if it's none of them. */
     fun label(reply: String): Sighting.Label? {
-        val words = reply.lowercase().split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }.toSet()
-        return WORDS.firstOrNull { (_, keys) -> keys.any { it in words } }?.first
+        val said = plain(reply)
+        return (own() + WORDS).firstOrNull { (_, keys) -> keys.any { key -> plain(key).let { it.isNotBlank() && it in said } } }?.first
     }
+
+    /**
+     * Only its words, each with a space on both sides, so a word is found whole. Without capitals and accents, which
+     * speech and typing often leave out. Chinese has no spaces: there every character counts as a word.
+     */
+    private fun plain(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFD).lowercase().replace(ACCENTS, "")
+        .replace(HAN, " $0 ").split(NOT_A_LETTER).filter { it.isNotEmpty() }.joinToString(" ", " ", " ")
+
+    private val ACCENTS = Regex("\\p{M}+")
+    private val HAN = Regex("\\p{IsHan}")
+    private val NOT_A_LETTER = Regex("[^\\p{L}]+")
 
     /** What the app answers in the conversation after a reply. */
     fun answer(label: Sighting.Label?): String =
-        if (label != null) "Marked: ${label.title}" else "Not understood. Say police, ambulance, fire or nothing."
+        if (label != null) "Marked: ${label.title}" else k("Not understood. Say police, ambulance, fire or nothing.")
 }

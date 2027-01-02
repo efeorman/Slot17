@@ -8,12 +8,13 @@ separate bounded recorder. Human marks can preserve six seconds of wideband IQ.
 The service reports ready only after completed analysis. No RF-derived vehicle
 identity, movement or distance is claimed. See README.md.
 
-    python watch.py --band uplink --minutes 20 --save-power
+    python watch.py --band uplink --minutes 20
     python watch.py --selftest     # offline, no receiver opened
 """
 import argparse
 from collections import deque
 import datetime as dt
+import mmap
 import os
 import signal
 import sys
@@ -25,6 +26,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import paths
 import diagnostics
+import iqwindow
 import notify
 import failure
 import receiver as receivers
@@ -62,7 +64,7 @@ WINDOW_S = 0.25
 WINDOW_OVERLAP_S = 0.064
 OWN_MARGIN_S = 0.0015   # a burst starting this close to a window's start belongs to the window before
 SNIPPET_S = 6.0         # raw IQ kept around a hit for later re-examination
-RING_CAP_S = 15.0       # ring capacity; SPSC, bounded (~360 MB at 6 MSPS)
+RING_CAP_S = 10.0       # ring capacity; SPSC, bounded (~240 MB at 6 MSPS; 15 s until 1.14.0). A sighting needs 8 s
 BYTES_PER_SAMPLE = 4    # int16 I + int16 Q
 
 # Exit code the supervisor reads as "the stream wedged" (as opposed to a clean
@@ -114,7 +116,7 @@ SNIPPET_FREE_CHECK_EVERY = 10
 # Starting the Pi at home with no antenna attached is a normal test and will
 # raise it - that is correct behaviour, not a false alarm, and notify.py no
 # longer repeats an unchanged state fault, so it costs one message per session.
-# 0 disables the fault entirely.
+# 0 disables the fault entirely. After a recognised signal it waits longer: pipeline.HEARD_S.
 QUIET_INPUT_SECONDS = 60.0
 QUIET_INPUT_WINDOWS = int(round(QUIET_INPUT_SECONDS / WINDOW_S))
 
@@ -164,19 +166,35 @@ class TrendTracker:
         return "steady"
 
 
+def ring_memory(count):
+    """`count` int16 zeros for the ring, and the mapping behind them where parts can be given back (Linux), or None."""
+    if sys.platform == "linux" and hasattr(mmap, "MADV_DONTNEED"):
+        try:
+            memory = mmap.mmap(-1, count * 2, flags=mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS)
+            return np.frombuffer(memory, np.int16), memory
+        except (AttributeError, OSError, ValueError):
+            pass
+    return np.zeros(count, np.int16), None
+
+
 class Ring:
-    """Lock-free single-producer/single-consumer ring of interleaved int16 IQ.
+    """Single-producer/single-consumer ring of interleaved int16 IQ.
 
     The producer (capture callback) copies each block in and advances `write`;
     the consumer (analysis) reads windows strictly behind `write`. Only the
-    `write` index is guarded, and only while it is updated - never across a data
-    copy - so the producer can never be blocked by the consumer's work. Sizing
+    indexes are guarded, and only while they are updated - never across a data
+    copy - so the producer isn't blocked by the consumer's work (`release` holds
+    the lock for one short system call, half a millisecond at most on a Pi 5). Sizing
     the ring far larger than one window keeps the consumer's read region well
     away from where the producer is writing, so the data copy needs no lock.
+
+    With recording off nothing reads a sample again once the analysis has had it, so `release` gives that memory
+    back to the system (1.14.0): about 20 of the 240 MB stay in use, and the rest only while the analysis is behind.
     """
     def __init__(self, cap_samples):
         self.cap = int(cap_samples)
-        self.buf = np.zeros(self.cap * 2, np.int16)
+        self.buf, self._memory = ring_memory(self.cap * 2)
+        self.kept_from = 0          # samples before this one were given back
         self._write = 0
         self._reserved_write = 0
         self._lock = threading.Lock()
@@ -186,7 +204,8 @@ class Ring:
         if nsamp <= 0:
             return
         total = nsamp
-        self._reserved_write = self._write + total
+        with self._lock:            # before the copy: `release` and `extract` leave alone what is being written
+            self._reserved_write = self._write + total
         if nsamp > self.cap:
             blk_int16 = blk_int16[-self.cap * 2:]
             nsamp = self.cap
@@ -205,9 +224,46 @@ class Ring:
         with self._lock:
             return self._write
 
+    @property
+    def reserved(self):
+        """Where the samples now being written end: the receiver had all of them before this moment."""
+        with self._lock:
+            return max(self._write, self._reserved_write)
+
+    def release(self, upto):
+        """The analysis thread, after a window, with recording off: no one needs the samples before `upto` again.
+
+        At most a tenth of the ring at a time, so turning recording off holds the receiver's thread up only briefly. Never
+        within half a ring of where the receiver writes next: what is that old is overwritten soon anyway."""
+        if self._memory is None:
+            return
+        start = max(self.kept_from, self._reserved_write - self.cap + self.cap // 2)
+        stop = min(upto, start + self.cap // 10)
+        if stop <= start:
+            return
+        self.kept_from = stop       # before the memory goes, so a copy being made elsewhere is refused (extract)
+        page = mmap.PAGESIZE
+        turn = (start // self.cap + 1) * self.cap               # where the ring starts again at its beginning
+        for p, q in ((start, min(stop, turn)), (turn, stop)):
+            a = -(-(p % self.cap) * BYTES_PER_SAMPLE // page) * page
+            b = (p % self.cap + q - p) * BYTES_PER_SAMPLE // page * page
+            if q <= p or b <= a:
+                continue
+            with self._lock:
+                # Checked again with the receiver held off: this thread may have waited for seconds since the check
+                # above, and the receiver may be writing here by now.
+                if self._reserved_write > p + self.cap:
+                    continue
+                try:
+                    self._memory.madvise(mmap.MADV_DONTNEED, a, b - a)
+                except (OSError, ValueError):
+                    self._memory = None     # not on this system: the ring keeps its memory, as it always did
+                    return
+
     def extract(self, read, nsamp):
         """Copy `nsamp` interleaved samples starting at absolute index `read`."""
-        if nsamp < 0 or nsamp > self.cap or read < max(0, self._reserved_write - self.cap) or read + nsamp > self.write:
+        if (nsamp < 0 or nsamp > self.cap or read < max(self.kept_from, self._reserved_write - self.cap)
+                or read + nsamp > self.write):
             raise BufferError("requested IQ is unavailable or overwritten")
         start = read % self.cap
         if start + nsamp <= self.cap:
@@ -217,7 +273,7 @@ class Ring:
             out = np.empty(nsamp * 2, np.int16)
             out[:first * 2] = self.buf[start * 2:]
             out[first * 2:] = self.buf[:(nsamp - first) * 2]
-        if read < self._reserved_write - self.cap:
+        if read < max(self.kept_from, self._reserved_write - self.cap):
             raise BufferError("IQ overwritten during snapshot")
         return out
 
@@ -281,6 +337,7 @@ class Stats:
         # one of them healthy. See QUIET_INPUT_WINDOWS.
         self.quiet_windows = 0
         self.quiet_windows_max = 0
+        self.heard_s = None             # sample time of the last window with a match or a pulse (pipeline.count_quiet)
         # When each counted fault's total last changed (current_faults), and the last losses with the computer's
         # condition at that moment (note_loss): a user's drops after six hours could not be explained afterwards.
         self.fault_changed = {}
@@ -754,10 +811,6 @@ def start_slow_mode(ctx, rx, why):
         print("  Raspberry Pi 4 mode: the two RTL-SDRs aren't joined; each is analysed at its own rate", flush=True)
     elif hasattr(rx, "join_blocks"):
         rx.join_blocks = slowmode.JOIN_BLOCKS
-    if getattr(ctx, "save_power", False):
-        # 1.9.7: a research record nothing reads, about 1 GB an hour to the card (slowmode.py).
-        ctx.save_power = False
-        print("  Raspberry Pi 4 mode: --save-power is left out; detection doesn't use it", flush=True)
 
 
 def slow_record(ctx, stats):
@@ -940,7 +993,7 @@ def window_maker(ctx):
     if pair is not None:
         import rtl_split
         return lambda seg16: rtl_split.Window(seg16, pair)
-    return slowmode.iq_from_int16 if getattr(ctx, "slow", None) else _iq_from_int16
+    return iqwindow.Int16Window
 
 
 def _analysis_worker(ring, ctx):
@@ -995,6 +1048,8 @@ def _analysis_worker(ring, ctx):
         ctx.window_start_utc = ((ctx.stats.capture_start_utc or ctx.t_start)
                                 + ctx.stats.clock_offset + t_abs)
         read += want
+        if not getattr(getattr(ctx, "recorder", None), "recording", True):
+            ring.release(read - lead)
         # The Pi 4 mode passes stretches over on purpose, many an hour: only a real loss is recorded there.
         lost = faulty_drops(ctx.stats) if slow else int(ctx.stats.dropped)
         if lost > ctx.stats.loss_noted:
@@ -1031,7 +1086,9 @@ def _analysis_worker(ring, ctx):
         if ctx.verbose and st.windows and st.windows != last_report \
                 and st.windows % 20 == 0:
             last_report = st.windows
-            host = diagnostics.host_health()
+            # The sampler's last reading (every 15 s); until 1.13.4 this thread asked for its own every 5 s.
+            sampler = getattr(ctx, "host_sampler", None)
+            host = (sampler.latest if sampler else None) or {}
             extra = ""
             if host.get("cpu_temp_c") is not None:
                 extra += f", {host['cpu_temp_c']:.0f}C"
@@ -1111,12 +1168,14 @@ def main():
                          "asks for 30 at power-up); reading the USB list opens nothing")
     ap.add_argument("--sensitivity", choices=sorted(SENSITIVITY), default="highway")
     ap.add_argument("--threshold-db", type=float)
-    ap.add_argument("--save-power", action="store_true")
+    # Until 1.13.4 a map of every window's channel power, over 1 GB an hour, which nothing read. Services installed
+    # before keep passing it, and signed updates never replace those.
+    ap.add_argument("--save-power", action="store_true", help="does nothing any more; still accepted")
     ap.add_argument("--no-snippets", action="store_true")
     ap.add_argument("--log-candidates", action="store_true",
-                    help="also print every unconfirmed candidate to the log (they are all in events.jsonl); "
+                    help="also print every unconfirmed candidate to the log (with recording on they are all in events.jsonl); "
                          "matches are always printed")
-    ap.add_argument("--no-confirm", action="store_true", help="candidate logging only; no RF alerts")
+    ap.add_argument("--no-confirm", action="store_true", help="candidate logging only, so turn recording on; no RF alerts")
     ap.add_argument("--check-threads", type=int, default=0, metavar="N",
                     help="threads that check candidates at once; 0 (default) chooses from the number of cores, "
                          "leaving one free. Also settable as SLOT17_CHECK_THREADS")
@@ -1183,17 +1242,17 @@ def main():
     slow_why = slowmode.wanted()
     pair = sticks_apart(slow_why, kind, rx, centre)
     ring_fs = rx.rate if pair is not None else fs
-    recorder = recording.Recorder(outdir).start()
+    recorder = recording.Recorder(outdir, switch=recording.wanted).start()
     stats = Stats()
     stats.fs = ring_fs
     ring = Ring(RING_CAP_S * ring_fs)
     ctx = Ctx(fs=ring_fs, centre=centre, dl=load_downlink_channels(), threshold_db=threshold,
               want_samples=int(WINDOW_S * ring_fs), hop_s=WINDOW_S, overlap_s=WINDOW_OVERLAP_S, outdir=outdir,
-              save_snippets=not args.no_snippets, save_power=args.save_power,
+              save_snippets=not args.no_snippets,
               log_candidates=args.log_candidates,
               recorder=recorder, trend=TrendTracker(), history=BurstHistory(),
               gain=rx.gain, stats=stats,
-              events=deque(maxlen=256), verbose=True, confirm=not args.no_confirm,
+              events=deque(maxlen=0), verbose=True, confirm=not args.no_confirm,
               t_start=time.time(), t_start_mono=time.monotonic(), notifier=None,
               confirm_workers=args.check_threads)
     ctx.pair, ctx.receiver_kind = pair, kind
@@ -1214,7 +1273,6 @@ def main():
                "classification": "TETRA physical layer; vehicle identity and distance unknown",
                **({"slow_computer": {"why": slow_why, "join_blocks": getattr(rx, "join_blocks", None),
                                      "grid_frames": pair.chunk if pair is not None else slowmode.GRID_FRAMES,
-                                     "save_power": False,
                                      **({"sticks_apart": ctx.ring_format} if pair is not None else {})}}
                   if ctx.slow else {})}
     recording.atomic_json(os.path.join(outdir, 'session.json'), session)
@@ -1235,6 +1293,7 @@ def main():
     else:
         print(f"Watching {centre:g} MHz at {args.rate:g} MSPS, threshold {threshold:g} dB")
     print(f"Session: {outdir}")
+    print(f"Recording: {'on' if recorder.recording else 'off'} (python3 p0/recording.py on | off)")
     print(f"Receiver: {receivers.name(kind)}")
     print("RF alerts require TETRA training recognition; vehicle type and distance are unknown.", flush=True)
     if not args.no_notify and notify.configured():

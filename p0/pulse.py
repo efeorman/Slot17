@@ -20,6 +20,7 @@ and the check looks through 2 ms pieces 500 Hz wide. Levels are still stated as 
 channel's quiet level, so they compare with a match's. On that scale a pulse is found nearly always from 5 dB, about
 one in three at 3 dB, and near that edge its level reads 2 to 3 dB high (only pulses that noise lifted get through).
 """
+import functools
 import time
 
 import numpy as np
@@ -143,6 +144,7 @@ def measure(bb, fs):
     return n / fs * 1e3, float(np.fft.fftfreq(size, 1 / fs)[k]), share
 
 
+@functools.lru_cache(maxsize=64, typed=True)
 def bin_share(offset):
     """A tone's power over all fine bins against what the one it is in holds, `offset` bins from that bin's centre
     (the channel filter's Hann window): 1.5 at the centre, 2.0 half way to the next."""
@@ -175,15 +177,11 @@ def tone_candidates(ch, own=None, gate_db=GATE_DB, residual_hz=0.0):
 
 def _tones(ch, tone, place, count, own, gate_db, share):
     rows, cols = tone.shape
-    # Bins the tone does not reach (a Hann window's main lobe is two bins either way): the rest of the channel.
-    rest = np.mean([ch.fine_bin(k) for k in range(count) if abs(k - place) > 2.0], axis=0)
     looks = max(1, int(round(ch.frame_s * ch.fine_hz)))      # transforms averaged into one column
     middle = (3 * looks - 0.8) / (3 * looks + 0.2)           # a quiet column's median over its mean
     # Every third column is enough for the quiet level (160 of them a window), and a third of the work.
     quiet = floors(None, np.median(tone[:, ::3], axis=1) / middle)
-    rest_quiet = floors(None, np.median(rest[:, ::3], axis=1) / middle)
     level = (tone[:, :-2] + tone[:, 1:-1] + tone[:, 2:]) / (3 * quiet[:, None])
-    beside = (rest[:, :-2] + rest[:, 1:-1] + rest[:, 2:]) / (3 * rest_quiet[:, None])
     at_r, at_k = np.nonzero(level[:, 3:-3] >= 10 ** (gate_db / 10))
     at_k = at_k + 3
     top = level[at_r, at_k]
@@ -192,11 +190,18 @@ def _tones(ch, tone, place, count, own, gate_db, share):
     # nothing three columns (1.9 ms) before or after. A burst, a carrier or a broadband click fails one of these.
     lone = ((top >= level[at_r, at_k - 1]) & (top > level[at_r, at_k + 1])
             & (top >= level[np.maximum(at_r - 1, 0), at_k]) & (top >= level[np.minimum(at_r + 1, rows - 1), at_k])
-            & (beside[at_r, at_k] <= allowed)
             & (level[at_r, at_k - 3] <= allowed) & (level[at_r, at_k + 3] <= allowed))
     if own is not None:
         centres = (at_k + 1.5) * ch.frame_s
         lone &= (own[0] <= centres) & (centres < own[1])
+    if not lone.any():
+        return []
+    # Bins the tone does not reach (a Hann window's main lobe is two bins either way): the rest of the channel, quiet
+    # at that moment. Looked at last (1.14.0), because most windows have nothing left by now: the same pulses.
+    rest = np.mean([ch.fine_bin(k) for k in range(count) if abs(k - place) > 2.0], axis=0)
+    rest_quiet = floors(None, np.median(rest[:, ::3], axis=1) / middle)
+    beside = (rest[:, :-2] + rest[:, 1:-1] + rest[:, 2:]) / (3 * rest_quiet[:, None])
+    lone &= beside[at_r, at_k] <= allowed
     if not lone.any():
         return []
     pick = np.flatnonzero(lone)

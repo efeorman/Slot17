@@ -36,6 +36,7 @@ from scipy.signal import resample_poly, upfirdn, welch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from channelize import CHANNEL_HZ, BASE_UL_HZ, BASE_DL_HZ
+from phy import resample
 from tetra_gen import FRAME_S, burst_edges
 
 CHANNEL_FS = 75_000.0            # baseband rate after tuning (Nyquist 37.5 kHz)
@@ -108,7 +109,7 @@ def tune(iq, fs, centre_hz, target_hz, out_fs=CHANNEL_FS):
     if down % STAGE1_DOWN or fs / STAGE1_DOWN < 10 * out_fs:
         return tune_direct(iq, fs, centre_hz, target_hz, out_fs)
     y = _first_stage(iq, fs, centre_hz, target_hz, STAGE1_DOWN)
-    y = resample_poly(y, 1, down // STAGE1_DOWN)
+    y = resample(y, 1, down // STAGE1_DOWN)
     return y.astype(np.complex64), fs / down
 
 
@@ -128,10 +129,28 @@ def _first_stage(iq, fs, centre_hz, target_hz, down1):
     # Advance by `half` so the filter is centred on each kept sample (no added delay).
     shifted = np.concatenate([x[half:], np.zeros(half, np.complex64)])
     y = upfirdn(taps, shifted, 1, down1)[: (n + down1 - 1) // down1]
-    m = np.arange(len(y), dtype=np.float64)
-    # The rest of the shift at the lower rate; the phase is reduced mod 1 before float32 (see below).
-    y *= np.exp(-2j * np.pi * np.mod(df * down1 * m, 1.0)).astype(np.complex64)
+    # The rest of the shift at the lower rate.
+    y *= _oscillator(df * down1, len(y))
     return y
+
+
+_OSCILLATORS = {}                # cycles per sample: the longest oscillator made for it
+OSCILLATORS_MAX = 48             # channels kept, 0.16 MB each for the usual stretch around a burst
+
+
+def _oscillator(cycles, n):
+    """n samples of exp(-j 2 pi cycles m). Kept per channel (1.14.0): a busy channel is looked at again in the next
+    window, and a shorter one is the start of a longer one, sample for sample. Checking threads share this; the worst
+    a race can do is make one twice."""
+    have = _OSCILLATORS.get(cycles)
+    if have is None or len(have) < n:
+        # The phase is reduced mod 1 before float32 (see tune_direct).
+        have = np.exp(-2j * np.pi * np.mod(cycles * np.arange(n, dtype=np.float64), 1.0)).astype(np.complex64)
+        if len(_OSCILLATORS) >= OSCILLATORS_MAX:
+            _OSCILLATORS.clear()
+        if n <= 1 << 17:
+            _OSCILLATORS[cycles] = have
+    return have[:n]
 
 
 STICK_STAGE1_DOWN = 4            # tune_rational's first stage: 2.56 MS/s to 640 kHz, 2.88 MS/s to 720 kHz
@@ -226,7 +245,7 @@ def find_bursts(bb, fs, min_ms=MIN_BURST_MS):
 MIN_ACTIVE_SAMPLES = 128         # short control bursts must not fall back to silence
 
 
-def active_region(bb, fs):
+def active_region(bb, fs, found=None):
     """Concatenate the burst samples, so the spectrum reflects the signal, not the
     silence around it. Falls back to the whole slice if no clean bursts.
 
@@ -237,7 +256,7 @@ def active_region(bb, fs):
     is precisely the signal this device exists to catch, so the floor is now 512
     samples and `spectral_features` shortens its Welch segment to match.
     """
-    starts, stops = find_bursts(bb, fs)
+    starts, stops = find_bursts(bb, fs) if found is None else found
     if len(starts) == 0:
         return bb
     act = np.concatenate([bb[a:b] for a, b in zip(starts, stops)])
@@ -282,9 +301,9 @@ def spectral_features(bb, fs):
             "f": f, "p": p, "floor": floor}
 
 
-def burst_structure(bb, fs):
+def burst_structure(bb, fs, found=None):
     """Bursts and how their spacing lines up with the TETRA frame/slot grid."""
-    starts, stops = find_bursts(bb, fs)
+    starts, stops = find_bursts(bb, fs) if found is None else found
     if len(starts) == 0:
         return {"n": 0, "durations_ms": [], "gaps_ms": [], "grid": None,
                 "slot_len": False}
@@ -330,10 +349,16 @@ def symbol_rate_line(bb, fs):
     return float(f[i]), prom
 
 
-def analyse(bb, fs):
+def analyse(bb, fs, features=True):
+    """The decision (phy.analyse) and the older spectral measurements beside it. Those decide nothing and are only kept
+    in a candidate's record: without `features` they are left out, the decision stays the same (1.14.0)."""
     import phy
-    bs = burst_structure(bb, fs)
-    act = active_region(bb, fs)
+    found = find_bursts(bb, fs)              # the three below each looked for them again until 1.14.0
+    if not features:
+        physical = phy.analyse(bb, fs, *found)
+        return {"accepted": bool(physical["accepted"]), "phy": physical}
+    bs = burst_structure(bb, fs, found)
+    act = active_region(bb, fs, found)
     sf = spectral_features(act, fs)
     sr_hz, sr_prom = symbol_rate_line(act, fs)
     occ_bw = sf["occ_bw_hz"]
@@ -363,8 +388,7 @@ def analyse(bb, fs):
     if occ_bw > 35_000:
         sig_grid = sig_grid and False
     sig_symrate = sr_hz is not None and 15_000 <= sr_hz <= 21_000 and sr_prom > 3.0
-    starts, stops = find_bursts(bb, fs)
-    physical = phy.analyse(bb, fs, starts, stops)
+    physical = phy.analyse(bb, fs, *found)
     return {
         "accepted": bool(physical["accepted"]),
         "phy": physical,

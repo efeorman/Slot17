@@ -1,0 +1,2 @@
+"NSBluetoothAlwaysUsageDescription" = "Slot17 notar Bluetooth til að fá merkjamælingar beint frá Pi í bílnum, líka án nets.";
+"NSLocationWhenInUseUsageDescription" = "Slot17 vistar hvar þú varst við viðvörun eða skráningu svo þú getir skoðað ferð eftir á. Það breytir aldrei hvenær hljóð heyrist.";

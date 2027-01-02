@@ -1,0 +1,2 @@
+"NSBluetoothAlwaysUsageDescription" = "Slot17 משתמש ב-Bluetooth כדי לקבל קריאות אות ישירות מה-Pi ברכב שלך, גם בלי אינטרנט.";
+"NSLocationWhenInUseUsageDescription" = "Slot17 שומר את המיקום שלך בזמן התרעה או רישום כדי שתוכל לעיין אחר כך בפרטי הנסיעה. המיקום לא משפיע אף פעם על מועד השמעת הצליל.";

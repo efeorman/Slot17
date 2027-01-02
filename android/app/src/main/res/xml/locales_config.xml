@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The languages of shared/i18n/languages.json, for Android 13's per-app language. -->
+<locale-config xmlns:android="http://schemas.android.com/apk/res/android">
+    <locale android:name="en" />
+    <locale android:name="nl" />
+    <locale android:name="de" />
+    <locale android:name="fr" />
+    <locale android:name="it" />
+    <locale android:name="es" />
+    <locale android:name="ca" />
+    <locale android:name="pt-PT" />
+    <locale android:name="da" />
+    <locale android:name="sv" />
+    <locale android:name="nb" />
+    <locale android:name="fi" />
+    <locale android:name="is" />
+    <locale android:name="et" />
+    <locale android:name="lv" />
+    <locale android:name="lt" />
+    <locale android:name="pl" />
+    <locale android:name="cs" />
+    <locale android:name="hu" />
+    <locale android:name="ro" />
+    <locale android:name="bg" />
+    <locale android:name="el" />
+    <locale android:name="hr" />
+    <locale android:name="sl" />
+    <locale android:name="sr-Latn" />
+    <locale android:name="mk" />
+    <locale android:name="ru" />
+    <locale android:name="ar" />
+    <locale android:name="he" />
+    <locale android:name="zh-Hant" />
+    <locale android:name="id" />
+</locale-config>

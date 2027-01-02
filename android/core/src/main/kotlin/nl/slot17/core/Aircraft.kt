@@ -4,7 +4,7 @@ package nl.slot17.core
  * The aircraft channels (1.8.0). ECC/DEC/(06)05 sets 384.800-385.000 MHz aside for emergency services' aircraft, and
  * 384.750-384.800 MHz as extension: channels 190-199 on Slot17's grid (380.0125 MHz + 25 kHz x channel). Above about
  * 150 m an aircraft's radio uses only these (ETSI TR 102 300-6), so a match there is an aircraft, almost always a police
- * or ambulance helicopter; a low or landing one uses the ground channels like a car. The same rule as the car computer
+ * or ambulance helicopter; a low or landing one uses the ground channels like a car. The same rule as the Pi
  * (p0/detect.py), the iPhone (Shared/Aircraft.swift) and the web page.
  */
 object Aircraft {

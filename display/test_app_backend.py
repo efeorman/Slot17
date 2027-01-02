@@ -156,6 +156,51 @@ class AutomaticPiLog(Base):
         self.assertEqual(self.store.ops, {})
 
 
+class RecordingSwitch(Base):
+    """1.14.0: the app turns saving recordings on the car computer on and off, and sees the result."""
+
+    def setUp(self):
+        super().setUp()
+        self.switch = pub.recording_switch()
+        if self.switch is None:
+            self.skipTest("p0/recording_switch.py is not here (a display-only copy)")
+        self.addCleanup(setattr, self.switch, "SETTINGS", self.switch.SETTINGS)
+        self.switch.SETTINGS = Path(self.dir) / "slot17-recording.json"
+
+    def reported(self):
+        self.pub.last_health = -1e9
+        self.cycle()
+        return json.loads(self.req("GET", "/api/state")[1])["state"].get("recording")
+
+    def test_off_by_itself_then_on_and_off_from_the_app(self):
+        self.assertEqual(self.reported(), {"on": False})
+        self.assertIn("recording", self.store.features)
+        for op_id, on in ((ID_A, True), (ID_B, False)):
+            self.assertEqual(self.op(kind="recording", id=op_id, on=on)[0], 200)
+            self.cycle()
+            self.cycle()
+            self.assertEqual(self.op_state(op_id)["state"], "done")
+            self.assertEqual(self.op_state(op_id)["detail"], f"Recording is {'on' if on else 'off'}")
+            self.assertEqual(self.switch.wanted(), on)
+            self.assertEqual(self.reported(), {"on": on})
+
+    def test_only_a_real_boolean_is_accepted(self):
+        for wrong in ("no", 0, None, [True]):
+            self.assertEqual(self.op(kind="recording", id=ID_A, on=wrong)[0], 400, wrong)
+        self.assertEqual(self.op(kind="recording", id=ID_A)[0], 400)
+
+    def test_servers_before_it_still_take_the_push(self):
+        # They refuse more than eight features, so the switch may never be announced as one.
+        self.assertLessEqual(len(pub.FEATURES), 8)
+        self.assertNotIn("recording", pub.FEATURES)
+
+    def test_it_goes_over_bluetooth_too(self):
+        self.assertIsNone(pub.bluetooth_op_problem({"kind": "recording", "id": ID_A, "on": True}))
+        state = {"v": 3, "detector": {"state": "running"}, "channels": [], "matches": [], "source": "s",
+                 "ticket": "t", "snapshot_age_s": 0, "seq": 1}
+        self.assertNotIn("recording", srv.clean_state(dict(state, recording={"on": "yes"})))
+
+
 class PushoverSwitch(Base):
     """1.2.9: the app switches the car computer's Pushover messages off and on, and sees the result."""
 
@@ -314,8 +359,8 @@ class ReleaseNotice(Base):
 
     def test_versions_json_matches_the_software_and_the_app(self):
         root = Path(__file__).resolve().parents[1]
-        if not (root / "versions.json").exists():
-            self.skipTest("no versions.json here (a display-only copy)")
+        if not (root / "versions.json").exists() or not (root / "ios").exists():
+            self.skipTest("no versions.json or app source here (an installed copy)")
         versions = json.loads((root / "versions.json").read_text(encoding="utf-8"))
         self.assertEqual(versions["software"], (root / "VERSION").read_text().strip())
         project = (root / "ios/project.yml").read_text(encoding="utf-8")
@@ -746,6 +791,17 @@ class Logs(Base):
         self.assertEqual(len(names), 3)
         self.assertIn(newest, names)
 
+    def test_a_place_in_a_note_is_not_kept(self):
+        op = {"id": "c" * 32, "label": "police", "age_s": 0, "phone_utc": 5, "note": "widget; lat=52.370216;lon=-4.895168;kmh=98;acc_m=6"}
+        (self.session / "session.json").write_text("{}")
+        self.assertTrue(pub.write_mark(self.session, op))
+        self.assertEqual(json.loads((self.session / "marks" / ("c" * 32 + ".request.json")).read_text())["note"], "from the app; phone_utc=5; widget")
+
+    def test_no_part_of_a_place_is_in_a_pi_log(self):
+        place = "; lat=52.370216;lon=-4.895168;kmh=98;acc_m=6"
+        for n in range(len(place) + 1):
+            self.assertNotRegex(pub.redact("near the bridge" + place[:n]), r"[0-9]", place[:n])
+
     def test_secrets_are_removed_from_a_pi_log(self):
         text = 'token: abc123 "password":"hunter2" Authorization: Bearer xyz999 keep this'
         cleaned = pub.redact(text)
@@ -859,7 +915,7 @@ class Telemetry(Base):
         self.cycle()
         state = json.loads(self.req("GET", "/api/state")[1])["state"]
         self.assertEqual(state["pi"]["session_s"], 12.0)     # 4 windows of 3 s, not from any clock
-        self.assertEqual(state["features"], pub.FEATURES)
+        self.assertEqual(state["features"], pub.FEATURES + (["recording"] if pub.recording_switch() else []))
 
     def test_out_of_range_readings_are_refused(self):
         with self.assertRaises(ValueError):
@@ -1381,6 +1437,9 @@ class OperationsOverBluetooth(Base):
 
         def subscribed(self):
             return self.listening
+
+        def another_joined(self, now):
+            return False
 
         def feed(self, command):
             self.fed.append(command)

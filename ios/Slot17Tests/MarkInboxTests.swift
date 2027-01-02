@@ -24,6 +24,12 @@ final class MarkInboxTests: XCTestCase {
         XCTAssertEqual(inbox.all, [])
     }
 
+    func testATapThatCouldNotBeKeptSaysSo() {
+        XCTAssertTrue(inbox.add(PendingMark(label: .police, seenAt: Date(), place: nil)))
+        let nowhere = MarkInbox(url: inbox.url.appendingPathComponent("no-folder").appendingPathComponent("x.json"))
+        XCTAssertFalse(nowhere.add(PendingMark(label: .police, seenAt: Date(), place: nil)))
+    }
+
     func testClearingEmptiesIt() {
         inbox.add(PendingMark(label: .police, seenAt: Date(), place: nil))
         inbox.clear()

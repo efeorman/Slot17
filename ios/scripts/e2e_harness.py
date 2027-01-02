@@ -160,6 +160,7 @@ def main():
             publisher.step(now)
         except Exception as exc:      # noqa: BLE001 - recorded and checked afterwards
             report["publisher_errors"].append(repr(exc))
+            print(f"publisher error at {time.strftime('%H:%M:%S')}: {exc!r}", flush=True)
         command, sender.pending_command = sender.pending_command, None
         if command:
             if not pub.run_stop_command(command, publisher, runner=fake_run):

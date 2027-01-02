@@ -34,9 +34,9 @@ import nl.slot17.core.BluetoothFormat
 import nl.slot17.core.ProtocolJson
 
 /**
- * The phone's side of the car computer's Bluetooth link (docs/design/BLUETOOTH.md): the car computer is chosen
+ * The phone's side of the Pi's Bluetooth link (docs/design/BLUETOOTH.md): the Pi is chosen
  * once in Android's companion device chooser, then a GATT connection that Android makes again by itself
- * (`autoConnect`) whenever the car computer is in range hands every notification to [onFrame].
+ * (`autoConnect`) whenever the Pi is in range hands every notification to [onFrame].
  *
  * Every call checks BLUETOOTH_CONNECT first ([permitted]). Callbacks arrive on a binder thread and are passed to
  * the main thread; one GATT operation runs at a time, as Android requires.
@@ -54,7 +54,7 @@ class BluetoothLink(
         private set
     var mtu: Int? = null
         private set
-    /** What this car computer's link can do beyond 1.4.0, from its info: "state", "ops", "files" (1.6.0). */
+    /** What this Pi's link can do beyond 1.4.0, from its info: "state", "ops", "files" (1.6.0). */
     var can: Set<String> = emptySet()
         private set
 
@@ -68,7 +68,7 @@ class BluetoothLink(
         context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
     /**
-     * Shows Android's chooser with the car computers that advertise the Slot17 service. [chosen] gets the address.
+     * Shows Android's chooser with the Pis that advertise the Slot17 service. [chosen] gets the address.
      * The manager must come from [activity]: Android 8 to 12L cast the context it was made with to an Activity, and
      * with the application's that was a crash (found and fixed by desmondwright72-source, pull request 2).
      */
@@ -98,14 +98,14 @@ class BluetoothLink(
             }
 
             override fun onFailure(error: CharSequence?) {
-                main.post { failed(error?.toString() ?: "No car computer was chosen") }
+                main.post { failed(error?.toString() ?: "No Pi was chosen") }
             }
         }
         try {
             if (Build.VERSION.SDK_INT >= 33) cdm.associate(request, context.mainExecutor, callback) else cdm.associate(request, callback, main)
         } catch (e: RuntimeException) {
             note("PROBLEM Bluetooth: Android refused to look for the car computer: $e")
-            failed("Android refused to look for the car computer")
+            failed("Android refused to look for the Pi")
         }
     }
 
@@ -124,7 +124,7 @@ class BluetoothLink(
         return result?.device?.address
     }
 
-    /** Connects to the chosen car computer and keeps connecting. [keyId] says which car computer is expected. */
+    /** Connects to the chosen Pi and keeps connecting. [keyId] says which Pi is expected. */
     fun connect(address: String, keyId: String?) {
         expectedKeyId = keyId
         if (!permitted()) {
@@ -154,7 +154,7 @@ class BluetoothLink(
         set(State.OFF)
     }
 
-    /** Ends the link and removes Android's association with the car computer. */
+    /** Ends the link and removes Android's association with the Pi. */
     @Suppress("DEPRECATION")
     fun forget(address: String?) {
         close()
@@ -213,10 +213,10 @@ class BluetoothLink(
         }, RETRY_MS)
     }
 
-    /** Writes a control frame (switch off, rename) to the car computer. False when there is no link to write on. */
+    /** Writes a control frame (switch off, rename) to the Pi. False when there is no link to write on. */
     fun write(data: ByteArray): Boolean = write(listOf(data))
 
-    /** Writes control frames in order, one GATT write each, so the car computer gets every piece of an operation. */
+    /** Writes control frames in order, one GATT write each, so the Pi gets every piece of an operation. */
     fun write(frames: List<ByteArray>): Boolean {
         if (state != State.CONNECTED || !permitted() || frames.isEmpty()) return false
         for (data in frames) {
@@ -251,9 +251,9 @@ class BluetoothLink(
     private fun infoRead(g: BluetoothGatt, value: ByteArray, status: Int) {
         done()
         // A read that failed (while a pairing was pending, for one) has no key id. Before 1.5.1 that was taken
-        // for a different car computer, which only "Set up again" undid.
+        // for a different Pi, which only "Set up again" undid.
         if (status != BluetoothGatt.GATT_SUCCESS) {
-            retry(g, "reading the car computer failed (status $status)")
+            retry(g, "reading the Pi failed (status $status)")
             return
         }
         val info = runCatching { ProtocolJson.parseToJsonElement(value.decodeToString()).jsonObject }.getOrNull()
@@ -270,10 +270,12 @@ class BluetoothLink(
         queue { enableNotifications(it, cccd) }
     }
 
+    /** An answer of a connection that was replaced meanwhile must not move the new one's queue or bring old frames. */
+    private fun of(g: BluetoothGatt, work: () -> Unit) { main.post { if (g === gatt) work() } }
+
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
-            main.post {
-                if (g !== gatt) return@post
+            of(g) {
                 pending.clear()
                 busy = false
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
@@ -288,18 +290,18 @@ class BluetoothLink(
         }
 
         override fun onMtuChanged(g: BluetoothGatt, value: Int, status: Int) {
-            main.post {
+            of(g) {
                 mtu = value
                 done()
             }
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
-            main.post {
+            of(g) {
                 done()
                 val info = g.getService(SERVICE)?.getCharacteristic(INFO)
-                // Also while the car computer's own Bluetooth link starts again: its service is back moments later.
-                if (info == null) retry(g, "the car computer has no Slot17 service yet (status $status)")
+                // Also while the Pi's own Bluetooth link starts again: its service is back moments later.
+                if (info == null) retry(g, "the Pi has no Slot17 service yet (status $status)")
                 else queue { it.readCharacteristic(info) }
             }
         }
@@ -307,23 +309,23 @@ class BluetoothLink(
         @Deprecated("Android 12L and lower")
         override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
             @Suppress("DEPRECATION") val value = c.value?.copyOf() ?: ByteArray(0)
-            main.post { infoRead(g, value, status) }
+            of(g) { infoRead(g, value, status) }
         }
 
         override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
             val copy = value.copyOf()
-            main.post { infoRead(g, copy, status) }
+            of(g) { infoRead(g, copy, status) }
         }
 
         override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
-            main.post {
+            of(g) {
                 done()
                 if (status != BluetoothGatt.GATT_SUCCESS) note("PROBLEM Bluetooth: the car computer refused a command (status $status)")
             }
         }
 
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
-            main.post {
+            of(g) {
                 done()
                 if (status == BluetoothGatt.GATT_SUCCESS) {
                     set(State.CONNECTED)
@@ -337,12 +339,12 @@ class BluetoothLink(
         @Deprecated("Android 12L and lower")
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
             @Suppress("DEPRECATION") val value = c.value?.copyOf() ?: return
-            main.post { onFrame(value) }
+            of(g) { onFrame(value) }
         }
 
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
             val copy = value.copyOf()
-            main.post { onFrame(copy) }
+            of(g) { onFrame(copy) }
         }
     }
 

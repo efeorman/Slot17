@@ -26,7 +26,7 @@ data class ServerLink(val base: String, val key: String) {
     }
 }
 
-/** Where the phone was. Kept on the phone and sent with sightings, for later analysis only. */
+/** Where the phone was. Kept on the phone, and sent only with the drive's data. */
 @Serializable
 data class Place(val lat: Double, val lon: Double, val speedKmh: Double? = null, val accuracyM: Double? = null) {
     val noteText: String
@@ -114,8 +114,10 @@ data class AlertRecord(
     val sound: SoundKind? = null,
     val reason: String,
     val place: Place? = null,
-    /** Which recognition rule matched (car computer 1.2.9 and later). */
+    /** Which recognition rule matched (Pi 1.2.9 and later). */
     val rule: String? = null,
+    /** The playing of its sound, see [AlertDecision.token]; only while the app runs. */
+    @kotlinx.serialization.Transient val token: Int = 0,
 )
 
 /** What the operator's marks say about the sounds: the honest answer to "are the beeps useful?" */

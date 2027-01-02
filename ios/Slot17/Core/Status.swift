@@ -73,8 +73,15 @@ enum Meters {
     /// Colour by alert eligibility. Quiet mode's higher chime level counts.
     static func colour(_ strength: Double?, _ settings: AlertSettings) -> MeterColour {
         guard let s = strength else { return .grey }
-        if s >= settings.effectiveRed { return .red }
+        // Urgent comes first, as it does for the sounds, also where a server sets it below the chime level.
+        if s >= min(settings.effectiveRed, settings.urgentLevel) { return .red }
         return s >= settings.yellow ? .yellow : .weak
+    }
+
+    /// Where Medium and Strong really begin: nothing from the urgent level up is either. Equal to the next one: empty.
+    static func bands(yellow: Double, red: Double, urgent: Double) -> (yellow: Double, red: Double) {
+        let red = min(red, urgent)
+        return (min(yellow, red), red)
     }
 
     /// At or above the urgent level: the meter gets an outline and a STRONG badge.

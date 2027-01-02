@@ -10,13 +10,11 @@ enum WidgetMarks {
             model.markFromWidget(label, tappedAt: tappedAt)
             return
         }
+        // Without the model the setting is read from its file; unreadable counts as off.
+        let wanted = JSONStore.load("settings.json", as: AlertSettings.self)?.recordLocation ?? false
         var place: Place?
-        if let l = CLLocationManager().location, abs(l.timestamp.timeIntervalSinceNow) < 30,
-           l.horizontalAccuracy >= 0, l.horizontalAccuracy < 200 {
-            place = Place(lat: l.coordinate.latitude, lon: l.coordinate.longitude,
-                          speedKmh: l.speed >= 0 ? l.speed * 3.6 : nil, accuracyM: l.horizontalAccuracy)
-        }
-        MarkInbox.standard.add(PendingMark(label: label, seenAt: tappedAt, place: place, id: Sighting.newID()))
+        if wanted, let l = CLLocationManager().location { place = LocationService.place(l) }
+        guard MarkInbox.standard.add(PendingMark(label: label, seenAt: tappedAt, place: place, id: Sighting.newID())) else { return }
         AppModel.shareMark(label, at: tappedAt)
     }
 }

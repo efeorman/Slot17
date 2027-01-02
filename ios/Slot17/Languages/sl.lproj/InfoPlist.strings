@@ -1,0 +1,2 @@
+"NSBluetoothAlwaysUsageDescription" = "Slot17 uporablja Bluetooth za sprejem podatkov o signalu neposredno iz Pi v vašem avtu, tudi brez interneta.";
+"NSLocationWhenInUseUsageDescription" = "Slot17 shrani, kje ste bili ob opozorilu ali zapisku, da lahko pregledate vožnjo za nazaj. To nikoli ne vpliva na to, kdaj se oglasi zvok.";

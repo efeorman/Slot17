@@ -124,7 +124,9 @@ case "$ACTION" in
 esac
 
 echo "installing ${PACKAGES[*]} if missing (Chromium is about 250 MB)"
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${PACKAGES[@]}" >/dev/null
+# shellcheck source=deploy/common.sh
+. "$HERE/common.sh"
+apt_get install -y --no-install-recommends "${PACKAGES[@]}"
 chmod 755 "$HERE/kiosk-browser.sh"
 unit_text slot17-screen.service > "$UNIT_DIR/slot17-screen.service.tmp"
 mv "$UNIT_DIR/slot17-screen.service.tmp" "$UNIT_DIR/slot17-screen.service"

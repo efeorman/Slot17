@@ -418,7 +418,13 @@ def detect(ch, threshold_db=DEFAULT_THRESHOLD_DB, downlink_channels=None,
     # joined grid's 0.64 ms columns let through, because its 0.8 ms columns would round 4.0 ms differently (1.9.16).
     min_burst_s = getattr(ch, "min_burst_s", MIN_BURST_S)
 
-    for row in range(ch.power.shape[0]):
+    rows = range(ch.power.shape[0])
+    if (ch.power.dtype == thr.dtype and isinstance(ch.frame_s, float) and isinstance(min_burst_s, float)
+            and 0 < 3 * ch.frame_s < min_burst_s):
+        # Three columns are too short for a burst: only channels with four in a row above the threshold can have one
+        # (1.14.0). The same hits, and the empty channels, nearly all of them, are passed over at once.
+        rows = np.flatnonzero((over[:, :-3] & over[:, 1:-2] & over[:, 2:-1] & over[:, 3:]).any(axis=1)).tolist()
+    for row in rows:
         f_hz = float(ch.channel_hz[row])
         if any(abs(f_hz - s) < SPUR_GUARD_HZ for s in SPUR_BLACKLIST_HZ):
             continue

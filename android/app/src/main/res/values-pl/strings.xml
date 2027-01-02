@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/i18n.py. -->
+<resources>
+    <string name="widget_label">Moje obserwacje</string>
+    <string name="widget_description">Zanotuj obserwację jednym stuknięciem, bez otwierania aplikacji.</string>
+    <string name="saw_police">Była policja</string>
+    <string name="saw_nothing">Nic nie było</string>
+    <string name="tile_police">Slot17: Była policja</string>
+    <string name="tile_nothing">Slot17: Nic nie było</string>
+</resources>

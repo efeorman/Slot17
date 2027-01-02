@@ -8,7 +8,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
-    <!-- The Bluetooth link to the car computer (1.4.0). The companion chooser does the scanning, so no scan
+    <!-- The Bluetooth link to the Pi (1.4.0). The companion chooser does the scanning, so no scan
          permission is needed; Android 11 and lower need the old pair. -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
@@ -38,6 +38,7 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:label="Slot17"
+        android:localeConfig="@xml/locales_config"
         android:networkSecurityConfig="@xml/network_security"
         android:supportsRtl="true"
         android:theme="@style/Theme.Slot17">
@@ -46,7 +47,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|locale|layoutDirection|fontScale"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -66,7 +67,7 @@
         <receiver android:name=".InstallResultReceiver" android:exported="false" />
         <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/automotive_app_desc" />
 
-        <receiver android:name=".MarkWidget" android:exported="true" android:label="Slot17 sightings">
+        <receiver android:name=".MarkWidget" android:exported="true" android:label="@string/widget_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -77,7 +78,7 @@
             android:name=".PoliceTile"
             android:exported="true"
             android:icon="@drawable/ic_stat_slot17"
-            android:label="Slot17: saw police"
+            android:label="@string/tile_police"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
@@ -88,7 +89,7 @@
             android:name=".NothingTile"
             android:exported="true"
             android:icon="@drawable/ic_stat_slot17"
-            android:label="Slot17: saw nothing"
+            android:label="@string/tile_nothing"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

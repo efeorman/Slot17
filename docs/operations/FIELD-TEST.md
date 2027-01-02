@@ -35,7 +35,8 @@ or measured position if known, obstacles, and whether an alert appeared. Record
 uncertainty. A sighting does not prove the radio was transmitting then.
 
 Use the independent mark command immediately for **misses**, not only successes.
-This preserves a short wideband snapshot without requiring a detector candidate.
+With recording on (**Pi > Recording**; turn it on before you leave), this preserves a
+short wideband snapshot without requiring a detector candidate. With it off, only the time and note.
 Retrospective notes remain valuable but cannot recreate overwritten RF samples.
 Also retain quiet intervals and unexpected alerts; they are needed to assess
 false alarms. Do not label every TETRA match as police based only on timing.
@@ -65,7 +66,7 @@ Check these separately:
 
 | Metric | Initial acceptance target |
 |---|---|
-| Stream/analysis reliability | Zero dropped samples (outside the first minute's `startup_dropped`, since 1.2.5), callback errors, overflow and window exceptions during the test |
+| Stream/analysis reliability | Zero dropped samples (outside the first minute's `startup_dropped`, since 1.2.5, and what the Raspberry Pi 4 mode passes over on purpose), callback errors, overflow and window exceptions during the test |
 | Evidence integrity | No metadata loss; all requested files have explicit write outcomes |
 | Processing time | Each analysis window (started every 0.25 s since 1.2.0 of 15 November 2026; 0.5 s from 12 November; 3 s when this was written) finishes within its own length with useful headroom |
 | Confirmation coverage | Report unchecked and partial separately; inspect interference-heavy windows |

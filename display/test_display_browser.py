@@ -427,7 +427,7 @@ class BrowserTests(unittest.TestCase):
         page2 = self.open(self.scripted(bad))
         self.wait(page2, "document.getElementById('antennaBanner').hidden", False)
         text = page2.evaluate("document.getElementById('antennaBanner').textContent")
-        self.assertIn("HEARS NOTHING", text)
+        self.assertIn("VERY LITTLE SIGNAL", text)
         self.assertIn("1 min", text)
         self.assertIn("781", text)
         self.wait(page2, self.TONE_COUNT, 2)          # the low warning pair, not the red chime
@@ -598,8 +598,8 @@ class BrowserTests(unittest.TestCase):
         self.push({"v": 2, "seq": seq, "session": session, "detector": {"state": "running", "windows": seq},
                    "channels": [channel(ch, strength, age, mid)], "matches": [match(ch, strength, age, mid)]})
 
-    def urgent_page(self, session, init=""):
-        self.push({"v": 2, "seq": 1, "session": session, "detector": {"state": "running", "windows": 1},
+    def urgent_page(self, session, init="", seq=1):
+        self.push({"v": 2, "seq": seq, "session": session, "detector": {"state": "running", "windows": 1},
                    "channels": [], "matches": []})
         page = self.open(init=init)
         self.wait(page, self.TITLE, "Detector running")
@@ -735,8 +735,8 @@ class BrowserTests(unittest.TestCase):
         self.feed("u7", 2, 178, 60.0, "u7/a")
         time.sleep(0.8)
         self.assertEqual(page.evaluate(self.TONE_COUNT), 0)
-        off = self.urgent_page("u8", init="localStorage.setItem('s17cfg', JSON.stringify({sound: false}));")
-        self.feed("u8", 2, 178, 60.0, "u8/a")
+        off = self.urgent_page("u8", init="localStorage.setItem('s17cfg', JSON.stringify({sound: false}));", seq=3)
+        self.feed("u8", 4, 178, 60.0, "u8/a")
         time.sleep(0.8)
         self.assertEqual(off.evaluate(self.TONE_COUNT), 0)
 

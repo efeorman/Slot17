@@ -150,7 +150,7 @@ enum SupportWords {
         return parts.joined(separator: ", ")
     }
 
-    private static func parseStart(_ s: String) -> Date? {
+    static func parseStart(_ s: String) -> Date? {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         if let d = f.date(from: s) { return d }
@@ -174,6 +174,12 @@ enum SupportWords {
         case "checking": return "The Slot17 team's inbox is checking it…"
         default: return nil
         }
+    }
+
+    /// When this phone's own files did not all arrive, the package is asked for without them: the server would add the
+    /// newest it has, which can be an earlier drive's or another phone's.
+    static func asking(_ fields: [String: Any], complete: Bool) -> [String: Any] {
+        complete ? fields : fields.merging(["phone_log": false, "places": false]) { _, off in off }
     }
 
     /// A package sent straight to the team, for its row: how far it has come.

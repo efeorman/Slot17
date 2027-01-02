@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/i18n.py. -->
+<resources>
+    <string name="widget_label">Какво видях</string>
+    <string name="widget_description">Отбележете какво сте видели с едно докосване, без да отваряте приложението.</string>
+    <string name="saw_police">Видях полиция</string>
+    <string name="saw_nothing">Нищо не видях</string>
+    <string name="tile_police">Slot17: Видях полиция</string>
+    <string name="tile_nothing">Slot17: Нищо не видях</string>
+</resources>

@@ -16,19 +16,18 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import java.lang.reflect.Proxy
 import java.time.Duration
 import kotlinx.serialization.json.JsonObject
-import nl.slot17.app.ui.BluetoothCard
+import nl.slot17.app.ui.LocalModel
+import nl.slot17.app.ui.LocalNav
+import nl.slot17.app.ui.Nav
+import nl.slot17.app.ui.PairPage
+import nl.slot17.app.ui.Route
 import nl.slot17.core.Level
 import nl.slot17.core.OpStatus
 import nl.slot17.core.PairingCode
@@ -200,7 +199,7 @@ class PairingTest {
         setUp(bt)
         found(searches[0])
         bt.chooserResult(bt.attempt, false, null)
-        assertEquals("No car computer was chosen", bt.pairing.text)
+        assertEquals("No Pi was chosen", bt.pairing.text)
         setUp(bt)
         failed(searches[1])
         assertEquals("No devices found", bt.pairing.text)
@@ -226,25 +225,25 @@ class PairingTest {
         assertEquals(ADDRESS, bt.phone.address)
     }
 
-    /** The Settings card itself: the button, the permission, the Activity it hands over, and the list's answer. */
+    /** The pairing page itself: the button, the permission, the Activity it hands over, and the list's answer. */
     @Test
     fun theCardSetsItUp() {
         if (Build.VERSION.SDK_INT >= 31) shadowOf(app).grantPermissions(android.Manifest.permission.BLUETOOTH_CONNECT)
-        val bt = route()
+        shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_COMPANION_DEVICE_SETUP, true)
+        val model = AppModel(app).also { it.stopTickLoop(); it.bluetooth.makeCode() }
+        val bt = model.bluetooth
         val name = android.content.ComponentName(app, ComponentActivity::class.java)
         shadowOf(app.packageManager).addActivityIfNotPresent(name)
         val host = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
         host.setContent {
-            CompositionLocalProvider(LocalActivity provides screen) {
-                Column(Modifier.verticalScroll(rememberScrollState())) { BluetoothCard(bt, 0) }
-            }
+            CompositionLocalProvider(LocalActivity provides screen, LocalModel provides model, LocalNav provides Nav(model)) { PairPage(Route("bt")) }
         }
-        compose.onNodeWithText("Set up").performScrollTo().performClick()
+        compose.onNodeWithText("Pair").performClick()
         compose.waitForIdle()
         assertEquals(1, searches.size)
         found(searches[0])
         compose.waitForIdle()
-        assertNull("the card opened the list", bt.chooser)
+        assertNull("the page opened the list", bt.chooser)
         val opened = shadowOf(host).nextStartedActivityForResult
         assertEquals("choose", opened.intent.action)
         shadowOf(host).receiveResult(opened.intent, Activity.RESULT_OK, picked())
@@ -259,7 +258,7 @@ class PairingTest {
         val bt = route(withKey = false)
         val waiting = BluetoothRoute::class.java.getDeclaredMethod("setPairing", ActionState::class.java)
         waiting.isAccessible = true
-        waiting.invoke(bt, ActionState("op1", "Waiting for the car computer…", Level.IDLE, true))
+        waiting.invoke(bt, ActionState("op1", "Waiting for the Pi…", Level.IDLE, true))
         val done = OpStatus("op1", "bluetooth", "done", key)
         bt.apply(done)
         assertTrue(bt.wantsChooser)

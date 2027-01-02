@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "p0"))
 import bluetooth_frames as frames  # noqa: E402
 
 
+@unittest.skipUnless((ROOT / "shared").exists(), "no shared/ here (an installed copy)")
 class ParityFileTests(unittest.TestCase):
     def test_the_shared_file_is_current(self):
         stored = json.loads((ROOT / "shared/parity/ble-frames.json").read_text(encoding="utf-8"))

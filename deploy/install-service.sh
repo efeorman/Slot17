@@ -101,8 +101,9 @@ fi
 mkdir -p "$PROJECT/logs"
 chown -h "$RUN_USER" "$PROJECT/logs" 2>/dev/null || true
 systemctl daemon-reload
-if [ "$ENABLE" = 1 ]; then systemctl enable "$SERVICE"; fi
-if [ "$START" = 1 ]; then systemctl restart "$SERVICE"; fi
+if [ "$ENABLE" = 1 ]; then systemctl enable --quiet "$SERVICE"; fi
+# Never "restart": that would close and open the receiver again. Running already, this does nothing.
+if [ "$START" = 1 ]; then systemctl start "$SERVICE"; fi
 
 echo "installed $SERVICE (user=$RUN_USER, python=$PYTHON, start=$START, enable=$ENABLE)"
 echo "  follow it:   journalctl -u $SERVICE -f"

@@ -18,9 +18,24 @@ class Base: XCTestCase {
     }
 
     /// Flips a switch by tapping its knob side; tapping a label does not toggle it.
-    func flip(_ identifier: String) {
-        let toggle = reveal(app.switches[identifier].firstMatch)
+    func flip(_ identifier: String, file: StaticString = #filePath, line: UInt = #line) {
+        let toggle = reveal(any(identifier))
+        let before = toggle.value as? String ?? "?"
+        print("FLIP \(identifier): \(before), at \(toggle.frame)")
+        XCTAssertTrue(["0", "1"].contains(before), "\(identifier) says whether it is on: \(before)", file: file, line: line)
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        // The switch may say its new value only after it has moved.
+        let changed = expectation(for: NSPredicate(format: "value != %@", before), evaluatedWith: toggle)
+        let result = XCTWaiter().wait(for: [changed], timeout: 10)
+        if result != .completed {
+            shot("failure-\(line)")
+            print("SWITCH AT FAILURE:\n\(toggle.debugDescription.prefix(3000))")
+            // Another way, so the rest of the drive still says something. The fault stays a fault.
+            toggle.tap()
+            sleep(3)
+            print("AFTER A SECOND TAP: \(toggle.value as? String ?? "?")")
+        }
+        XCTAssertEqual(result, .completed, "one tap changes \(identifier)", file: file, line: line)
     }
 
     /// Twice on Codemagic the first launch of a test session ignored its launch arguments (8 November):
@@ -37,7 +52,8 @@ class Base: XCTestCase {
         app = XCUIApplication()
         // A Mac with no audio system (Codemagic): everything except the sound itself is still tested.
         let noAudio = ProcessInfo.processInfo.environment["NO_AUDIO"] == "1" && !arguments.contains("--no-audio")
-        app.launchArguments = arguments + (noAudio ? ["--no-audio"] : [])
+        // --still: the moving receiver on the first pages would keep a test waiting for the screen to come to rest.
+        app.launchArguments = arguments + (noAudio ? ["--no-audio"] : []) + ["--still"]
         print("LAUNCH \(app.launchArguments.filter { !$0.contains("key=") }), NO_AUDIO=\(ProcessInfo.processInfo.environment["NO_AUDIO"] ?? "unset")")
         app.launch()
     }
@@ -59,10 +75,17 @@ class Base: XCTestCase {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
     }
 
+    /// By its English name: the tab bar is iOS's own.
     func tab(_ name: String) {
-        let button = app.buttons["tab-\(name)"]
+        let button = app.tabBars.buttons[name]
         XCTAssertTrue(button.waitForExistence(timeout: 10), "tab \(name)")
         button.tap()
+        // On 1 January the cloud Mac stretched one tap to 6 s and it did nothing; a second one is not a fault of the app.
+        for _ in 0..<2 where !button.isSelected {
+            sleep(1)
+            if !button.isSelected { print("SECOND TAP on tab \(name)"); button.tap() }
+        }
+        XCTAssertTrue(button.isSelected, "tab \(name) opened")
     }
 
     func waitFor(_ element: XCUIElement, label: String? = nil, contains: String? = nil, timeout: TimeInterval = 30,
@@ -78,6 +101,28 @@ class Base: XCTestCase {
             print("SCREEN AT FAILURE (line \(line), app state \(app.state.rawValue)):\n\(String(app.debugDescription.prefix(6000)))")
         }
         XCTAssertEqual(result, .completed, "waiting for \(label ?? contains ?? "element"), found: \(element.exists ? element.label : "nothing")", file: file, line: line)
+    }
+
+    /// Opens pages one after another, each by its row.
+    func open(_ rows: String...) {
+        for row in rows { reveal(app.buttons[row].firstMatch).tap(); usleep(700_000) }
+    }
+
+    /// The page before this one.
+    func back() {
+        let named = app.navigationBars.buttons["BackButton"].firstMatch
+        (named.exists ? named : app.navigationBars.buttons.firstMatch).tap()
+        usleep(500_000)
+    }
+
+    /// Pulls a half sheet up to its full height, so all of it can be reached.
+    func growSheet() {
+        let close = app.buttons["close-sheet"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "a sheet is open")
+        usleep(700_000)
+        close.coordinate(withNormalizedOffset: CGVector(dx: -2, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)))
+        sleep(1)
     }
 
     /// Scrolls until the element can be tapped, for buttons below the fold.
@@ -110,105 +155,185 @@ class Base: XCTestCase {
     }
 }
 
-/// The quick run: the screens changed most often, without the long drive test.
+/// The quick run: every page as a picture, and the buttons, without the long drive test.
 final class QuickDesignTests: Base {
-    func testTheLiveScreenAndTileDesigns() {
-        launch(["--fresh", "--demo", "--screenshot-values", "--no-audio"])
-        waitFor(app.staticTexts["headline"], label: "Demo running")
-        sleep(1)
-        shot("01-live-portrait")
-        tab("Settings")
-        reveal(app.buttons["live-activity-preview-button"]).tap()
-        XCTAssertTrue(app.navigationBars["Live Activity"].waitForExistence(timeout: 5))
-        sleep(1)
-        shot("13-live-activity-carplay")
-        app.swipeUp()
-        sleep(1)
-        shot("14-live-activity-lock-screen")
-        app.navigationBars["Live Activity"].buttons["Done"].tap()
-        waitFor(any("live-activity-status"), contains: "Showing", timeout: 20)
+    private static let demo = ["--fresh", "--demo", "--screenshot-values", "--no-audio"]
+    /// The names in Router.pages.
+    private static let pages = ["checks", "connection", "bluetooth", "pairing", "link", "network", "health", "logs", "diagnostics", "recent",
+                                "help", "help-contents", "sounds", "levels", "notices", "screen", "lock", "tile-preview", "carplay",
+                                "location", "demo", "about", "reinstall", "limits", "server", "language"]
+
+    private struct Picture {
+        var name: String
+        /// What a launch of its own would get, such as "--page sounds --light".
+        var arguments: String
+        var scrolls = false
     }
 
-    /// 1.6.1: every kind of custom button answers a tap away from its words, as a finger lands. App 1.6.0
-    /// passed centre taps here, and its buttons did not answer on the operator's iPhone.
+    /// All in one launch: starting the app again for each picture took most of the run. See UI/Pictures.swift.
+    private func pictures(_ list: [Picture], _ arguments: [String] = []) {
+        let ready = XCTDarwinNotificationExpectation(notificationName: "nl.slot17.app.picture-shown.ready")
+        launch(Self.demo + arguments + ["--pictures", list.map(\.arguments).joined(separator: "|")])
+        XCTAssertEqual(XCTWaiter().wait(for: [ready], timeout: 30), .completed, "the app is ready for the pictures")
+        sleep(1)
+        for (number, picture) in list.enumerated() {
+            let shown = XCTDarwinNotificationExpectation(notificationName: "nl.slot17.app.picture-shown.\(number)")
+            CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+                                                 CFNotificationName("nl.slot17.app.picture.\(number)" as CFString), nil, nil, true)
+            XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 15), .completed, picture.name)
+            // A sheet opens 1.5 s later, once an earlier one has gone.
+            usleep(picture.arguments.contains("--sheet") ? 3_000_000 : 1_500_000)
+            shot(picture.name)
+            guard picture.scrolls else { continue }
+            app.swipeUp()
+            sleep(1)
+            shot("\(picture.name)-2")
+        }
+        XCTAssertEqual(app.state, .runningForeground, "the app is still there after the last picture")
+    }
+
+    func testEveryPageInTheDark() {
+        pictures(Self.pages.enumerated().map { index, page in
+            Picture(name: String(format: "p%02d-", index + 1) + page + "-dark", arguments: "--page \(page)", scrolls: page == "sounds")
+        }, ["--dark"])
+    }
+
+    func testTheTabsAndSheetsInLight() {
+        var list = [Picture(name: "t1-live-light", arguments: ""),
+                    Picture(name: "t2-history-light", arguments: "--tab history"),
+                    Picture(name: "t3-notes-light", arguments: "--tab history --notes"),
+                    Picture(name: "t4-pi-light", arguments: "--tab pi", scrolls: true),
+                    Picture(name: "t5-settings-light", arguments: "--tab settings")]
+        for page in ["sounds", "levels", "health", "bluetooth", "help"] { list.append(Picture(name: "t6-\(page)-light", arguments: "--page \(page)")) }
+        for sheet in ["status", "more", "colours", "add-note", "reading"] { list.append(Picture(name: "s-\(sheet)-light", arguments: "--sheet \(sheet)")) }
+        pictures(list, ["--light"])
+    }
+
+    /// Long words, another alphabet, and a page that reads from the right.
+    func testLanguages() {
+        for code in ["de", "fi", "el", "ar", "zh-Hant"] {
+            var list = [Picture(name: "l-\(code)-live", arguments: "--dark"),
+                        Picture(name: "l-\(code)-sounds", arguments: "--light --page sounds")]
+            if code == "ar" { list.append(Picture(name: "l-ar-pi", arguments: "--light --tab pi")) }
+            if code == "fi" { list.append(Picture(name: "l-fi-settings", arguments: "--light --tab settings")) }
+            // A launch for each language: bars take their direction at the start.
+            pictures(list, ["--language", code, "--dark"])
+        }
+    }
+
+    /// A first install: choose a language, then the welcome page. The next start asks nothing.
+    func testTheFirstStart() {
+        launch(["--fresh", "--first-install", "--no-audio", "--light"])
+        let german = app.buttons["language-de"].firstMatch
+        XCTAssertTrue(german.waitForExistence(timeout: 20), "the first page is the language")
+        sleep(2)
+        shot("f1-first-language")
+        reveal(german).tap()
+        sleep(1)
+        shot("f2-german-chosen")
+        reveal(app.buttons["language-en"].firstMatch).tap()
+        app.buttons["language-continue"].tap()
+        XCTAssertTrue(app.buttons["setup-link"].waitForExistence(timeout: 10), "then the welcome page")
+        sleep(1)
+        shot("f3-welcome")
+        app.terminate()
+        launch(["--no-audio"])
+        XCTAssertTrue(app.buttons["setup-link"].waitForExistence(timeout: 20))
+        XCTAssertFalse(any("first-language").exists, "asked once only")
+    }
+
+    /// Picked in Settings, the whole app changes at once and stays where it was.
+    func testChangingTheLanguageInSettings() {
+        launch(Self.demo + ["--page", "language"])
+        reveal(app.buttons["language-fr"].firstMatch).tap()
+        sleep(2)
+        shot("f4-french-chosen")
+        XCTAssertTrue(app.buttons["language-fr"].firstMatch.exists, "the page stays open")
+        reveal(app.buttons["language-phone"].firstMatch).tap()
+        XCTAssertTrue(app.tabBars.buttons["Settings"].waitForExistence(timeout: 5), "back in the phone's English")
+    }
+
+    /// Every kind of custom button answers a tap away from its words, as a finger lands. App 1.6.0 passed
+    /// centre taps here, and its buttons did not answer on the operator's iPhone.
     func testButtonsAnswerAwayFromTheirWords() {
-        launch(["--fresh", "--demo", "--screenshot-values", "--no-audio"])
-        waitFor(app.staticTexts["headline"], label: "Demo running")
+        launch(Self.demo)
+        waitFor(any("headline"), contains: "Listening")
         func edgeTap(_ element: XCUIElement) {
             XCTAssertTrue(element.waitForExistence(timeout: 10), element.identifier)
             element.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.8)).tap()
         }
-        // I SAW: a sighting is taken.
         edgeTap(reveal(app.buttons["mark-police"]))
-        tab("Sightings")
-        waitFor(any("sighting-status"), contains: "Demo only", timeout: 10)
-        // Mute, a square glass button.
-        tab("Live")
+        waitFor(any("last-sighting"), contains: "Police", timeout: 10)
         let mute = app.buttons["mute"]
         edgeTap(mute)
-        waitFor(mute, label: "Unmute", timeout: 5)
+        waitFor(mute, contains: "Muted", timeout: 5)
         edgeTap(mute)
-        waitFor(mute, label: "Mute for 30 seconds", timeout: 5)
-        // Settings: a wide button with the button style, opening a sheet each.
-        tab("Settings")
+        waitFor(mute, contains: "Mute 30 s", timeout: 5)
+        // The status line opens its sheet.
+        edgeTap(app.buttons["headline"])
+        XCTAssertTrue(app.buttons["close-sheet"].waitForExistence(timeout: 5), "the status sheet opens")
+        app.buttons["close-sheet"].tap()
+        sleep(1)
+        // Rows open their pages.
+        tab("Pi")
+        edgeTap(reveal(app.buttons["connection"]))
         edgeTap(reveal(app.buttons["edit-link"]))
-        XCTAssertTrue(app.navigationBars["Private link"].waitForExistence(timeout: 5), "the link sheet opens")
-        app.navigationBars["Private link"].buttons["Cancel"].tap()
-        edgeTap(reveal(app.buttons["live-activity-preview-button"]))
-        XCTAssertTrue(app.navigationBars["Live Activity"].waitForExistence(timeout: 5), "the preview opens")
-        shot("16-preview-opened-by-an-edge-tap")
-        app.navigationBars["Live Activity"].buttons["Done"].tap()
+        XCTAssertTrue(any("link-field").waitForExistence(timeout: 5), "the link page opens")
+        back()
+        tab("Settings")
+        edgeTap(reveal(app.buttons["page-sounds"]))
+        let aircraft = reveal(any("setting-aircraft"))
+        XCTAssertTrue(["1", "On"].contains(aircraft.value as? String ?? "?"), "sound for aircraft is on by default")
+        back()
+        edgeTap(reveal(app.buttons["page-notices"]))
+        let pushover = reveal(any("setting-pushover"))
+        XCTAssertFalse(pushover.isEnabled, "the Pi's Pushover cannot be switched in the demo")
+        // Leaving the demo without a connection shows the welcome page.
+        tab("Live")
+        edgeTap(app.buttons["leave-demo"])
+        XCTAssertTrue(app.buttons["try-demo"].waitForExistence(timeout: 10))
+        shot("16-left-the-demo")
     }
 
-    /// 1.6.0: fault notifications from the app, and the car computer's Pushover switch (off in demo mode).
-    func testTheFaultMessagesCard() {
-        launch(["--fresh", "--demo", "--screenshot-values", "--no-audio"])
-        waitFor(app.staticTexts["headline"], label: "Demo running")
-        tab("Settings")
-        // 1.8.0: Sound for aircraft, on by default, with the helicopter and its words above the volume.
-        let aircraft = reveal(app.switches["setting-aircraft"].firstMatch)
-        XCTAssertEqual(aircraft.value as? String, "1", "Sound for aircraft is on by default")
-        reveal(app.sliders["Volume"].firstMatch)
-        sleep(1)
-        shot("15a-settings-aircraft")
-        let pushover = reveal(app.switches["setting-pushover"])
-        XCTAssertFalse(pushover.isEnabled, "the car's Pushover cannot be switched in demo mode")
-        XCTAssertTrue(app.switches["setting-fault-notices"].exists)
-        shot("15-settings-fault-messages")
+    func testTheLockScreenTileStarts() {
+        launch(Self.demo + ["--page", "lock"])
+        waitFor(any("live-activity-status"), contains: "Showing", timeout: 20)
     }
 }
 
 /// The widget's real button and its real intent, run in the app. CarPlay itself cannot be tested here.
 final class WidgetMarkTests: Base {
-    func testAWidgetTapBecomesASightingAndTheTileSaysSo() {
-        launch(["--fresh", "--demo", "--screenshot-values", "--no-audio", "--real-widget-buttons"])
-        waitFor(app.staticTexts["headline"], label: "Demo running")
-        tab("Settings")
-        reveal(app.buttons["live-activity-preview-button"]).tap()
+    func testAWidgetTapBecomesANote() {
+        launch(["--fresh", "--demo", "--screenshot-values", "--no-audio", "--real-widget-buttons", "--page", "carplay"])
         let button = app.buttons["widget-mark-noise"]
-        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        XCTAssertTrue(button.waitForExistence(timeout: 20))
         shot("13a-widget")
-        button.tap()
+        reveal(button).tap()
         sleep(1)
-        app.navigationBars["Live Activity"].buttons["Done"].tap()
-        tab("Sightings")
-        waitFor(any("sighting-status"), contains: "Demo only", timeout: 10)
+        notes()
+        waitFor(any("sighting-status"), contains: "demo", timeout: 10)
         shot("13b-widget-marked")
     }
 
     func testATapWhileTheAppWasClosedIsNotLost() {
-        launch(["--fresh", "--demo", "--screenshot-values", "--no-audio", "--seed-pending-mark"])
-        waitFor(app.staticTexts["headline"], label: "Demo running")
-        tab("Sightings")
-        waitFor(any("sighting-status"), contains: "Demo only", timeout: 10)
+        // Not in the demo: a real tap waits until the demo is over.
+        launch(["--fresh", "--link", "http://192.0.2.1:9/?key=abcdefgh12345", "--no-audio", "--seed-pending-mark"])
+        waitFor(any("headline"), timeout: 20)
+        notes()
+        waitFor(any("sighting-status"), timeout: 10)
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "sighting-status").count, 1)
         // Once only: a real restart must not add it again.
         app.terminate()
-        launch(["--demo", "--screenshot-values", "--no-audio"])
-        waitFor(app.staticTexts["headline"], label: "Demo running")
-        tab("Sightings")
+        launch(["--no-audio"])
+        waitFor(any("headline"), timeout: 20)
+        notes()
         waitFor(any("sighting-status"), timeout: 10)
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "sighting-status").count, 1)
+    }
+
+    private func notes() {
+        tab("History")
+        app.buttons["history-true"].firstMatch.tap()
     }
 }
 
@@ -242,12 +367,12 @@ final class WidgetListLook: Base {
     }
 }
 
-/// Every screen, upright and sideways, on demo data. These pictures are for a person to judge.
+/// Every tab, upright and sideways, on demo data. These pictures are for a person to judge.
 final class ScreenshotTests: Base {
     func testEveryScreenInBothOrientations() {
         launch(["--fresh", "--demo", "--screenshot-values"])
-        waitFor(app.staticTexts["headline"], label: "Demo running")
-        XCTAssertTrue(app.staticTexts["DEMO. NOT REAL DETECTIONS"].exists, "demo data must always say so")
+        waitFor(any("headline"), contains: "Listening")
+        XCTAssertTrue(app.buttons["leave-demo"].exists, "the demo must always say so")
         sleep(1)
         shot("01-live-portrait")
 
@@ -257,7 +382,7 @@ final class ScreenshotTests: Base {
         XCTAssertGreaterThan(app.windows.firstMatch.frame.width, app.windows.firstMatch.frame.height)
         // A real tap where the button is, then the result, not just whether iOS calls it hittable.
         app.buttons["mark-police"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        waitFor(any("last-sighting"), contains: "Demo only", timeout: 5)
+        waitFor(any("last-sighting"), contains: "Police", timeout: 5)
         shot("02b-dashboard-marked")
         XCUIDevice.shared.orientation = .portrait
         sleep(2)
@@ -270,7 +395,7 @@ final class ScreenshotTests: Base {
         sleep(3)
         XCTAssertLessThan(app.windows.firstMatch.frame.width, app.windows.firstMatch.frame.height, "closing the dashboard")
 
-        for (index, name) in ["Sightings", "Pi", "Logs", "Settings"].enumerated() {
+        for (index, name) in ["History", "Pi", "Settings"].enumerated() {
             tab(name)
             sleep(1)
             shot("0\(index + 3)-\(name.lowercased())-portrait")
@@ -279,95 +404,83 @@ final class ScreenshotTests: Base {
             shot("0\(index + 3)-\(name.lowercased())-landscape")
             XCTAssertGreaterThan(app.windows.firstMatch.frame.width, app.windows.firstMatch.frame.height,
                                  "\(name) must turn sideways, also after the dashboard button was used")
-            XCTAssertTrue(app.buttons["tab-Live"].exists, "\(name) sideways keeps the tabs")
+            XCTAssertTrue(app.tabBars.buttons["Live"].exists, "\(name) sideways keeps the tabs")
             XCUIDevice.shared.orientation = .portrait
             sleep(2)
         }
 
-        tab("Logs")
-        app.buttons["Diagnostics"].tap()
-        sleep(1)
-        shot("07-logs-diagnostics")
-        app.swipeUp()
-        sleep(1)
-        shot("08-logs-events")
-
-        tab("Settings")
-        app.swipeUp()
-        sleep(1)
-        shot("09-settings-lower")
-        app.swipeUp()
-        sleep(1)
-        shot("10-settings-bottom")
-
         // The Live Activity's designs, drawn by the same views the widget extension uses.
-        reveal(app.buttons["live-activity-preview-button"]).tap()
-        XCTAssertTrue(app.navigationBars["Live Activity"].waitForExistence(timeout: 5))
-        sleep(1)
-        shot("13-live-activity-carplay")
-        app.swipeUp()
-        sleep(1)
-        shot("14-live-activity-lock-screen")
-        app.swipeUp()
-        sleep(1)
-        shot("15-live-activity-not-updating")
-        app.navigationBars["Live Activity"].buttons["Done"].tap()
-        sleep(1)
-        waitFor(any("live-activity-status"), contains: "Showing", timeout: 20)
-        shot("16-live-activity-status")
+        open("page-lock", "live-activity-preview-button")
+        for part in 1...3 {
+            sleep(1)
+            shot("13-live-activity-\(part)")
+            app.swipeUp()
+        }
     }
 
     func testFirstRunAsksForTheLinkAndRefusesNonsense() {
         launch(["--fresh"])
-        waitFor(app.staticTexts["headline"], label: "Not set up")
+        XCTAssertTrue(app.buttons["setup-link"].waitForExistence(timeout: 20))
         shot("11-first-run")
         app.buttons["setup-link"].tap()
-        let field = app.textFields["link-field"]
+        let field = any("link-field")
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
         field.typeText("not a link")
         app.buttons["save-link"].tap()
-        waitFor(app.staticTexts["link-problem"], contains: "not a private link")
+        waitFor(any("link-field-problem"), contains: "not a private link")
         shot("12-link-refused")
-        XCTAssertTrue(field.exists, "the sheet stays open")
+        XCTAssertTrue(field.exists, "the page stays open")
     }
 
     func testThePrivateLinkSurvivesARestart() {
-        launch(["--fresh", "--link", "http://192.0.2.1:9/?key=abcdefgh12345"])
-        tab("Settings")
-        waitFor(app.staticTexts["192.0.2.1:9"])
+        launch(["--fresh", "--link", "http://192.0.2.1:9/?key=abcdefgh12345", "--page", "link"])
+        XCTAssertTrue(app.buttons["remove-link"].waitForExistence(timeout: 10))
         app.terminate()
-        launch([])
-        tab("Settings")
-        waitFor(app.staticTexts["192.0.2.1:9"])
+        launch(["--page", "link"])
+        XCTAssertTrue(app.buttons["remove-link"].waitForExistence(timeout: 10))
     }
 }
 
 /// The real app against the real server and publisher. See scripts/e2e_harness.py.
 final class EndToEndTests: Base {
     func testTheWholeDrive() {
+        // One run must show every fault, not only the first.
+        continueAfterFailure = true
         launch(["--fresh", "--link", Self.liveLink])
-        let headline = app.staticTexts["headline"]
+        let headline = any("headline")
 
-        // Connected, with the chain showing each link.
-        waitFor(headline, label: "Detector running", timeout: 40)
-        waitFor(any("chain-pi"), contains: "Connected")
-        waitFor(any("chain-receiver"), contains: "No fault")
+        // Connected, with the checks showing each link.
+        waitFor(headline, contains: "Listening", timeout: 40)
         shot("20-e2e-live")
+        tab("Pi")
+        open("setup-check")
+        waitFor(any("check-Pi"), contains: "Connected")
+        waitFor(any("check-Receiver"), contains: "No fault")
+        shot("20a-e2e-checks")
+        back()
 
         // Real matches arrive and are sorted into urgent, chime and silent.
-        tab("Logs")
+        tab("History")
         waitFor(any("alert-row"), timeout: 30)
         sleep(10)
         shot("21-e2e-alerts")
+
+        // Without a position the checks on places further on could only fail. This line says the same as what is saved.
+        tab("Settings")
+        open("page-location")
+        let recording = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Recording, accurate'")).firstMatch
+        XCTAssertTrue(recording.waitForExistence(timeout: 30), "the simulator gives a position")
+        back()
         tab("Live")
 
         // A sighting travels to the Pi and comes back with what the detector did.
         app.buttons["mark-police"].tap()
-        waitFor(any("last-sighting"), contains: "Saved with recording", timeout: 30)
+        waitFor(any("last-sighting"), contains: "Police", timeout: 30)
         shot("22-e2e-sighting")
-        tab("Sightings")
-        waitFor(any("sighting-status"), contains: "Saved with recording")
+        tab("History")
+        app.buttons["history-true"].firstMatch.tap()
+        waitFor(any("sighting-status"), contains: "Saved with recording", timeout: 30)
 
         // The server's settings: its message shows on the Live screen, and the app says what it uses.
         tab("Live")
@@ -379,75 +492,81 @@ final class EndToEndTests: Base {
         waitFor(any("meter-strong"), contains: "Veel bursts", timeout: 30)
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "meter-strong").count, 1)
         shot("22a-e2e-strong-meter")
-        tab("Settings")
-        reveal(any("meter-legend"))
-        waitFor(any("meter-legend"), contains: "KRACHTIG", timeout: 10)
-        shot("22a2-e2e-meter-legend")
         // The Live Activity started with the drive (in the simulator, without CarPlay).
-        reveal(any("live-activity-status"))
+        tab("Settings")
+        open("page-lock")
         waitFor(any("live-activity-status"), contains: "Showing", timeout: 20)
+        back()
         tab("Live")
 
         // Saw nothing, the new button, travels to the Pi like any sighting, with the phone's location.
         app.buttons["mark-noise"].tap()
-        waitFor(any("last-sighting"), contains: "Saw nothing", timeout: 30)
+        waitFor(any("last-sighting"), contains: "nothing", timeout: 30)
         shot("22b-e2e-saw-nothing")
 
         // Quiet mode: on for a while (the server set its level to 35 dB, so 30 dB chimes go silent), then off.
         tab("Settings")
+        open("page-sounds")
         flip("setting-quiet")
-        XCTAssertEqual(app.switches["setting-quiet"].firstMatch.value as? String, "1", "Quiet mode switched on")
+        // Each tap must count, also while readings come in and the page is drawn again.
+        for _ in 0..<6 { flip("setting-quiet") }
         tab("Live")
         waitFor(any("quiet-indicator"), timeout: 10)
         shot("22c-e2e-quiet-on")
         sleep(22)
         tab("Settings")
         flip("setting-quiet")
-        reveal(any("config-status"))
+        back()
+        open("page-about", "page-server")
         waitFor(any("config-status"), contains: "Server, version")
         shot("22d-e2e-server-settings")
-        app.swipeDown(velocity: .fast)
-        app.swipeDown(velocity: .fast)
-        app.swipeDown(velocity: .fast)
-        tab("Sightings")
+        back()
+        back()
+        tab("History")
         waitFor(any("mark-summary"), timeout: 10)
         shot("22e-e2e-mark-summary")
 
         // A sighting with a note, from the form.
-        app.buttons["add-sighting"].tap()
-        let note = app.textViews["sighting-note"].exists ? app.textViews["sighting-note"] : app.textFields["sighting-note"]
+        reveal(app.buttons["add-sighting"]).tap()
+        let note = any("sighting-note")
         XCTAssertTrue(note.waitForExistence(timeout: 5))
+        growSheet()
+        app.buttons["add-police"].firstMatch.tap()
         note.tap()
-        note.typeText("blue lights")
+        // Return puts the keyboard away, which may cover the button.
+        note.typeText("blue lights\n")
+        sleep(1)
         app.buttons["save-sighting"].tap()
-        sleep(2)
+        let closed = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.buttons["save-sighting"].firstMatch)
+        XCTAssertEqual(XCTWaiter().wait(for: [closed], timeout: 10), .completed, "the form closes once saved")
 
         // Save a recording, then the Pi's logs, from the Pi screen.
         tab("Pi")
         reveal(app.buttons["save-recording"]).tap()
         shot("23-e2e-pi")
-        let collect = reveal(app.buttons["collect-pi-logs"])
-        collect.tap()
+        open("logs")
+        reveal(app.buttons["collect-pi-logs"]).tap()
         waitFor(any("status-logs"), contains: "Saved as pi-", timeout: 40)
 
         // The app's own log goes to the server, and both can be read back.
-        tab("Logs")
-        app.buttons["Diagnostics"].tap()
         reveal(app.buttons["send-drive-data"]).tap()
         waitFor(any("drive-upload-status"), contains: "Sent as app-", timeout: 30)
         reveal(app.buttons["send-app-log"]).tap()
         waitFor(any("log-upload-status"), contains: "Saved as app-", timeout: 30)
         shot("24-e2e-log-sent")
-        app.swipeDown(velocity: .fast)
-        app.swipeDown(velocity: .fast)
-        app.buttons["On server"].tap()
-        let row = any("server-log-row")
-        XCTAssertTrue(row.waitForExistence(timeout: 15), "stored logs are listed")
+        // Exactly this file: the drive data is listed as one from the app too.
+        let saved = any("log-upload-status").label
+        let name = saved.components(separatedBy: .whitespaces).first { $0.hasPrefix("app-") } ?? "?"
+        reveal(app.buttons["refresh-server-logs"]).tap()
+        let row = app.buttons["server-log:" + name].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "the log just sent is listed: \(name) from \(saved)")
+        reveal(row)
         shot("25-e2e-server-logs")
         row.tap()
         waitFor(any("server-log-text"), contains: "App version", timeout: 20)
         shot("26-e2e-log-text")
-        app.navigationBars.buttons.firstMatch.tap()
+        back()
+        back()
 
         // With the app in the background, beeps must keep coming. A simulator does not enforce
         // iPhone's background rules, so this tests the logic, not whether iPhone allows it.
@@ -455,45 +574,55 @@ final class EndToEndTests: Base {
         sleep(20)
         app.activate()
         tab("Live")
-        waitFor(headline, label: "Detector running", timeout: 20)
+        waitFor(headline, contains: "Listening", timeout: 20)
 
         // The harness cuts the car off when it sees a Fire sighting: the phone must say so, and
         // warn once, then recover by itself.
         app.buttons["mark-fire"].tap()
-        waitFor(headline, label: "No data from the car", timeout: 30)
-        waitFor(any("chain-pi"), contains: "Silent")
+        waitFor(headline, contains: "Connection lost", timeout: 30)
         shot("27-e2e-car-lost")
-        waitFor(headline, label: "Detector running", timeout: 45)
+        waitFor(headline, contains: "Listening", timeout: 45)
 
         // Stop reaches the Pi, the phone shows it, and the harness then restarts as a power-up would.
         tab("Pi")
         let stop = reveal(app.buttons["stop-detector"])
         stop.tap()
+        cancel(thenNothingSent: "stops")
+        reveal(stop).tap()
         confirm("Stop the detector")
         tab("Live")
-        waitFor(headline, label: "Detector stopped", timeout: 30)
+        waitFor(headline, contains: "Detector stopped", timeout: 30)
         shot("28-e2e-stopped")
-        waitFor(headline, label: "Detector running", timeout: 45)
+        waitFor(headline, contains: "Listening", timeout: 45)
 
         // Power off needs a confirmation: cancelling must send nothing.
         tab("Pi")
         let power = reveal(app.buttons["power-off"])
         power.tap()
         shot("29-e2e-power-off-confirm")
+        cancel(thenNothingSent: "poweroffs")
+        reveal(power).tap()
         confirm("Power off")
         waitFor(any("status-poweroff"), contains: "Powering off", timeout: 30)
         shot("30-e2e-powering-off")
         tab("Live")
-        waitFor(headline, label: "No data from the car", timeout: 30)
+        waitFor(headline, contains: "The Pi is switched off", timeout: 30)
     }
 
-    /// The dialog's button, not the one that opened it, which may have the same words.
+    /// The question's own button, never the one on the page that opened it, which may have the same words.
     private func confirm(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
-        let matching = app.buttons.matching(NSPredicate(format: "label == %@", title))
-        let deadline = Date().addingTimeInterval(5)
-        while matching.count == 0 && Date() < deadline { usleep(200_000) }
-        let last = matching.allElementsBoundByIndex.last { $0.isHittable }
-        XCTAssertNotNil(last, "dialog button \(title)", file: file, line: line)
-        last?.tap()
+        let button = app.alerts.buttons[title].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 5), "the question with \(title)", file: file, line: line)
+        button.tap()
+    }
+
+    /// "Cancel", and then the pretend car must not have got anything.
+    private func cancel(thenNothingSent what: String, file: StaticString = #filePath, line: UInt = #line) {
+        confirm("Cancel", file: file, line: line)
+        sleep(4)
+        guard let folder = ProcessInfo.processInfo.environment["SHOT_DIR"] else { return }
+        let url = URL(fileURLWithPath: folder).deletingLastPathComponent().appendingPathComponent("e2e/e2e-report.json")
+        let report = (try? JSONSerialization.jsonObject(with: Data(contentsOf: url))) as? [String: Any]
+        XCTAssertEqual(report?[what] as? Int, 0, "cancelled: \(what) in \(url.path)", file: file, line: line)
     }
 }

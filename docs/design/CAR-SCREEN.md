@@ -18,8 +18,8 @@ flowchart LR
 ```
 
 - **Local, no internet.** The page and its data come from the Pi itself: no server, no network
-  and no phone in between. Setting it up needs the Pi connected to a display server once, as for
-  Bluetooth: the publisher that feeds the screen is installed with that connection. A recognised burst is on the screen within the publisher's 50 ms loop, faster
+  and no phone in between. Setting it up needs no server either (since 1.8.0): the setup installs the
+  publisher that feeds the screen with it. A recognised burst is on the screen within the publisher's 50 ms loop, faster
   than on a phone, and it keeps working where there is no signal.
 - **The same page as a phone** (`display/page.html`): the cockpit (Live, Sightings, Pi, Logs,
   Settings) and drive mode. One page to maintain, not a second program.
@@ -28,7 +28,8 @@ flowchart LR
   change them there; set them in the screen's Settings. Until 1.7.2 the page's own chime level was 22 dB.
 - **Requests from the screen** (a sighting, a recording, stop, power off, Pushover, Bluetooth, the setup
   check) go to the publisher as one file each, and are carried out exactly like the app's, by id, so one
-  is never done twice. The Bluetooth link's key never goes this way; it only comes through the server.
+  is never done twice. The Bluetooth link's key never goes this way; it comes through the server or from a pairing code.
+  While recording is off on the Pi, **Save a recording now** saves only a note.
   Collecting the log and support packages still go to the server, so they need internet.
 - **Drive mode at every power-up**, whatever the screen was left on. Leave drive mode with **Cockpit**, and
   come back with **Drive mode**. Drive mode shows **one bar** (the strongest channel, the default) **or three**
@@ -47,7 +48,7 @@ flowchart LR
 
 ```bash
 sudo systemctl stop tetra-detector.service
-bash ~/Slot17/setup.sh car --screen --no-calibrate --no-start     # or, on its own:
+bash ~/Slot17/setup.sh car --screen --no-calibrate --no-start     # or only the screen, where the publisher already runs:
 sudo bash deploy/install-screen.sh  # --dry-run shows the plan; --off, --on, --uninstall
 ```
 
@@ -71,7 +72,7 @@ sudo bash deploy/install-screen.sh  # --dry-run shows the plan; --off, --on, --u
 | Start-up | About 5 to 10 s on a Pi 5, while the detector starts anyway | About 1 to 2 s |
 | Touch, sound | Built in | By hand |
 
-The memory is no problem on a Pi 5 with 4 or 8 GB; the detector uses about 0.6 GB. On a 2 GB Pi it fits.
+The memory is no problem on a Pi 5 with 4 or 8 GB; the detector uses 150 to 350 MB. On a 2 GB Pi it fits.
 The browser runs at a low priority (`Nice`, `CPUWeight`), so the detector always comes first. A lighter
 browser, WPE WebKit's `cog`, exists as a Debian package, but its support for the Pi 5's graphics and touch
 is not documented well enough to rely on yet.
@@ -84,7 +85,7 @@ is not documented well enough to rely on yet.
   keep the Airspy and its antenna cable away from the screen's cable and electronics, and use a short USB
   extension so the receiver doesn't sit against the Pi.
 - **Power.** The screen takes its current from the Pi or from the same supply. Check for undervoltage
-  (`bash ~/Slot17/setup.sh doctor`, or the app's Pi screen) with the screen and everything else connected. If
+  (`bash ~/Slot17/setup.sh doctor`, or the app's Pi tab) with the screen and everything else connected. If
   it appears, use a 12 V to 5 V converter rated for 5 A (README, What you need).
 - **Heat.** A closed case in a car in summer gets hot. Keep the Pi's cooler, and watch the temperature in
   Pi, Health.

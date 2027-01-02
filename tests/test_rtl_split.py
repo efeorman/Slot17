@@ -607,7 +607,7 @@ class Recordings(unittest.TestCase):
             ctx = watch.Ctx(fs=lay.rate, centre=382.5, recorder=Recorder(), stats=watch.Stats(),
                             ring_format=lay.recording(), outdir=tmp)
             marks = marking.Marks(ctx, ring)
-            marks.pending.append((ring.write - 3 * lay.rate, 0, {"mark_id": "m1"}))
+            marks.pending.append((ring.write - 3 * lay.rate, 0, {"mark_id": "m1"}, 0, 0.0))
             with patch.object(marking, "emit", lambda *args, **kw: None):
                 marks.poll()
         self.assertEqual(len(written), 1)

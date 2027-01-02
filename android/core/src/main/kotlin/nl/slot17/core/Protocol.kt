@@ -50,21 +50,23 @@ data class PiState(
     val pi: PiHealth? = null,
     val update: UpdateState? = null,
     val link: PiLink? = null,
-    /** Whether the car computer sends Pushover messages (1.2.9 and later). */
+    /** Whether the Pi sends Pushover messages (1.2.9 and later). */
     val notify: NotifySwitch? = null,
+    /** Whether the Pi saves recordings (1.14.0 and later). */
+    val recording: RecordingSwitch? = null,
     /** The detector's software version, for example "1.2.9" (1.2.9 and later). */
     val software: String? = null,
-    /** The car computer's own setup check (1.3.1 and later); the server keeps the last one between pushes. */
+    /** The Pi's own setup check (1.3.1 and later); the server keeps the last one between pushes. */
     val doctor: DoctorReport? = null,
-    /** The car computer's Bluetooth link to the apps (1.4.0 and later). */
+    /** The Pi's Bluetooth link to the apps (1.4.0 and later). */
     val bluetooth: BluetoothState? = null,
     /** Its newest drives, to choose a support package from (1.5.0 and later). */
     val drives: List<DriveRow>? = null,
-    /** A support package on its way from the car computer (1.5.0 and later). */
+    /** A support package on its way from the Pi (1.5.0 and later). */
     val support: SupportProgress? = null,
 )
 
-/** One drive on the car computer (a session folder), with its corrected start: folder names can be wrong. */
+/** One drive on the Pi (a session folder), with its corrected start: folder names can be wrong. */
 @Serializable
 data class DriveRow(
     val session: String,
@@ -89,7 +91,7 @@ data class SupportProgress(
 
 /**
  * The Slot17 team's inbox's answer to a reservation (1.12): the code to quote, the token that adds this phone's files
- * and the car computer's package to it, and the token that takes it back.
+ * and the Pi's package to it, and the token that takes it back.
  */
 @Serializable
 data class TeamReservation(
@@ -117,7 +119,7 @@ data class TeamTicket(
     val at: Double = 0.0,
     val choice: String = "",
     val places: Boolean = false,
-    /** reserved (waiting for the car computer), uploading, checking, done or failed. */
+    /** reserved (waiting for the Pi), uploading, checking, done or failed. */
     val state: String = "reserved",
     val size: Long = 0,
     val total: Long? = null,
@@ -187,7 +189,7 @@ data class ChannelRow(
     val rising: Boolean? = null,
     /** A call pattern on the channel in the last 10 s. Traffic, not identity. */
     val call: Boolean? = null,
-    /** Car computer 1.11.0: no match in the last minute, only the 4-second pulses of a radio switched on, not talking. */
+    /** Pi 1.11.0: no match in the last minute, only the 4-second pulses of a radio switched on, not talking. */
     val standby: Boolean? = null,
     /** Idle radios on the channel now, each told apart by its own 4.08 s rhythm; 0 when none pulsed lately. */
     val radios: Int? = null,
@@ -197,7 +199,7 @@ data class ChannelRow(
     @SerialName("since_s") val sinceS: Double? = null,
     @SerialName("pulses_60s") val pulses60: Int? = null,
     @SerialName("pulse_age_s") val pulseAge: Double? = null,
-    /** The last pulse that came very close (50 dB, car computer 1.13.0); equal to pulseAge when the newest mark is it. */
+    /** The last pulse that came very close (50 dB, Pi 1.13.0); equal to pulseAge when the newest mark is it. */
     @SerialName("close_age_s") val closeAge: Double? = null,
 )
 
@@ -211,11 +213,11 @@ data class MatchRow(
     val rising: Boolean? = null,
     /** How the training word was recognised: "standard", "weak" or "coherent". Never who. */
     val rule: String? = null,
-    /** The key the car computer gave this match over Bluetooth; never from or to the server (see MatchKey). */
+    /** The key the Pi gave this match over Bluetooth; never from or to the server (see MatchKey). */
     @Transient val key: String? = null,
 )
 
-/** What the car computer's reports travel over. Every field optional. */
+/** What the Pi's reports travel over. Every field optional. */
 @Serializable
 data class PiLink(
     val via: String? = null,
@@ -277,12 +279,16 @@ object SignalWords {
     }
 }
 
-/** The car computer's Pushover switch. `configured` is false where Pushover was never set up. */
+/** The Pi's recording switch. Without one the Pi always records. */
+@Serializable
+data class RecordingSwitch(val on: Boolean)
+
+/** The Pi's Pushover switch. `configured` is false where Pushover was never set up. */
 @Serializable
 data class NotifySwitch(val pushover: Boolean, val configured: Boolean? = null)
 
 /**
- * The car computer's Bluetooth link, as its publisher reports it (1.4.0 and later): the switch, the name phones
+ * The Pi's Bluetooth link, as its publisher reports it (1.4.0 and later): the switch, the name phones
  * show, and how the link is doing. `keyId` names the key the frames are signed with; the key itself never
  * travels in a state.
  */
@@ -298,7 +304,7 @@ data class BluetoothState(
     val mtu: Int? = null,
     @SerialName("since_s") val since: Double? = null,
     val error: String? = null,
-    /** The car computer still makes phones pair at every connection (1.5.1): its setup needs running once more. */
+    /** The Pi still makes phones pair at every connection (1.5.1): its setup needs running once more. */
     @SerialName("phones_pair") val phonesPair: Boolean? = null,
 )
 

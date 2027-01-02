@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/i18n.py. -->
+<resources>
+    <string name="widget_label">Moja opažanja</string>
+    <string name="widget_description">Označite, kaj ste videli, z enim dotikom in brez odpiranja aplikacije.</string>
+    <string name="saw_police">Opažena policija</string>
+    <string name="saw_nothing">Nič opaženega</string>
+    <string name="tile_police">Slot17: Opažena policija</string>
+    <string name="tile_nothing">Slot17: Nič opaženega</string>
+</resources>

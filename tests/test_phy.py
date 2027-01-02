@@ -1,4 +1,5 @@
 """Independent positive/negative cases for short-burst recognition; no radio."""
+import os
 import sys
 from pathlib import Path
 import unittest
@@ -51,6 +52,7 @@ class RecognitionTests(unittest.TestCase):
                     found += phy.analyse(bb, fs, starts, stops)["accepted"]
                 self.assertGreaterEqual(found, 10, (kind, snr, found))
 
+    @unittest.skipIf(os.environ.get("SLOT17_UPDATE_TEST"), "a second or more: in the full checks only")
     def test_weak_bursts_are_recognised_more_often_and_say_which_rule_made_the_match(self):
         """Counts from 40 generated bursts each; the standard rule alone finds 13, 24, 1 and 22, the rules together 19, 33, 23 and 28."""
         for kind, snr, at_least in (("cub", 7, 14), ("cub", 8, 30), ("nub", 7, 14), ("nub", 8, 26)):
@@ -87,6 +89,7 @@ class RecognitionTests(unittest.TestCase):
             self.assertEqual(phy.matching_rule(kind, coherence, corr, errors, worst), wanted,
                              (kind, coherence, corr, errors, worst))
 
+    @unittest.skipIf(os.environ.get("SLOT17_UPDATE_TEST"), "a second or more: in the full checks only")
     def test_weak_noise_bursts_and_weak_random_modulation_are_still_refused(self):
         """Controls at the strengths where the looser rules act; none may be accepted in any direction."""
         fs = 75000

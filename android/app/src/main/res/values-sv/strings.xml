@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/i18n.py. -->
+<resources>
+    <string name="widget_label">Vad jag såg</string>
+    <string name="widget_description">Anteckna vad du såg med ett tryck, utan att öppna appen.</string>
+    <string name="saw_police">Såg polis</string>
+    <string name="saw_nothing">Såg inget</string>
+    <string name="tile_police">Slot17: Såg polis</string>
+    <string name="tile_nothing">Slot17: Såg inget</string>
+</resources>

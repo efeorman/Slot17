@@ -214,7 +214,7 @@ them: the standard offers these moments and doesn't oblige a radio to take each 
   switched on and within reach.
 
 We missed it because our search started at 4 ms and asked for a training word. Since 1.10.0 it is
-shown as a bar without a sound.
+shown as a bar, without a sound unless you choose one.
 
 **Since 1.10.2 it is looked for where it is (20 December 2026).** A pulse's power sits in about 500 Hz, and
 1.10.0 asked it to stand 15 dB over the noise of a whole 25 kHz channel, then refused it when more than two

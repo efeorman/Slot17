@@ -22,8 +22,8 @@ bash ~/Slot17/setup.sh modem
 
 That does both steps described below and then checks that internet works over
 the stick. `bash ~/Slot17/setup.sh modem --check` shows the state without
-changing anything, and `--remove` takes it all out again. Running it a second
-time is harmless, and can be done with the detector running.
+changing anything, also during a drive, and `--remove` takes it all out again. Running it a second
+time is harmless; install or remove it with the detector stopped.
 
 Related: [README.md](../../README.md) for the normal hotspot setup.
 
@@ -80,11 +80,11 @@ With the USB fix the stick is a network interface, but some things are left:
   DNS server, so with no data session nothing resolves and the hotspot is never
   used.
 
-`deploy/modem_link.py` handles these. It runs every 30 seconds from
+`deploy/modem_link.py` handles these. It runs about every 30 seconds from
 `slot17-modem.timer` and:
 
 - keeps data roaming switched on, with the same command the stick's own page uses
-  (to leave your own setting, run `sudo systemctl edit slot17-modem.service` and add `[Service]` and, on the next line, `Environment=SLOT17_MODEM_ROAMING=leave`);
+  (to leave your own setting alone, say no when the setup asks, or run it with `--no-roaming`);
 - asks the stick to connect when its session is down; after 2 minutes without a
   session it drops and redials; after 5 minutes it asks the stick to restart
   itself, which is the same as a replug (at most once every 15 minutes);

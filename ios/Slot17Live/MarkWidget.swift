@@ -25,12 +25,16 @@ struct MarkProvider: TimelineProvider {
 /// and CarPlay support to your widget"). `systemSmall` is all CarPlay asks for. The widget lives on the
 /// page left of the Dashboard; the Live Activity next to the map cannot have buttons.
 struct Slot17MarkWidget: Widget {
+    /// The gallery's texts are read before any widget is drawn.
+    private static func words(_ name: String) -> String { AppLanguage.useInExtension(); return name }
+
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "Slot17Mark", provider: MarkProvider()) { entry in
-            MarkWidgetFamilyView(look: entry.look)
+            let _ = AppLanguage.useInExtension()
+            MarkWidgetFamilyView(look: entry.look).inAppLanguage()
         }
-        .configurationDisplayName("Slot17 sightings")
-        .description("Mark Police or Saw nothing without opening the app.")
+        .configurationDisplayName(Self.words("Slot17"))
+        .description(tr("Note Saw police or Saw nothing without opening the app."))
         // The Lock Screen sizes are for a tap without unlocking. CarPlay shows only systemSmall.
         .supportedFamilies([.systemSmall, .accessoryCircular, .accessoryRectangular])
         .contentMarginsDisabled()
@@ -50,17 +54,17 @@ private struct MarkWidgetFamilyView: View {
                 VStack(spacing: 1) {
                     Image(systemName: look.tickedKind == "police" ? "checkmark.circle.fill" : "light.beacon.max.fill")
                         .font(.system(size: 20, weight: .semibold))
-                    Text("Police").font(.system(size: 10, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                    Text(tr("Police")).font(.system(size: 10, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("I saw: police")
+            .accessibilityLabel(tr("Saw police"))
             .containerBackground(for: .widget) { AccessoryWidgetBackground() }
         case .accessoryRectangular:
             HStack(spacing: 6) {
-                accessoryButton(kind: "police", title: "Police", symbol: "light.beacon.max.fill")
-                accessoryButton(kind: "noise", title: "Nothing", symbol: "eye.slash.fill")
+                accessoryButton(kind: "police", title: tr("Police"), symbol: "light.beacon.max.fill")
+                accessoryButton(kind: "noise", title: tr("Nothing"), symbol: "eye.slash.fill")
             }
             .containerBackground(for: .widget) { Color.clear }
         default:
@@ -81,7 +85,20 @@ private struct MarkWidgetFamilyView: View {
             .background(RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.18)))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(kind == "police" ? "I saw: police" : "I saw nothing")
+        .accessibilityLabel(kind == "police" ? tr("Saw police") : tr("Saw nothing"))
+    }
+}
+
+/// Controls are drawn by iOS from these texts, so each one reads the language first.
+private enum ControlWords {
+    static func saw(police: Bool) -> String {
+        AppLanguage.useInExtension()
+        return police ? tr("Saw police") : tr("Saw nothing")
+    }
+    static func name(police: Bool) -> LocalizedStringResource { LocalizedStringResource(stringLiteral: "Slot17: " + saw(police: police)) }
+    static var about: LocalizedStringResource {
+        AppLanguage.useInExtension()
+        return LocalizedStringResource(stringLiteral: tr("Adds a note with the time and place, without opening the app."))
     }
 }
 
@@ -91,11 +108,11 @@ struct Slot17PoliceControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "nl.slot17.app.control.police") {
             ControlWidgetButton(action: MarkSightingIntent(kind: "police")) {
-                Label("Saw police", systemImage: "light.beacon.max.fill")
+                Label(ControlWords.saw(police: true), systemImage: "light.beacon.max.fill")
             }
         }
-        .displayName("Slot17: saw police")
-        .description("Marks a police sighting, with the time and place, without opening the app.")
+        .displayName(ControlWords.name(police: true))
+        .description(ControlWords.about)
     }
 }
 
@@ -103,10 +120,10 @@ struct Slot17NothingControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "nl.slot17.app.control.nothing") {
             ControlWidgetButton(action: MarkSightingIntent(kind: "noise")) {
-                Label("Saw nothing", systemImage: "eye.slash.fill")
+                Label(ControlWords.saw(police: false), systemImage: "eye.slash.fill")
             }
         }
-        .displayName("Slot17: saw nothing")
-        .description("Marks that nothing was in sight after a beep, without opening the app.")
+        .displayName(ControlWords.name(police: false))
+        .description(ControlWords.about)
     }
 }

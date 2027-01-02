@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import socket
 import sys
+import shutil
 import tempfile
 import types
 import threading
@@ -678,7 +679,7 @@ class FailoverTests(unittest.TestCase):
         def connect(device):
             s.device, s.conn = device, mock.Mock()
 
-        def exchange(payload):
+        def exchange(payload, may_knock=False):
             used.append(s.device)
             if s.device not in works:
                 raise TimeoutError("timed out")
@@ -717,7 +718,7 @@ class FailoverTests(unittest.TestCase):
         s.device, s.conn = "wlan0", mock.Mock()
         calls = []
 
-        def exchange(payload):
+        def exchange(payload, may_knock=False):
             used.append(s.device)
             calls.append(s.conn)
             if len(calls) == 1:
@@ -730,13 +731,82 @@ class FailoverTests(unittest.TestCase):
     def test_a_refused_push_is_not_retried_elsewhere(self):
         s, used = self.sender(works=set())
 
-        def refused(payload):
+        def refused(payload, may_knock=False):
             used.append(s.device)
             raise pub.PushRejected("server answered 401")
         s._exchange = refused
         with self.assertRaises(pub.PushRejected):
             s({"snapshot_mono": time.monotonic()})
         self.assertEqual(used, [None])
+
+    def hanging(self):
+        """(port, the connections taken): a server that takes connections; whoever tests answers or lets them hang."""
+        listener = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(listener.close)
+        taken = []
+
+        def take():
+            while True:
+                try:
+                    taken.append(listener.accept()[0])
+                except OSError:
+                    return
+        threading.Thread(target=take, daemon=True).start()
+        return listener.getsockname()[1], taken
+
+    def test_a_hang_goes_on_over_the_first_new_connection_that_gets_through(self):
+        port, taken = self.hanging()
+        s = pub.Sender(f"http://127.0.0.1:{port}/api/push", "t" * 43, routes=lambda: ["eth1"])
+        self.addCleanup(s.close)
+        s._connect(None)
+        s.conn.connect()
+        first, tries, exchange = s.conn.sock, [], s._exchange
+
+        def answered_the_second_time(payload, may_knock=False):
+            tries.append((s.conn.sock, may_knock))
+            if len(tries) == 1:
+                return exchange(payload, may_knock)
+            return None
+        s._exchange, s.quick, s.ticket = answered_the_second_time, True, ("t", time.monotonic())
+        began = time.monotonic()
+        s({"snapshot_mono": began, "channels": [], "matches": []})
+        self.assertLess(time.monotonic() - began, pub.HANG_S + 1.0)
+        self.assertEqual([knocks for _, knocks in tries], [True, False])
+        self.assertIsNot(tries[1][0], first)
+        self.assertEqual((s.stats.knocked, s.stats.failovers, s.stats.failed), (1, 0, 0))
+
+    def test_a_hang_on_the_stick_goes_over_the_hotspot_when_that_gets_through(self):
+        port, _ = self.hanging()
+        s = pub.Sender(f"http://127.0.0.1:{port}/api/push", "t" * 43, routes=lambda: ["eth1", "wlan0"])
+        self.addCleanup(s.close)
+        s._connect(None)
+        s.conn.connect()
+        tries, exchange, asked = [], s._exchange, []
+
+        def once(payload, may_knock=False):
+            tries.append(s.device)
+            return exchange(payload, may_knock) if len(tries) == 1 else None
+        s.quick, s.ticket = True, ("t", time.monotonic())
+
+        def only_the_hotspot(address, devices, timeout, watch=None):
+            asked.append(devices)
+            return socket.create_connection(address), "wlan0"
+        s._exchange = once
+        with mock.patch.object(pub, "knock", only_the_hotspot), contextlib.redirect_stdout(io.StringIO()):
+            s({"snapshot_mono": time.monotonic(), "channels": [], "matches": []})
+        self.assertEqual((asked, tries), ([[None, "wlan0"]], [None, "wlan0"]))
+        self.assertEqual((s.stats.failovers, s.stats.failed), (1, 0))
+        self.assertIsNotNone(s.pinned_since)
+
+    def test_an_answer_that_comes_after_all_is_not_thrown_away(self):
+        ours, theirs = socket.socketpair()
+        self.addCleanup(ours.close)
+        self.addCleanup(theirs.close)
+        blocked = socket.create_server(("127.0.0.1", 0))
+        port = blocked.getsockname()[1]
+        blocked.close()                                 # nothing listens: new connections are refused
+        threading.Timer(0.3, theirs.sendall, (b"x",)).start()
+        self.assertEqual(pub.knock(("127.0.0.1", port), [None], 4, watch=ours), (None, None))
 
     def test_the_link_line_says_how_many_how_fast_and_over_what(self):
         stats = pub.LinkStats()
@@ -1040,6 +1110,129 @@ class ServerTests(unittest.TestCase):
         self.assertGreaterEqual(self.store.latest["matches"][0]["age_s"], 3)
         self.assertEqual(state["matches"][0]["age_s"], 1)
 
+    def test_the_next_push_takes_one_trip_with_the_ticket_of_the_last_answer(self):
+        sender = pub.Sender(f"http://127.0.0.1:{self.port}/api/push", self.TOKEN)
+        self.addCleanup(sender.close)
+        asked, request = [], http.client.HTTPConnection.request
+
+        def spy(conn, method, url, *a, **k):
+            asked.append((method, url))
+            return request(conn, method, url, *a, **k)
+        with mock.patch.object(http.client.HTTPConnection, "request", spy):
+            for seq in (1, 2, 3):
+                sender(self.state(seq=seq, snapshot_mono=time.monotonic() - 0.2))
+                self.assertLess(self.store.latest["matches"][0]["age_s"], 1.6)
+                self.assertGreaterEqual(self.store.latest["matches"][0]["age_s"], 1.2)
+                time.sleep(0.6)                         # held on the Pi: no part of the next snapshot's age
+        self.assertEqual([m for m, _ in asked], ["GET", "POST", "POST", "POST"])
+        self.assertEqual(self.store.seq, 3)
+
+    def test_a_held_ticket_never_makes_a_match_look_newer(self):
+        for issued, held, arrives, least in ((100, 1.0, 103, 2.0), (100, 5.0, 103, 0.0)):
+            with mock.patch.object(srv.time, "monotonic", return_value=issued):
+                ticket = self.store.ticket("test")
+            state = self.state(ticket=ticket, snapshot_age_s=0, held_s=held, seq=self.store.source_seq + 1)
+            state["matches"][0]["age_s"] = 1.0
+            with mock.patch.object(srv.time, "monotonic", return_value=arrives):
+                self.store.put(srv.clean_state(state))
+                self.assertGreaterEqual(self.store.latest["matches"][0]["age_s"], 1.0 + least)
+
+    def test_a_restarted_server_costs_a_second_try_not_the_push(self):
+        sender = pub.Sender(f"http://127.0.0.1:{self.port}/api/push", self.TOKEN)
+        self.addCleanup(sender.close)
+        sender(self.state(seq=1, snapshot_mono=time.monotonic()))
+        self.store.tickets.clear()
+        sender(self.state(seq=2, snapshot_mono=time.monotonic()))
+        self.assertEqual(self.store.source_seq, 2)
+
+    def test_an_operators_request_comes_with_the_answer_to_a_push(self):
+        sender = pub.Sender(f"http://127.0.0.1:{self.port}/api/push", self.TOKEN)
+        self.addCleanup(sender.close)
+        sender(self.state(seq=1, snapshot_mono=time.monotonic()))
+        self.assertIsNone(sender.pending_command)
+        self.store.request_stop("")
+        sender(self.state(seq=2, snapshot_mono=time.monotonic()))
+        self.assertEqual(sender.pending_command["action"], "stop")
+
+    def test_a_request_is_not_lost_with_an_answer_nobody_reads(self):
+        """Found in review: the answer to a push took the operator's stop along, and a Pi that had moved on to another
+        connection never saw it."""
+        ticket = self.store.ticket("test")
+        self.store.request_stop("")
+        head = {"Authorization": "Bearer " + self.TOKEN, "X-Display-Next": "1", "X-Display-Source": "test"}
+        status, _, body = self.req("POST", "/api/push", json.dumps(self.state(seq=1, ticket=ticket)), head)
+        self.assertEqual((status, json.loads(body)["accepted"], json.loads(body)["waiting"]), (200, 1, True))
+        self.assertEqual(self.store.command_state, "pending")
+
+    def test_only_a_receipt_for_this_push_counts_as_delivered(self):
+        sender = pub.Sender(f"http://127.0.0.1:{self.port}/api/push", self.TOKEN)
+        self.addCleanup(sender.close)
+        for body in (b"<html>log in</html>", b"{}", b"[]", b'{"accepted": 6}', b" " * (pub.MAX_ANSWER_BYTES + 1)):
+            sender.ticket = ("t", time.monotonic())
+            sender.conn = mock.Mock(sock=None)
+            sender.conn.getresponse.return_value = mock.Mock(status=200, read=lambda _n, b=body: b)
+            with self.assertRaises(pub.PushRejected, msg=body[:20]):
+                sender(self.state(seq=7, snapshot_mono=time.monotonic()))
+
+    def test_the_time_a_power_off_was_underway_counts(self):
+        sender = pub.Sender(f"http://127.0.0.1:{self.port}/api/push", self.TOKEN)
+        sender.conn = mock.Mock(sock=None)
+
+        def late(_n):
+            time.sleep(0.2)
+            return json.dumps({"ticket": "t", "ops": [{"id": "a", "kind": "poweroff", "age_s": 29.9}]}).encode()
+        sender.conn.getresponse.return_value = mock.Mock(status=200, read=late)
+        sender._challenge()
+        ran, publisher = [], mock.Mock()
+        self.assertTrue(pub.run_poweroff(sender.pending_ops.popleft(), publisher, runner=ran.append))
+        publisher.ack.assert_called_once_with("a", "failed", "Too old; not powering off")
+        publisher.reset_mock()                          # and the report before it may take too long as well
+        publisher.push_now.side_effect = lambda _now: time.sleep(0.2)
+        self.assertTrue(pub.run_poweroff({"id": "b", "age_s": 29.9, "at": time.monotonic()}, publisher, runner=ran.append))
+        self.assertEqual([c.args[1] for c in publisher.ack.call_args_list], ["done", "failed"])
+        self.assertEqual(ran, [])
+
+    def test_a_power_off_over_bluetooth_has_no_age_and_is_carried_out(self):
+        """The apps send it without one; until 1.13.3 the Pi refused each as too old."""
+        link = pub.BluetoothLink.__new__(pub.BluetoothLink)
+        link.ops = pub.deque()
+        link._read(mock.Mock(stdout=[json.dumps({"op": {"kind": "poweroff", "id": "a" * 32}})]))
+        op, ran = link.take_ops()[0], []
+        done = lambda argv: ran.append(argv) or mock.Mock(returncode=0)     # noqa: E731
+        self.assertFalse(pub.run_poweroff(op, mock.Mock(), runner=done))
+        self.assertEqual(ran, [pub.POWEROFF_ARGV])
+        op["at"] -= pub.POWEROFF_MAX_AGE_S + 1                               # it waited here too long
+        self.assertTrue(pub.run_poweroff(op, mock.Mock(), runner=done))
+        self.assertEqual(len(ran), 1)
+
+    def test_a_power_off_from_the_screen_goes_on_ageing(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        (folder / "ops").mkdir()
+        (folder / "ops" / "a.json").write_text(json.dumps({"kind": "poweroff", "id": "a", "age_s": 0, "mono": 100.0}))
+        screen = pub.ScreenLink.__new__(pub.ScreenLink)
+        screen.folder, screen.present = folder, True
+        op = screen.take_ops(129.9)[0]
+        self.assertEqual((round(op["age_s"], 3), op["at"]), (29.9, 129.9))
+
+    def test_a_receipt_that_closes_the_connection_still_counts_and_the_request_is_fetched(self):
+        sender = pub.Sender(f"http://127.0.0.1:{self.port}/api/push", self.TOKEN)
+        self.addCleanup(sender.close)
+        sender(self.state(seq=1, snapshot_mono=time.monotonic()))
+        self.store.request_stop("")
+        with mock.patch.object(http.client.HTTPResponse, "getheader", lambda r, name, default=None: "close"):
+            sender(self.state(seq=2, snapshot_mono=time.monotonic()))
+        self.assertEqual((self.store.source_seq, sender.pending_command["action"]), (2, "stop"))
+
+    def test_an_older_server_or_an_older_publisher_works_as_before(self):
+        sender = pub.Sender(f"http://127.0.0.1:{self.port}/api/push", self.TOKEN)
+        self.addCleanup(sender.close)
+        del sender.headers["X-Display-Next"]            # that server answers 204 without a ticket
+        for seq in (1, 2):
+            sender(self.state(seq=seq, snapshot_mono=time.monotonic()))
+            self.assertIsNone(sender.ticket)
+        self.assertEqual(self.store.source_seq, 2)
+
     def test_keep_alive_pushes_share_one_connection(self):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         self.addCleanup(c.close)
@@ -1295,7 +1488,7 @@ class BluetoothPublisherTests(unittest.TestCase):
         def __init__(self, fail=False, listening=False):
             self.fed, self.last_feed, self.fail = [], -1e9, fail
             self.last_state, self.sent_detector, self.was_subscribed, self.dropped = -1e9, None, False, 0
-            self.listening, self.ops = listening, []
+            self.listening, self.ops, self.another = listening, [], False
 
         def poll(self, now):
             if self.fail:
@@ -1309,6 +1502,10 @@ class BluetoothPublisherTests(unittest.TestCase):
 
         def take_ops(self):
             out, self.ops = self.ops, []
+            return out
+
+        def another_joined(self, now):
+            out, self.another = self.another, False
             return out
 
         def feed(self, command):
@@ -1389,6 +1586,33 @@ class BluetoothPublisherTests(unittest.TestCase):
         self.pub.step(now_mono=64)
         self.assertEqual(ids(self.link.fed), ["e28"])
 
+    def test_a_second_phone_gets_the_last_ten_seconds_too(self):
+        heartbeat(self.hb, self.s1)
+        self.link.listening = True
+        self.pub.step(now_mono=50)
+        with open(self.s1 / "events.jsonl", "a") as fh:
+            fh.write(event(154, "e1", snr=30, mono=50.5) + "\n")
+        self.pub.step(now_mono=51)
+        self.link.fed.clear()
+        self.pub.step(now_mono=51.1)
+        self.assertEqual(self.link.fed, [], "nothing new for the first phone")
+        self.link.another = True
+        self.pub.step(now_mono=51.2)
+        sent = [m["id"].rsplit("/", 1)[-1] for c in self.link.fed for m in c.get("matches", [])]
+        self.assertEqual(sent, ["e1"])
+        self.assertEqual(len(self.link.states()), 1, "and the whole state at once")
+
+    def test_another_phone_counts_a_moment_after_its_read(self):
+        link = pub.BluetoothLink(config=object())
+        link.status = {"joins": 0}
+        self.assertFalse(link.another_joined(10.0))
+        link.status = {"joins": 1}
+        self.assertFalse(link.another_joined(10.1), "it still has to subscribe")
+        self.assertTrue(link.another_joined(10.2 + pub.BLUETOOTH_JOIN_S))
+        self.assertFalse(link.another_joined(20.0), "once")
+        link.status = {"joins": 0}              # the link itself started again
+        self.assertFalse(link.another_joined(30.0))
+
     def test_the_state_follows_the_keepalive(self):
         heartbeat(self.hb, self.s1)
         self.pub.step(now_mono=50)
@@ -1429,7 +1653,7 @@ class BluetoothPublisherTests(unittest.TestCase):
         self.pub.step(now_mono=50)
         op = {"id": "a" * 32, "kind": "doctor"}
         # A check already running answers this request too (1.8.0): here it ends at once.
-        self.pub.doctor = SimpleNamespace(busy=True, due=lambda now: False, result=None, for_push=lambda now: None,
+        self.pub.doctor = SimpleNamespace(busy=True, due=lambda *_: False, result=None, for_push=lambda now: None,
                                           start=lambda now, then=None: then and then(True, "no problems"))
         self.link.ops.append(op)
         pub.handle_ops(SimpleNamespace(pending_ops=deque()), self.pub, {})

@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import UIKit
 
@@ -32,6 +33,26 @@ final class BluetoothRoute: ObservableObject {
     var fileArrived: (Data) -> Void = { _ in }
     var changed: () -> Void = {}
     var note: (String) -> Void = { _ in }
+    /// This phone now belongs to another car computer, or to none: requests to the old one are void.
+    var otherPi: () -> Void = {}
+    /// The demo runs: nothing on the Pi can be changed from here.
+    var demo = false {
+        didSet {
+            guard demo != oldValue else { return }
+            forgetRequests()
+            pairing = ActionState()
+            if let pickerWaiting { NotificationCenter.default.removeObserver(pickerWaiting) }
+            pickerWaiting = nil
+            objectWillChange.send()
+        }
+    }
+    private func forgetRequests() {
+        controlSentAt = nil
+        carAction = ActionState()
+        wanted = nil
+    }
+    /// When a control frame went out that the car computer has not answered.
+    private var controlSentAt: Double?
 
     init() {
         if let hex = Keychain.load(account: Keychain.bluetoothAccount) { feed.key = hexData(hex) }
@@ -39,17 +60,41 @@ final class BluetoothRoute: ObservableObject {
             let link = BluetoothLink()
             link.expectedKeyID = keyID
             link.onFrame = { [weak self] in self?.frame($0) }
-            link.onChange = { [weak self] in self?.objectWillChange.send(); self?.changed() }
+            link.onChange = { [weak self] in
+                guard let self else { return }
+                self.objectWillChange.send()
+                if (self.link as? BluetoothLink)?.state == .connected, let text = BluetoothWords.afterConnecting(self.pairing.text) {
+                    self.pairing = .init(id: self.pairing.id, text: text, level: .ok)
+                }
+                self.changed()
+            }
             link.note = { [weak self] in self?.note($0) }
+            link.onRemoved = { [weak self] in
+                LinkBoundary.pairedSince = Date()
+                self?.forgetRequests()
+                self?.otherPi()
+            }
+            link.onPickerClosed = { [weak self] chosen in
+                guard let self, self.pairing.busy, self.pairing.text == BluetoothWords.choose else { return }
+                // Chosen, the car computer may still be out of range or off: the button must work meanwhile.
+                self.pairing = chosen ? .init(id: self.pairing.id, text: BluetoothWords.connecting, level: .ok) : ActionState()
+            }
             self.link = link
         }
     }
 
     var onCar: BluetoothState? { carState()?.bluetooth }
+    private var shownCar = ""
+    /// Draws the card again when the car computer's own report changed, whichever route brought it.
+    func showCar() {
+        let now = BluetoothWords.shown(onCar, old: onCarIsOld)
+        if now != shownCar { shownCar = now; objectWillChange.send() }
+    }
     var shownOn: Bool { wanted ?? onCar?.on ?? false }
 
     /// Why the car computer's switch cannot be used, or nil.
     var unavailable: String? {
+        if demo { return Demo.unavailable }
         guard let state = carState() else { return "The car computer has not reported yet" }
         if !(state.features ?? []).contains("bluetooth") { return "The car computer needs software 1.4.0 or later for this" }
         return nil
@@ -65,7 +110,7 @@ final class BluetoothRoute: ObservableObject {
 
     /// On goes through the server (a link that is off hears nothing); off goes over Bluetooth when it is connected.
     func setOnCar(_ on: Bool) {
-        guard unavailable == nil || overBluetooth else { return }
+        guard !demo, unavailable == nil || overBluetooth else { return }
         wanted = on
         note("Bluetooth on the car computer \(on ? "on" : "off") requested")
         if !on, control(.off) { return }
@@ -75,6 +120,7 @@ final class BluetoothRoute: ObservableObject {
     /// Renames the car computer as phones show it: over Bluetooth when connected, else through the server.
     /// Returns why not, or nil when the request went out.
     func rename(_ name: String) -> String? {
+        if demo { return Demo.unavailable }
         let clean = name.trimmingCharacters(in: .whitespaces)
         guard BluetoothName.valid(clean) else {
             return "Use 1 to \(BluetoothName.maxLength) letters, digits, spaces, '.', '-' or '_'"
@@ -87,7 +133,7 @@ final class BluetoothRoute: ObservableObject {
 
     /// The link is up and a frame has come from the car computer, so a signed command can go straight to it.
     var overBluetooth: Bool {
-        guard #available(iOS 18.0, *), let link = link as? BluetoothLink else { return false }
+        guard !demo, #available(iOS 18.0, *), let link = link as? BluetoothLink else { return false }
         return link.state == .connected && feed.heard(Mono.now())
     }
 
@@ -114,6 +160,7 @@ final class BluetoothRoute: ObservableObject {
         guard overBluetooth, let frame = feed.control(action, name: name),
               #available(iOS 18.0, *), let link = link as? BluetoothLink, link.write(frame) else { return false }
         carAction = .init(id: "bluetooth-\(action.rawValue)", text: "Sent over Bluetooth…", level: .idle, busy: true)
+        controlSentAt = Mono.now()
         return true
     }
 
@@ -127,6 +174,7 @@ final class BluetoothRoute: ObservableObject {
     /// Why "Set up" cannot be used, or nil. With the key already on this phone it needs no server (1.6.0).
     var setUpUnavailable: String? {
         if let phoneUnavailable { return phoneUnavailable }
+        if demo { return Demo.unavailable }
         if feed.key != nil && keyID != nil { return nil }
         return unavailable
     }
@@ -135,13 +183,13 @@ final class BluetoothRoute: ObservableObject {
     /// From 1.6.0 a phone that has the key skips step 1, so setting up again works in a car without internet:
     /// on 23 November two set-ups in the car waited on the server until the car computer was home again.
     func startPairing() {
-        guard phoneUnavailable == nil else { return }
+        guard !demo, phoneUnavailable == nil else { return }
         if #available(iOS 18.0, *), feed.key != nil, keyID != nil, let link = link as? BluetoothLink,
            link.state != .wrongCar || code != nil {
             note("Bluetooth set-up started with the key this phone already has")
             setUse(true)
             if link.isSetUp {
-                pairing = .init(text: "Set up: connecting to the car computer", level: .ok)
+                pairing = .init(text: BluetoothWords.connecting, level: .ok)
                 link.reconnect()
             } else {
                 showPickerInForeground("bluetooth-picker", link)
@@ -188,9 +236,10 @@ final class BluetoothRoute: ObservableObject {
             pairing = .init(id: id, text: "The car computer's answer could not be read", level: .bad)
             return
         }
-        Keychain.delete(account: Keychain.bluetoothCodeAccount)     // a key from the server comes from no code
-        code = nil
-        keep(key)
+        guard keep(key) else {                                      // a key from the server comes from no code
+            pairing = .init(id: id, text: Self.notStored, level: .bad)
+            return
+        }
         connectOrPick(id)
     }
 
@@ -199,9 +248,13 @@ final class BluetoothRoute: ObservableObject {
     /// Makes a pairing code and this phone's key from it. The code goes to the car computer (slot17.txt, or the
     /// setup); then Set up finds the car computer, with no server and no internet.
     func makeCode() {
+        guard !demo else { return }
         let made = PairingCode.make()
         guard let key = PairingCode.key(made) else { return }
-        keep(key, code: made)
+        guard keep(key, code: made) else {
+            pairing = .init(text: Self.notStored, level: .bad)
+            return
+        }
         if #available(iOS 18.0, *), let link = link as? BluetoothLink, link.isSetUp { link.reconnect() }   // with the new key
         pairing = .init(text: "Code made. Give it to the car computer (slot17.txt, or the setup), start it, then tap Set up.", level: .ok)
         note("Bluetooth pairing code made on this phone")
@@ -210,26 +263,49 @@ final class BluetoothRoute: ObservableObject {
     /// Takes a pairing code the car computer's setup showed. Returns why not, or nil when it was taken.
     func useCode(_ typed: String) -> String? {
         guard phoneUnavailable == nil else { return phoneUnavailable }
+        if demo { return Demo.unavailable }
         guard let key = PairingCode.key(typed), let raw = PairingCode.bytes(typed) else {
             return "That isn't the code: check it for a typing error"
         }
-        keep(key, code: PairingCode.format(raw))
+        guard keep(key, code: PairingCode.format(raw)) else { return Self.notStored }
         note("Bluetooth pairing code typed in")
         connectOrPick("bluetooth-code")
         return nil
     }
 
-    private func keep(_ key: Data, code made: String? = nil) {
-        _ = Keychain.save(BluetoothFormat.hex(key), account: Keychain.bluetoothAccount)
+    private static let notStored = "The phone could not store it."
+
+    /// The key and its code are kept together or not at all: with only one of them stored, the pairing in use now
+    /// would work until the next start and then be gone.
+    private func keep(_ key: Data, code made: String? = nil) -> Bool {
+        let before = Keychain.load(account: Keychain.bluetoothAccount)
+        // The boundary first: whenever the app ends in between, no older note can reach another Pi.
+        let other = feed.key != nil && feed.key != key, since = LinkBoundary.pairedSince
+        if other { LinkBoundary.pairedSince = Date() }
+        guard Keychain.save(BluetoothFormat.hex(key), account: Keychain.bluetoothAccount) else {
+            LinkBoundary.pairedSince = since
+            return false
+        }
         if let made {
-            _ = Keychain.save(made, account: Keychain.bluetoothCodeAccount)
-            code = made
+            guard Keychain.save(made, account: Keychain.bluetoothCodeAccount) else {
+                if let before { _ = Keychain.save(before, account: Keychain.bluetoothAccount) } else { Keychain.delete(account: Keychain.bluetoothAccount) }
+                LinkBoundary.pairedSince = since
+                return false
+            }
+        } else {
+            Keychain.delete(account: Keychain.bluetoothCodeAccount)
+        }
+        code = made
+        if other {
+            forgetRequests()
+            otherPi()
         }
         keyID = BluetoothFormat.keyID(key)
         UserDefaults.standard.set(keyID, forKey: "slot17.bluetooth.keyID")
         feed.key = key
         objectWillChange.send()
         if #available(iOS 18.0, *), let link = link as? BluetoothLink { link.expectedKeyID = keyID }
+        return true
     }
 
     private func connectOrPick(_ id: String) {
@@ -238,7 +314,7 @@ final class BluetoothRoute: ObservableObject {
         // Already chosen in the picker: the new key is all it needed (1.5.1). The picker again only for a new car;
         // with a pairing code, the car computer chosen before is the one it was given to.
         if link.isSetUp && (link.state != .wrongCar || code != nil) {
-            pairing = .init(id: id, text: "Set up: connecting to the car computer", level: .ok)
+            pairing = .init(id: id, text: BluetoothWords.connecting, level: .ok)
             link.reconnect()
             return
         }
@@ -259,17 +335,26 @@ final class BluetoothRoute: ObservableObject {
             }
             return
         }
-        pairing = .init(id: id, text: "Choose the car computer in the list iOS shows…", level: .idle, busy: true)
+        pairing = .init(id: id, text: BluetoothWords.choose, level: .idle, busy: true)
         link.showPicker { [weak self] why in self?.pairing = .init(id: id, text: why, level: .bad) }
     }
 
+    /// Asked for by hand: look for the Pi again now.
+    func reconnect() {
+        guard use, paired, !overBluetooth else { return }
+        if #available(iOS 18.0, *), let link = link as? BluetoothLink { link.reconnect() }
+    }
+
     func setUse(_ on: Bool) {
+        guard !demo else { return }
         use = on
         UserDefaults.standard.set(on, forKey: "slot17.bluetooth.use")
         if on { start() } else { stop() }
     }
 
     func remove() {
+        guard !demo else { return }
+        LinkBoundary.pairedSince = Date()
         if #available(iOS 18.0, *), let link = link as? BluetoothLink { link.forget() }
         Keychain.delete(account: Keychain.bluetoothAccount)
         Keychain.delete(account: Keychain.bluetoothCodeAccount)
@@ -277,6 +362,8 @@ final class BluetoothRoute: ObservableObject {
         keyID = nil
         code = nil
         feed.key = nil
+        forgetRequests()
+        otherPi()
         pairing = .init(text: "Removed from this phone", level: .ok)
         note("Bluetooth removed from this phone")
     }
@@ -295,13 +382,16 @@ final class BluetoothRoute: ObservableObject {
 
     private func frame(_ bytes: Data) {
         let now = Mono.now()
-        switch feed.receive(bytes, now: now) {
+        let received = feed.receive(bytes, now: now)        // always, or the frames after the demo would not fit
+        guard !demo else { return }
+        switch received {
         case .matches(let keys):
             for key in keys { stats.arrived(key, .bluetooth, at: now) }
             deliver(feed.matches, now)
         case .state:
             changed()
         case .reply(let ok, let text):
+            controlSentAt = nil
             carAction = .init(id: carAction.id, text: text, level: ok ? .ok : .bad)
             note("Bluetooth: the car computer answered: \(text)")
             changed()
@@ -323,7 +413,13 @@ final class BluetoothRoute: ObservableObject {
     /// A match from the server, for the route figures.
     func serverMatch(_ key: String, at now: Double) { stats.arrived(key, .server, at: now) }
 
-    func settle(_ now: Double) { stats.settle(now: now) }
+    func settle(_ now: Double) {
+        stats.settle(now: now)
+        if let sent = controlSentAt, now - sent >= PendingCommands.giveUpAfter {
+            controlSentAt = nil
+            if carAction.busy { carAction = .init(id: carAction.id, text: PendingCommands.noConfirmation, level: .bad) }
+        }
+    }
 
     var paired: Bool {
         guard feed.key != nil else { return false }

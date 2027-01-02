@@ -10,11 +10,13 @@ for measurement design.
 
 ## What survives, and the worst case for each
 
-| Evidence | Durability | Worst case lost |
+About one second is what it aims for; a busy or slow card can take longer.
+
+| Evidence | Durability | Usually lost at most |
 |---|---|---|
-| `events.jsonl` | Written and flushed per line on its own thread; made durable at most 1 s later (since 1.5.1 by the recordings thread's `syncfs` on Linux, so the events thread never waits for a disk) | ~1 s of events |
+| `events.jsonl` | Written and flushed per line on its own thread; made durable about 1 s later, longer on a busy disk (since 1.5.1 by the recordings thread's `syncfs` on Linux, so the events thread never waits for a disk) | ~1 s of events |
 | `recordings.jsonl` | Written by the recordings thread after each batch, durable within 1 s | ~1 s of outcome lines |
-| `.c64` / `.power` / `.iq` recordings | Since 1.5.1 in batches: everything queued is written to `.tmp`, made durable together (one `syncfs` on Linux, one `fsync` per file elsewhere), then renamed; the new names are durable within 1 s | the batch still in flight, at most about 1 s of recordings |
+| `.c64` and `.iq` recordings (with recording on) | Since 1.5.1 in batches: everything queued is written to `.tmp`, made durable together (one `syncfs` on Linux, one `fsync` per file elsewhere), then renamed; the new names are durable within 1 s | the batch still in flight, at most about 1 s of recordings |
 | `summary.json` | Rebuilt and written durably every 30 s | 30 s of counters |
 | `session.json` | Written once at start, durably | nothing |
 | `watch.heartbeat` | On `/run` (tmpfs) | all of it, by design |
@@ -86,8 +88,8 @@ corrupt the volume. Repeated hard power cuts still carry some risk over time;
 would remove the question. Neither is configured. The Argon case supports a UPS
 add-on (`argonone-upsconfig.sh` is present); nothing is attached.
 
-**The last second.** Anything produced in the final second before power goes is
-lost. This is a design choice: fsyncing every event would put a disk flush in the
+**The last second.** What was produced in the final second before power goes can be
+lost, and more on a busy or slow card. This is a design choice: fsyncing every event would put a disk flush in the
 path of every candidate, and this rig produced 7178 candidates in 17 minutes on
 8 September.
 

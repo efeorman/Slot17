@@ -19,7 +19,7 @@ final class PhoneNotices: NSObject, UNUserNotificationCenterDelegate {
     /// Asks once; iOS remembers the answer and shows no dialog after that.
     func ask() {
         center.requestAuthorization(options: [.alert, .sound]) { [weak self] granted, error in
-            let why = error.map { ": " + $0.localizedDescription } ?? ""
+            let why = error.map { ": " + LogError.words($0) } ?? ""
             DispatchQueue.main.async {
                 self?.log(granted ? "notifications allowed" : "notifications not allowed" + why)
                 self?.readPermission()
@@ -45,13 +45,14 @@ final class PhoneNotices: NSObject, UNUserNotificationCenterDelegate {
 
     func post(_ notice: FaultNotices.Notice) {
         let content = UNMutableNotificationContent()
-        content.title = notice.title
-        content.body = notice.body
+        // Shown in the reader's language; the log below keeps the English text.
+        content.title = Words.show(notice.title)
+        content.body = Words.show(notice.body)
         content.sound = .default
         content.threadIdentifier = "slot17-faults"
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         center.add(request) { [weak self] error in
-            if let error { DispatchQueue.main.async { self?.log("PROBLEM notification not posted: \(error.localizedDescription)") } }
+            if let error { DispatchQueue.main.async { self?.log("PROBLEM notification not posted: \(LogError.words(error))") } }
         }
         log("notification: \(notice.title)")
     }

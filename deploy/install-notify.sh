@@ -74,6 +74,7 @@ fi
 if [ "$ASK" = 1 ]; then
     read -rsp "Pushover token: " TOKEN; echo
     read -rsp "Pushover user key: " USERKEY; echo
+    [ -n "$TOKEN" ] && [ -n "$USERKEY" ] || { echo "both the token and the user key are needed; nothing was changed" >&2; exit 1; }
 fi
 if [ -n "$TOKEN" ] && [ -n "$USERKEY" ]; then
     ARGS=(--configure --credentials-stdin)

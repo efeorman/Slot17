@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android Auto: a page of our own (the Car App Library's templates) and its pop-ups. No messages: Google keeps those for real conversations. -->
+<automotiveApp>
+    <uses name="template" />
+</automotiveApp>

@@ -1,0 +1,2 @@
+"NSBluetoothAlwaysUsageDescription" = "Slot17 käyttää Bluetoothia saadakseen signaalilukemat suoraan autosi Pi:stä, myös ilman internetiä.";
+"NSLocationWhenInUseUsageDescription" = "Slot17 tallentaa, missä olit hälytyksen tai merkinnän aikaan, jotta voit tarkastella ajoa jälkikäteen. Se ei koskaan muuta, milloin ääni kuuluu.";

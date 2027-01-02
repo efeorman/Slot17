@@ -235,7 +235,7 @@ struct LiveTilePolicy {
         guard let old else { return true }
         return isProblem(old.phase) != isProblem(new.phase) || (isProblem(new.phase) && old.phase != new.phase)
             || ((old.phase != .signal || old.weakStandby) && new.phase == .signal && !new.weakStandby)
-            || (new.lastAlert != nil && old.lastAlert != new.lastAlert) || old.demo != new.demo
+            || (new.lastAlert != nil && old.lastAlert != new.lastAlert) || old.demo != new.demo || old.lang != new.lang
             // A beep taken back because it was not heard (24 December 2026: "Urgent L119" stood on the tile for a
             // beep that never sounded). One that merely grew too old can wait.
             || (new.lastAlert == nil && (old.lastAlert.map { (0..<60).contains(Date().timeIntervalSince($0.at)) } ?? false))

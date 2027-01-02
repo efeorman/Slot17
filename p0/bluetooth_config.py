@@ -79,8 +79,10 @@ def save(path: str | None = None, *, on: bool | None = None, name: str | None = 
         key, code = secrets.token_bytes(KEY_BYTES), None
     else:
         key, code = current["key"], current["code"]
+    if on is False and not current["key"] and not new_key:
+        key = None                           # a "no" before the first set-up: remembered, without a key no phone has
     data = {"on": current["on"] if on is None else bool(on), "name": current["name"] if name is None else name,
-            "key": key.hex()}
+            "key": key.hex() if key else None}
     if code is not None:
         data["code"] = code
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)

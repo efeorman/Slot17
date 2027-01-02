@@ -43,6 +43,7 @@ FAST_ADVERTISING_S = 30.0       # Apple: 20 ms for at least 30 s, after start an
 FAST_MS = (20, 20)
 NORMAL_MS = (152, 153)          # Apple's 152.5 ms, in whole milliseconds
 CONNECTED_MS = (1022, 1023)     # Apple's 1022.5 ms while a phone is connected: a second phone can still join
+JOIN_READS_S = 2.0              # reads closer together than this are one phone reading one long answer
 RETRY_S = 30.0                  # after BlueZ refused a registration
 # A file goes out a few pieces at a time, so a match never waits behind a whole Pi log: 4 every 50 ms is
 # about 14 KB a second, well under what a phone takes, and a 15 KB log is there in about a second.
@@ -70,6 +71,7 @@ class Link:
         self.state, self.since = "starting", now()
         self.subscribed, self.mtu, self.error = False, None, None
         self.sent_frames = self.sent_matches = 0
+        self.joins, self.read_at = 0, -1e9      # phones that connected while another already listened
         self.advertising_ms, self.fast_until = None, now() + FAST_ADVERTISING_S
         self.retry = None                       # ("gatt" or "advertising", when it failed)
         self.reported, self.last_report = None, -1e9
@@ -107,6 +109,11 @@ class Link:
                 self._advertise()
         elif kind == "read":
             self.mtu = value
+            # BlueZ reports the first phone that subscribes and the last one that leaves, nothing in between. But every
+            # phone reads this when it connects (a long answer in several reads), so a second one is noticed here.
+            if self.subscribed and self.now() - self.read_at > JOIN_READS_S:
+                self.joins += 1
+            self.read_at = self.now()
         elif kind == "control":
             self.control(value)
         self.report()
@@ -284,7 +291,7 @@ class Link:
 
     def status(self) -> dict:
         return {"state": self.state, "since": round(self.since, 3), "name": self.settings["name"],
-                "key_id": frames.key_id(self.settings["key"]), "subscribed": self.subscribed,
+                "key_id": frames.key_id(self.settings["key"]), "subscribed": self.subscribed, "joins": self.joins,
                 "frames": self.sent_frames, "matches": self.sent_matches, "mtu": self.mtu, "error": self.error}
 
     def report(self, force=False):

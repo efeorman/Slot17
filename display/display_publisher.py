@@ -24,6 +24,7 @@ analyses 0.5 s windows and confirms before an event is written.
 import argparse
 import base64
 from collections import OrderedDict, deque
+import errno
 import hashlib
 import http.client
 import json
@@ -33,6 +34,7 @@ from pathlib import Path
 import queue
 import re
 import secrets
+import select
 import shutil
 import signal
 import socket
@@ -72,6 +74,17 @@ QUIET_REPEAT_S = 900.0
 BACKFILL_BYTES = 512 << 10
 READ_CAP = 4 << 20
 TIMEOUT_S = 2.5
+# A hang in 4G coverage (one in four driving minutes had one of over 2 s, 22 to 30 December). TCP's own resends come
+# up to a second apart by then, so the way back is noticed late. Without an answer after HANG_S the Sender also knocks
+# with a new connection every KNOCK_S, and goes on over the first that gets through. Only while it waits for the answer
+# to a push, which carries nothing that would be lost with it, and only when the answer before came quickly: a server
+# that is always slow gets no extra connections.
+HANG_S = 0.4
+KNOCK_S = 0.25
+# A ticket from the previous answer is used this long, and only if that answer was quick: the time it was underway
+# counts as age. Otherwise the clock request comes first, as before. Under the server's TICKET_TTL_S.
+TICKET_HOLD_S = 4.0
+TICKET_QUICK_S = 0.3
 # Linux socket options without a name in Python's socket module.
 TCP_THIN_LINEAR_TIMEOUTS, TCP_RTO_MAX_MS = 16, 44
 FEATURES = ["mark", "poweroff", "logs", "notify", "doctor", "bluetooth", "support", "support_team"]
@@ -93,7 +106,7 @@ MODEM_LINES = 80               # of the 4G stick check's lines, in a Pi log
 POWEROFF_ARGV = ["sudo", "-n", "systemctl", "--no-block", "poweroff"]
 POWEROFF_MAX_AGE_S = 30.0
 # Whatever may hold a credential in a file or journal line. Over-redacting a log costs little.
-SECRET_TEXT = re.compile(r"(?i)((?:[a-z0-9_-]*(?:token|password|passwd|secret|api_?key|user_?key|viewer_?key|status_?key)|"
+SECRET_TEXT = re.compile(r"(?i)((?:(?<![a-z0-9_-])[a-z0-9_-]*(?:token|password|passwd|secret|api_?key|user_?key|viewer_?key|status_?key)|"
                          r"authorization|cookie|pushover_user|(?:bluetooth|pairing)[_ -]?code|[\"']user[\"']|\bkey)[\"']?)(\s*[:=]\s*[\"']?|\s+)(bearer\s+)?[^\s\"',;&}]+")
 
 
@@ -696,6 +709,10 @@ def read_link(stats=None, routes=None, modem_state=MODEM_STATE, now_mono=None, s
     return link
 
 
+# Apps before 1.16.0 put the phone's place in the note. It belongs on the phone and in the drive data, not on the Pi.
+PLACE_TEXT = re.compile(r"(?:;\s*)?\b(?:lat|lon|kmh|acc_m)=-?[0-9.,]*")       # each part by itself: a long note cut it off anywhere
+
+
 def write_mark(session, op, wall=None):
     """Save the app's sighting as the same request file p0/mark.py writes.
 
@@ -714,10 +731,12 @@ def write_mark(session, op, wall=None):
     if (inbox / name).exists() or (inbox / (op["id"] + ".request.processed")).exists():
         return False
     wall = time.time() if wall is None else wall
-    note = f"from the app; phone_utc={op.get('phone_utc')}; {str(op.get('note', ''))[:500]}".strip("; ")
+    note = f"from the app; phone_utc={op.get('phone_utc')}; {PLACE_TEXT.sub('', str(op.get('note', ''))[:500])}".strip("; ")
     age = op.get("age_s", 0)
     if not finite(age) or age < 0:
         raise ValueError("invalid sighting age")
+    if finite(op.get("got")):                   # and the time it waited here
+        age += max(0.0, time.monotonic() - op["got"])
     mark = {"utc": wall - float(age), "label": op["label"], "note": note, "entered_utc": wall}
     try:        # the detector measures the sighting's age on this clock, which a UTC step can't move
         mark.update(mono=time.monotonic() - float(age),
@@ -734,7 +753,7 @@ CODE_TEXT = re.compile(r"\b[0-9A-HJKMNP-TV-Z]{4}(?:-[0-9A-HJKMNP-TV-Z]{4}){5}-[0
 
 
 def redact(text):
-    return CODE_TEXT.sub("[removed]", SECRET_TEXT.sub(lambda m: f"{m.group(1)}{m.group(2)}[removed]", text))
+    return PLACE_TEXT.sub("", CODE_TEXT.sub("[removed]", SECRET_TEXT.sub(lambda m: f"{m.group(1)}{m.group(2)}[removed]", text)))
 
 
 def last_bytes(text, limit):
@@ -778,10 +797,8 @@ def collect_pi_log(session, heartbeat=HEARTBEAT, runner=None):
 
 def load_updater():
     """The detector's updater, if this installation has one and a release key. Otherwise None."""
-    folder = str(Path(__file__).resolve().parent.parent / "p0")
     try:
-        if folder not in sys.path:
-            sys.path.insert(0, folder)
+        p0_on_path()
         import update
         updater = update.Updater()
         return updater if updater.key_file.exists() else None
@@ -791,7 +808,7 @@ def load_updater():
 
 
 class PushRejected(OSError):
-    pass
+    status = None               # the server's HTTP status, when that is why
 
 
 def default_routes():
@@ -829,6 +846,69 @@ class QuickHTTPS(http.client.HTTPSConnection):
         recover_quickly(self.sock)
 
 
+def knock(address, devices, timeout, watch=None):
+    """(socket, device) of the first new connection to `address` that gets through, trying one over each of `devices`
+    (None: the kernel's choice) every KNOCK_S; the others are closed.
+
+    With `watch`, a socket waiting for its answer: (None, None) as soon as that has something to read. Raises when
+    nothing got through in time or no device is left that could."""
+    end, due, trying, error, chosen = time.monotonic() + timeout, 0.0, {}, None, None
+    devices = list(devices)
+    try:
+        where = socket.getaddrinfo(*address, socket.AF_INET, socket.SOCK_STREAM)[0][4]
+        while chosen is None:
+            now = time.monotonic()
+            if now >= end or (not devices and not trying and not watch):
+                raise error or TimeoutError("timed out")
+            for device in list(devices) if now >= due else ():
+                due = now + KNOCK_S
+                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                trying[sock] = device
+                try:
+                    if device and hasattr(socket, "SO_BINDTODEVICE"):
+                        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, device.encode())
+                    sock.setblocking(False)
+                    code = sock.connect_ex(where)
+                    if code not in (0, errno.EINPROGRESS, errno.EWOULDBLOCK, getattr(errno, "WSAEWOULDBLOCK", 0)):
+                        raise OSError(code, os.strerror(code))
+                except OSError as exc:                      # this network is not there: the others may be
+                    error = exc
+                    devices.remove(device)
+                    del trying[sock]
+                    sock.close()
+            socks = list(trying)
+            wait = max(0.0, (min(due, end) if devices else end) - time.monotonic())
+            readable, writable, broken = select.select([watch] if watch else [], socks, socks, wait) \
+                if watch or socks else ([], [], [])
+            if readable:
+                return None, None
+            for sock in set(writable) | set(broken):
+                code = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+                if code == 0 and sock in writable:
+                    chosen = sock
+                    break
+                error = OSError(code, os.strerror(code))    # refused
+                device = trying.pop(sock)
+                if device in devices:
+                    devices.remove(device)
+                sock.close()
+        chosen.settimeout(TIMEOUT_S)
+        chosen.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        recover_quickly(chosen)
+        return chosen, trying.pop(chosen)
+    finally:
+        for sock in trying:
+            sock.close()
+
+
+class GotThrough(Exception):
+    """A new connection got through while the open one still waited for its answer."""
+
+    def __init__(self, sock, device):
+        super().__init__("a new connection got through first")
+        self.sock, self.device = sock, device
+
+
 class PinnedConnection(http.client.HTTPConnection):
     """An HTTP connection that leaves through one named interface, whatever the routing table prefers.
 
@@ -841,18 +921,7 @@ class PinnedConnection(http.client.HTTPConnection):
         self.device = device
 
     def connect(self):
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        try:
-            if self.device and hasattr(socket, "SO_BINDTODEVICE"):
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, self.device.encode())
-            sock.settimeout(self.timeout)
-            sock.connect((self.host, self.port))
-            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            recover_quickly(sock)
-        except OSError:
-            sock.close()
-            raise
-        self.sock = sock
+        self.sock, _ = knock((self.host, self.port), [self.device], self.timeout)
 
 
 class LinkStats:
@@ -869,7 +938,7 @@ class LinkStats:
             self.last_minute = {"pushes": len(ms), "failed": self.failed, "failovers": self.failovers,
                                 "median_ms": round(ms[len(ms) // 2]) if ms else None,
                                 "slowest_ms": round(ms[-1]) if ms else None}
-        self.ms, self.failed, self.failovers, self.devices = [], 0, 0, {}
+        self.ms, self.failed, self.failovers, self.devices, self.knocked = [], 0, 0, {}, 0
 
     def ok(self, ms, device):
         self.ms.append(ms)
@@ -885,6 +954,8 @@ class LinkStats:
         text += ", via " + ", ".join(f"{d} {n}" for d, n in sorted(self.devices.items())) if self.devices else ""
         if self.failovers:
             text += f", {self.failovers} sent over another network after a failure"
+        if self.knocked:
+            text += f", {self.knocked} over a new connection after a hang"
         return text
 
 
@@ -906,7 +977,10 @@ class Sender:
         self.path = u.path or "/api/push"
         self.headers = {"Content-Type": "application/json", "Authorization": "Bearer " + token,
                         "User-Agent": "Slot17-display-publisher/3", "Connection": "keep-alive",
-                        "X-Display-Source": secrets.token_hex(16)}
+                        "X-Display-Source": secrets.token_hex(16), "X-Display-Next": "1"}
+        self.ticket = None           # (ticket, when it came) from the last push's answer
+        self.quick = False           # the last push was answered within TICKET_QUICK_S
+        self.waiting = False         # the server holds something the operator asked
         if not take_commands:                    # --once ends straight away and would lose them
             self.headers["X-Display-Commands"] = "none"
         self.conn = None
@@ -965,7 +1039,7 @@ class Sender:
                 self.close()
                 self._connect(device)
             try:
-                self._exchange(payload)
+                self._deliver(payload)
             except PushRejected:
                 self.close()
                 raise
@@ -983,42 +1057,118 @@ class Sender:
         self.stats.failed += 1
         raise error
 
-    def _exchange(self, payload):
-        """The clock challenge and the push itself, over `self.conn`."""
-        snapshot = payload.get("snapshot_mono", time.monotonic())
-        # A server-timed challenge bounds the outbound trip without
-        # comparing Pi/server wall clocks (the Pi's can step at boot).
+    def _deliver(self, payload):
+        """One push over `self.conn`, or over the first new connection to get through when that one hangs."""
+        held, moved, self.waiting = self.ticket is not None, None, False
+        try:
+            self._exchange(payload, may_knock=self.quick and not self.https)
+        except GotThrough as new:
+            moved, before = new, self.device
+            self.close()
+            self._connect(new.device)
+            self.conn.sock = new.sock
+        except PushRejected as exc:
+            if not held or exc.status != 409:
+                raise
+            self.close()                         # the server restarted, or no longer knew the held ticket
+            self._connect(self.device)
+        else:
+            return self._collect()
+        self.ticket = None
+        self._exchange(payload)
+        if moved and moved.device != before:     # the hotspot was there while the stick hung, or the other way round
+            self.stats.failovers += 1
+            self.pinned_since = time.monotonic()
+            print(f"push went over {moved.device} during a hang on {before or 'the default route'}", flush=True)
+        elif moved:
+            self.stats.knocked += 1
+        self._collect()
+
+    def _collect(self):
+        """Fetch what the operator asked, when the answer to the push said that something waits. The push itself has
+        been delivered, whatever happens here."""
+        if not self.waiting:
+            return
+        if self.conn is None:                    # that answer closed the connection
+            self._connect(self.device)
+        try:
+            self.ticket = (self._challenge(), time.monotonic())
+        except (OSError, http.client.HTTPException):
+            self.close()
+            self.ticket = None
+
+    def _answer(self, may_knock):
+        """The answer on the open connection; GotThrough when it hangs and a new connection does not."""
+        sock = getattr(self.conn, "sock", None)
+        if may_knock and sock is not None and not select.select([sock], [], [], HANG_S)[0]:
+            routes = self.routes()
+            others = [dev for dev in routes if dev != (self.device or routes[0])]
+            new, device = knock((self.host, self.port), [self.device, *others], TIMEOUT_S - HANG_S, watch=sock)
+            if new is not None:
+                raise GotThrough(new, device)
+        return self.conn.getresponse()
+
+    @staticmethod
+    def _json(data):
+        try:
+            answer = json.loads(data) if len(data) <= MAX_ANSWER_BYTES else None
+        except ValueError:
+            answer = None
+        return answer if isinstance(answer, dict) else {}
+
+    def _challenge(self):
+        """Ask the server's clock for a ticket. What the operator asked of the Pi comes along: this is the only
+        inbound path that exists, the Pi never listens."""
+        asked = time.monotonic()
         self.conn.request("GET", "/api/clock", headers=self.headers)
         resp = self.conn.getresponse()
         data = resp.read(MAX_ANSWER_BYTES + 1)
         if resp.status != 200 or len(data) > MAX_ANSWER_BYTES:
             raise PushRejected(f"clock challenge answered {resp.status}, {len(data)} bytes")
-        elapsed = max(0.0, time.monotonic() - snapshot)
-        try:
-            answer = json.loads(data)
-        except ValueError as exc:
-            raise PushRejected("clock challenge was not JSON") from exc
-        if not isinstance(answer, dict) or not isinstance(answer.get("ticket"), str):
+        answer = self._json(data)
+        if not isinstance(answer.get("ticket"), str):
             raise PushRejected("clock challenge had no ticket")
-        # The server hands back at most one operator command here. This
-        # is the only inbound path that exists: the Pi never listens.
-        command = answer.get("command")
+        command, ops = answer.get("command"), answer.get("ops")
         if isinstance(command, dict) and command.get("action") == "stop":
             self.pending_command = command
-        ops = answer.get("ops")
-        if isinstance(ops, list):
-            self.pending_ops.extend(op for op in ops if isinstance(op, dict))
+        for op in ops if isinstance(ops, list) else ():
+            if isinstance(op, dict):
+                # Its age counts on: for what expires from the question on, for a sighting's own time from the answer on.
+                self.pending_ops.append(dict(op, at=asked, got=time.monotonic()))
+        return answer["ticket"]
+
+    def _exchange(self, payload, may_knock=False):
+        """The push itself over `self.conn`, after the clock challenge unless the last answer brought a ticket."""
+        snapshot = payload.get("snapshot_mono", time.monotonic())
+        # A server-timed challenge bounds the outbound trip without
+        # comparing Pi/server wall clocks (the Pi's can step at boot).
+        (ticket, came), self.ticket = self.ticket or (None, 0.0), None
+        if ticket is None or time.monotonic() - came > TICKET_HOLD_S:
+            ticket, came = self._challenge(), time.monotonic()
+        elapsed, held = max(0.0, came - snapshot), max(0.0, snapshot - came)
         wire = {k: v for k, v in payload.items() if k != "snapshot_mono"}
         wire.update(v=3, source=self.headers["X-Display-Source"],
-                    ticket=answer["ticket"], snapshot_age_s=elapsed)
+                    ticket=ticket, snapshot_age_s=elapsed)
+        if held:
+            wire["held_s"] = held
         for key in ("channels", "matches"):
             wire[key] = [dict(row, age_s=row["age_s"] + elapsed) for row in payload[key]]
         body = json.dumps(wire, separators=(",", ":"), allow_nan=False).encode()
+        asked, quick, self.quick = time.monotonic(), self.quick, False
         self.conn.request("POST", self.path, body, self.headers)
-        resp = self.conn.getresponse()
-        resp.read(MAX_ANSWER_BYTES)
-        if resp.status != 204:
-            raise PushRejected(f"server answered {resp.status}")
+        resp = self._answer(may_knock and quick)
+        data = resp.read(MAX_ANSWER_BYTES + 1)
+        now = time.monotonic()
+        answer = self._json(data) if resp.status == 200 else {}
+        # 204 from a server before 1.13.3. A 200 must name this push: a login page of a hotspot answers 200 as well.
+        if resp.status != 204 and (resp.status != 200 or type(answer.get("accepted")) is not int
+                                         or answer["accepted"] != payload.get("seq")):
+            refused = PushRejected(f"server answered {resp.status}")
+            refused.status = resp.status
+            raise refused
+        self.quick, self.waiting = now - asked <= TICKET_QUICK_S, answer.get("waiting") is True
+        if self.quick and isinstance(answer.get("ticket"), str):
+            self.ticket = (answer["ticket"], now)
         if resp.getheader("Connection", "").lower() == "close":
             self.close()
 
@@ -1085,9 +1235,17 @@ def phone_sender():
     return send
 
 
+def p0_on_path():
+    """The detector's modules can be imported from here on. Once: until 1.13.4 every state for the phone added the
+    folder again, some 20,000 times in a long drive."""
+    folder = str(Path(__file__).resolve().parent.parent / "p0")
+    if folder not in sys.path:
+        sys.path.insert(0, folder)
+
+
 def notify_module():
     """`p0/notify.py`, or None where it cannot be loaded (a display-only install)."""
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "p0"))
+    p0_on_path()
     try:
         import notify
         return notify
@@ -1097,7 +1255,7 @@ def notify_module():
 
 def software_version():
     """The detector's version, from `p0/version.py` (1.2.9 and later), or None."""
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "p0"))
+    p0_on_path()
     try:
         import version
         return str(version.SOFTWARE)[:16]
@@ -1114,6 +1272,40 @@ def notify_state():
         return {"pushover": notify.pushover_enabled(), "configured": notify.configured()}
     except Exception:                       # noqa: BLE001 - a detail for the app; the push must go
         return None
+
+
+def recording_switch():
+    """`p0/recording_switch.py` (1.14.0 and later), or None."""
+    p0_on_path()
+    try:
+        import recording_switch as module
+        return module
+    except Exception:                       # noqa: BLE001 - older p0, or a display-only install
+        return None
+
+
+def recording_state():
+    """Whether this computer saves recordings, for the app's switch. It is a field of its own and not one of the
+    FEATURES: servers until 1.13.4 refuse a push with more than eight of those, and there are eight."""
+    module = recording_switch()
+    return None if module is None else {"on": module.wanted()}
+
+
+def run_recording(op, pub):
+    """Save recordings and measurements on this computer, or not, as asked from the app."""
+    module, wanted = recording_switch(), op.get("on")
+    if module is None or not isinstance(wanted, bool):
+        pub.ack(op["id"], "failed", "Recording settings are not available on this car computer")
+        return
+    try:
+        module.set_wanted(wanted)
+    except OSError as exc:
+        print(f"recording switch failed: {type(exc).__name__}: {exc}", flush=True)
+        pub.ack(op["id"], "failed", f"Could not save the setting: {type(exc).__name__}")
+        return
+    print(f"operator command: recording {'on' if wanted else 'off'}", flush=True)
+    pub.recording_state = recording_state()
+    pub.ack(op["id"], "done", f"Recording is {'on' if wanted else 'off'}")
 
 
 def run_notify(op, pub):
@@ -1141,11 +1333,12 @@ BLUETOOTH_STOP_S = 3.0
 # 1.6.0: everything the server gets also goes over Bluetooth, for a phone without internet, and the phone's
 # operations come back the same way. Answers stay in the state for a few minutes, the newest 16.
 BLUETOOTH_RECENT_S = 10.0      # a phone that begins to listen gets the matches of this long: an alert's longest age
+BLUETOOTH_JOIN_S = 1.5         # from a second phone's first read until it surely listens
 BLUETOOTH_MATCHES = 20         # in one line to the link, which takes BLUETOOTH_LINE_BYTES at most
 BLUETOOTH_STATE_EVERY_S = 2.0
 BLUETOOTH_ANSWERS_S = 300.0
 BLUETOOTH_ANSWERS = 16
-BLUETOOTH_OPS = {"mark", "poweroff", "logs", "notify", "doctor", "bluetooth", "support", "stop"}
+BLUETOOTH_OPS = {"mark", "poweroff", "logs", "notify", "recording", "doctor", "bluetooth", "support", "stop"}
 OPS_SEEN = Path.home() / ".cache/slot17-ops-seen.json"
 OPS_SEEN_KEEP = 512
 # A pairing answer: "key:" and the Bluetooth key. It goes to the server only, which hands it to the phone that
@@ -1226,7 +1419,7 @@ class OpMemory:
 
 def bluetooth_module():
     """`p0/bluetooth_config.py`, or None where it cannot be loaded (a display-only install, an older p0)."""
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "p0"))
+    p0_on_path()
     try:
         import bluetooth_config
         return bluetooth_config
@@ -1254,6 +1447,7 @@ class BluetoothLink:
         self.last_state = -1e9          # the whole state, last sent (1.6.0)
         self.sent_detector = None       # the detector state the link last heard, so a change goes at once
         self.was_subscribed = False
+        self.joins, self.join_due = 0, None     # another phone connected while one was listening (1.13.3)
         self.ops = deque(maxlen=64)     # operations a phone sent over Bluetooth, for the main loop
         self.settings, self.settings_at = None, -1e9
 
@@ -1315,7 +1509,10 @@ class BluetoothLink:
                 continue
             if isinstance(line, dict) and "op" in line:
                 if isinstance(line["op"], dict):
-                    self.ops.append(line["op"])     # carried out by the main loop, like the server's
+                    # Carried out by the main loop, like the server's. The apps give a power off no age here, as it
+                    # comes straight from the phone; without one it was refused as too old.
+                    now = time.monotonic()
+                    self.ops.append({"age_s": 0, **line["op"], "at": now, "got": now})
                 continue
             if isinstance(line, dict):
                 with self.lock:
@@ -1337,6 +1534,18 @@ class BluetoothLink:
         with self.lock:
             listening = bool(self.status.get("subscribed"))
         return listening and self.running()
+
+    def another_joined(self, now):
+        """True once, a moment after another phone connected: it reads the link's details before it subscribes."""
+        with self.lock:
+            joins = self.status.get("joins")
+        if isinstance(joins, int) and joins != self.joins:
+            self.join_due = now + BLUETOOTH_JOIN_S if joins > self.joins else None
+            self.joins = joins
+        if self.join_due is None or now < self.join_due:
+            return False
+        self.join_due = None
+        return True
 
     def feed(self, command):
         """Hand one command to the link, or drop it when the link is busy. Returns True when written."""
@@ -1468,7 +1677,7 @@ def room_problem(op, folder=None, free=None):
 
 def support_module():
     """`p0/support.py`, or None where it cannot be loaded (a display-only install, an older p0)."""
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "p0"))
+    p0_on_path()
     try:
         import support
         return support
@@ -1819,6 +2028,7 @@ class ScreenLink:
             waited = max(0.0, now - float(op.pop("mono")))
             age = op.get("age_s", 0)
             op["age_s"] = (float(age) if finite(age) and age >= 0 else 0.0) + waited
+            op["at"] = op["got"] = now
             out.append(op)
         return out
 
@@ -1977,6 +2187,8 @@ class Publisher:
                  "stopped_before_postroll": "Saved; the detector stopped before the recording ended",
                  "overwritten": "Saved; the recording was overwritten", "error": "The detector could not read it"}
         words["queue_full"] = "Saved; no recording (the recorder was busy)"
+        words["low_disk"] = "Saved; no recording (the storage is nearly full)"
+        words["recording_off"] = "Saved; no recording (recording is off)"
         for mark_id, state in results:
             op_id = self.mark_ops.pop(mark_id, None) or self.mark_ops.pop(mark_id + ".request", None)
             if op_id:
@@ -2081,7 +2293,8 @@ class Publisher:
             link.was_subscribed = False
             return
         listening = link.subscribed()
-        joined, link.was_subscribed = listening and not link.was_subscribed, listening
+        another = link.another_joined(now_mono)
+        joined, link.was_subscribed = listening and (another or not link.was_subscribed), listening
         # A phone that opened, or came back in range, just after a match has missed it. The server keeps its last
         # matches for such a phone; without internet only this brings them. Each app plays a match once at most.
         due = [*self.recent, *new] if joined else new
@@ -2153,6 +2366,7 @@ class Publisher:
                  "detector": self.detector_state(now_mono), "channels": self.channels.snapshot(now_mono),
                  "matches": [], "features": FEATURES, "pi": self._pi()}
         for key, value in (("link", getattr(self, "link", None)), ("notify", getattr(self, "notify_state", None)),
+                           ("recording", getattr(self, "recording_state", None)),
                            ("update", self.update_status), ("drives", self.drives), ("software", self.software)):
             if value:
                 state[key] = value
@@ -2193,14 +2407,18 @@ class Publisher:
             self.last_health = now_mono
             self.pi_health = read_pi_health(self.session_path())
             self.notify_state = notify_state()
+            self.recording_state = recording_state()
             try:
                 self.link = read_link(getattr(self, "link_stats", None), synced=getattr(self, "clock_synced", None))
             except Exception:               # noqa: BLE001 - a detail for the app; the push must go
                 self.link = None
         self._refresh_drives(now_mono)
         doctor = getattr(self, "doctor", None)
-        if doctor is not None and doctor.due(now_mono):
-            doctor.start(now_mono)
+        if doctor is not None:
+            faults = [str(r.get("fault")) for r in ((self.heartbeat.hb or {}).get("degraded_reasons") or [])
+                      if isinstance(r, dict)]
+            if doctor.due(now_mono, faults):
+                doctor.start(now_mono)
         if self.updater is not None and now_mono - self.last_update_status >= UPDATE_STATUS_EVERY_S:
             self.last_update_status = now_mono
             try:
@@ -2235,9 +2453,8 @@ class Publisher:
             self._notify(
                 f"Receiver input has been very low for {windows * window_s / 60:.0f} min "
                 f"({windows} windows{level}).\n"
-                "Check the antenna and its cable - a disconnected antenna looks like this. "
-                "A genuinely quiet location can too.",
-                "TETRA receiver hears nothing", 1)
+                "If you receive nothing, check the antenna and its cable. A quiet place can look the same.",
+                "TETRA receiver: very little signal", 1)
         elif not alarm and self.quiet_alarm:
             self._notify("Receiver input is back to a normal level.", "TETRA receiver OK", 0)
             self.quiet_alerted_at = None
@@ -2277,6 +2494,8 @@ class Publisher:
             out["link"] = self.link
         if getattr(self, "notify_state", None):
             out["notify"] = self.notify_state
+        if getattr(self, "recording_state", None):
+            out["recording"] = self.recording_state
         if self.bluetooth is not None:
             bluetooth = self.bluetooth.state(now_mono)
             if bluetooth:
@@ -2482,8 +2701,12 @@ def run_poweroff(op, pub, runner=None):
     request is refused here as well as on the server, so it cannot fire on a later drive.
     """
     op_id = op["id"]
-    age = op.get("age_s")
-    if not finite(age) or age > POWEROFF_MAX_AGE_S:
+    def too_old():
+        """Its age now: what the server gave, and all the time since the Pi asked for it."""
+        age = op.get("age_s")
+        since = time.monotonic() - op["at"] if finite(op.get("at")) else 0.0
+        return not finite(age) or age + since > POWEROFF_MAX_AGE_S
+    if too_old():
         pub.ack(op_id, "failed", "Too old; not powering off")
         return True
     # Report first: once this works there is no publisher left to report anything.
@@ -2493,6 +2716,9 @@ def run_poweroff(op, pub, runner=None):
     pub.push_now(time.monotonic())
     runner = runner or (lambda cmd: subprocess.run(cmd, capture_output=True, text=True, timeout=30))
     print("operator command: power off", flush=True)
+    if too_old():                           # the report or the log line took too long; nothing may come after this
+        pub.ack(op_id, "failed", "Too old; not powering off")
+        return True
     try:
         done = runner(POWEROFF_ARGV)
     except Exception as exc:                # noqa: BLE001 - never kill the display
@@ -2548,7 +2774,8 @@ def upload_pi_log(op, pub, cfg, opener=None, collect=collect_pi_log):
 
 
 DOCTOR_FIRST_S = 90.0       # after the publisher starts: the detector is up by then
-DOCTOR_EVERY_S = 900.0
+DOCTOR_EVERY_S = 3600.0     # 15 minutes until 1.13.4; a new fault and Check again in the app run it too
+DOCTOR_FAULT_S = 300.0      # at a new fault, but never sooner than this after the last one
 DOCTOR_LIMIT_S = 25.0
 
 
@@ -2571,6 +2798,8 @@ class Doctor:
         self.busy = False
         self.started = time.monotonic()
         self.last = None
+        self.active = set()         # the faults the detector reports now
+        self.faults = set()         # those of them a check was already made for
         self.lock = threading.Lock()
         self.waiting = []           # answers owed when the running check ends
 
@@ -2585,23 +2814,26 @@ class Doctor:
             last = (done.stderr.strip().splitlines() or ["no output"])[-1]
             raise DoctorFailed(f"exit {done.returncode}, {last}"[:120]) from None
 
-    def due(self, now):
+    def due(self, now, faults=()):
+        """Once an hour, and when the detector reports a fault the last check hadn't seen."""
+        self.active = set(faults)
+        self.faults &= self.active                  # one that went away counts again when it returns
         if self.busy:
             return False
         if self.last is None:
             return now - self.started >= DOCTOR_FIRST_S
-        return now - self.last >= DOCTOR_EVERY_S
+        return now - self.last >= (DOCTOR_FAULT_S if self.active - self.faults else DOCTOR_EVERY_S)
 
     def start(self, now, then=None):
         """Run it in the background; `then(ok, detail)` afterwards, for an op's answer. Asked while a check runs
-        (the publisher's own every 15 minutes, or another phone's), the answer waits for that check: until 1.8.0
+        (the publisher's own every hour, or another phone's), the answer waits for that check: until 1.8.0
         it was "the check is already running", a failure."""
         with self.lock:
             if then:
                 self.waiting.append(then)
             if self.busy:
                 return
-            self.busy, self.last = True, now
+            self.busy, self.last, self.faults = True, now, set(self.active)
 
         def work():
             ok, detail = False, "doctor did not run"
@@ -2616,6 +2848,8 @@ class Doctor:
             except Exception as exc:        # noqa: BLE001 - a check that fails is a detail, never a crash
                 detail = f"doctor did not run: {type(exc).__name__}"
             finally:
+                if not ok:
+                    self.faults = set()     # nothing was looked at: a fault may bring the next check forward too
                 # Everyone who asked meanwhile gets this check's answer; busy ends only with no one left.
                 while True:
                     with self.lock:
@@ -2695,6 +2929,8 @@ def run_op(op, pub, cfg, route="server"):
         return run_poweroff(op, pub)
     elif kind == "notify":
         run_notify(op, pub)
+    elif kind == "recording":
+        run_recording(op, pub)
     elif kind == "bluetooth":
         run_bluetooth(op, pub)
     elif kind == "support":

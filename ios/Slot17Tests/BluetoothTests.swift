@@ -327,4 +327,23 @@ final class BluetoothTests: XCTestCase {
         XCTAssertEqual(message.state?.bluetooth?.phonesPair, true)
         XCTAssertEqual(BluetoothWords.car(message.state?.bluetooth), "On, waiting for a phone")
     }
+
+    func testTheCardIsDrawnAgainWhenTheCarComputersReportChanges() throws {
+        func report(_ state: String, frames: Int, since: Double) throws -> BluetoothState {
+            let json = "{\"on\":true,\"state\":\"\(state)\",\"name\":\"Slot17\",\"frames\":\(frames),\"since_s\":\(since)}"
+            return try JSONDecoder().decode(BluetoothState.self, from: Data(json.utf8))
+        }
+        let waiting = BluetoothWords.shown(try report("advertising", frames: 0, since: 5), old: nil)
+        XCTAssertNotEqual(waiting, BluetoothWords.shown(try report("connected", frames: 0, since: 0), old: nil))
+        XCTAssertEqual(waiting, BluetoothWords.shown(try report("advertising", frames: 40, since: 9), old: nil), "counters draw nothing")
+        XCTAssertNotEqual(waiting, BluetoothWords.shown(try report("advertising", frames: 0, since: 5), old: "9 s ago"))
+        XCTAssertNotEqual(waiting, BluetoothWords.shown(nil, old: nil))
+    }
+
+    func testSettingUpSaysItIsDoneOnceConnected() {
+        XCTAssertEqual(BluetoothWords.afterConnecting(BluetoothWords.choose), "This phone is connected")
+        XCTAssertEqual(BluetoothWords.afterConnecting(BluetoothWords.connecting), "This phone is connected")
+        XCTAssertNil(BluetoothWords.afterConnecting(""), "nothing was being set up")
+        XCTAssertNil(BluetoothWords.afterConnecting("Waiting for the car computer…"), "a request still open")
+    }
 }

@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import sys
 import time
+import types
 import unittest
 from unittest.mock import patch
 
@@ -30,8 +31,7 @@ def wideband(channels=(104,), snr=16, seed=9, seconds=.3):
         tx = resample_poly(tx, 80, 1)[:n]
         target = 380.0125e6 + ch * 25000
         offset = target * (1 + cal * 1e-6) - 382.5e6
-        tx *= np.exp(2j * np.pi * offset * np.arange(n) / fs).astype(np.complex64)
-        iq += tx * np.sqrt(1800 * 10 ** (snr / 10) * tetra_gen.snr_bandwidth_hz() / fs)
+        tetra_gen.add_shifted(iq, tx, offset, fs, np.sqrt(1800 * 10 ** (snr / 10) * tetra_gen.snr_bandwidth_hz() / fs))
     return iq, fs
 
 
@@ -215,6 +215,60 @@ class DominantBurstTests(unittest.TestCase):
         self.assertTrue(lone[0]["coincident_channels"], "nothing else to compare with: left as it was")
 
 
+class ShownLevelTests(unittest.TestCase):
+    """The level of a burst with a click of broadband interference in it (found in review)."""
+    FRAME = .00064
+
+    def grid(self, channels=200):
+        power = np.ones((channels, 22))
+        power[100] = 10.0
+        return power, np.ones(channels)
+
+    def test_a_click_is_left_out_with_its_edges(self):
+        power, floors = self.grid()
+        power[::3, 8] *= 1000
+        power[100, 7:10] = 200.0, 6000.0, 200.0
+        self.assertEqual(pipeline.burst_peak(power, floors, 100, self.FRAME), (10.0, True))
+
+    def test_a_radios_own_rise_stays(self):
+        power, floors = self.grid()
+        power[::3, 6:14] *= 1000                                # other radios at the same moment
+        power[100, 6:14] = 100, 400, 900, 1700, 1700, 900, 400, 100
+        self.assertEqual(pipeline.burst_peak(power, floors, 100, self.FRAME), (1700.0, False))
+        power, floors = self.grid()
+        power[100, 8] = 6000.0                                  # nothing else jumps: no reason to doubt it
+        self.assertEqual(pipeline.burst_peak(power, floors, 100, self.FRAME), (6000.0, False))
+
+    def test_interference_on_the_other_stick_says_nothing(self):
+        power, floors = self.grid()
+        power[120:, 8] *= 1000
+        power[100, 8] = 6000.0
+        self.assertEqual(pipeline.burst_peak(power, floors, 100, self.FRAME, seam=110), (6000.0, False))
+
+
+class ClearFirstTests(unittest.TestCase):
+    def batch(self, clear, count=20):
+        ch = types.SimpleNamespace(frame_s=.00064, power=np.ones((200, 100)), row_for=lambda c: c)
+        items = []
+        for i in range(count):
+            row = 5 + 8 * i
+            ch.power[row, 10:32] = 100.0
+            if i not in clear:
+                ch.power[row + 1, 10:32] = 90.0
+            h = dict(tetra_channel=row, burst_intervals_s=[(10 * .00064, 32 * .00064)], proposed=i == 9)
+            items.append((h, {}, 0, 0))
+        return items, ch, np.ones(200)
+
+    def test_clear_bursts_move_up_but_not_past_the_first_few(self):
+        items, ch, floors = self.batch(clear={15, 17})
+        order = [items.index(x) for x in pipeline.clear_first(items, ch, floors)]
+        self.assertEqual(order, [0, 1, 2, 3, 4, 5, 15, 17, 6, 9, 7, 8, 10, 11, 12, 13, 14, 16, 18, 19])
+
+    def test_an_error_leaves_the_order_alone(self):
+        items, ch, _ = self.batch(clear={15})
+        self.assertIs(pipeline.clear_first(items, ch, None), items)
+
+
 class BehindAClickTests(unittest.TestCase):
     """1.13.2: a click of interference in the same window made the channel read narrow, and a clear burst went with it."""
 
@@ -231,8 +285,9 @@ class BehindAClickTests(unittest.TestCase):
     def run_window(self, iq, fs):
         ctx = watch.Ctx(stats=watch.Stats(), fs=fs, centre=382.5, dl=None, threshold_db=6.0, confirm=True, t_start=0.0,
                         trend=watch.TrendTracker(), events=[], verbose=False, notifier=None, last_confirmed_attempt={},
-                        confirm_workers=1, save_snippets=False, save_power=False)
-        with patch.object(pipeline, 'MAX_CONFIRM_SECONDS', 60.0), patch.object(pipeline, 'CONFIRM_SHARE', 200.0):
+                        confirm_workers=1, save_snippets=False)
+        ctx.hop_s = 600.0             # time enough on any computer: the image's own checks run under emulation
+        with patch.object(pipeline, 'MAX_CONFIRM_SECONDS', 600.0):
             pipeline.process_window(iq, None, len(iq), len(iq), ctx)
         return [e for e in ctx.events if e.get("tetra_channel") == 104 and "confirmed" in e]
 

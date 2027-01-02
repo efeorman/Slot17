@@ -543,10 +543,12 @@ def check_disk(p):
     if free < 0.5:
         return [("Storage", PROBLEM, f"{free:.1f} GB free{on}: full, so the detector cannot keep its status. Delete old "
                                      "folders in captures/")]
+    recorder = (_json(p.read(HEARTBEAT)) or {}).get("recorder") or {}
+    if recorder.get("recording") is False and not recorder.get("skipped_data"):
+        return [("Storage", NOTE if free < 2 else OK, f"{free:.0f} GB free{on}; recording is off, so a drive takes little room")]
     if free < 5:
         return [("Storage", PROBLEM, f"{free:.1f} GB free{on}: recording has paused. Delete old folders in captures/")]
     # Recordings the storage could not write in time this session (1.5.1 writes them in batches, one sync each).
-    recorder = (_json(p.read(HEARTBEAT)) or {}).get("recorder") or {}
     skipped = recorder.get("skipped_data") if isinstance(recorder.get("skipped_data"), int) else 0
     if skipped:
         written = recorder.get("written_data") if isinstance(recorder.get("written_data"), int) else 0
@@ -554,7 +556,7 @@ def check_disk(p):
                                   "were skipped because it could not keep up. Detection is not affected; only those "
                                   "snippets for later study are missing. A faster card (A2, U3) or an SSD keeps them all")]
     if free < 32:
-        return [("Storage", NOTE, f"{free:.0f} GB free{on}; recordings grow by several GB per hour of driving")]
+        return [("Storage", NOTE, f"{free:.0f} GB free{on}; recordings grow by about 1 GB per hour of driving")]
     return [("Storage", OK, f"{free:.0f} GB free{on}")]
 
 

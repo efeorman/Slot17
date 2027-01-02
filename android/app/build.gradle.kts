@@ -19,8 +19,9 @@ android {
         minSdk = 26
         targetSdk = 36
         // The same numbers as the iPhone app, so update notices compare against one versions.json.
-        versionCode = 35
-        versionName = "1.14.1"
+        versionCode = 40
+        versionName = "1.16.0"
+        buildConfigField("boolean", "FROM_PLAY", "false")
     }
 
     signingConfigs {
@@ -44,12 +45,21 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release")
         }
+        // For Google Play (src/play): with the page on the car's screen, without the app's own updater.
+        create("play") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+            buildConfigField("boolean", "FROM_PLAY", "true")
+        }
     }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    // The languages, one set of tables for both apps.
+    sourceSets.getByName("main").assets.srcDir(rootDir.resolve("../shared/i18n"))
 
     buildFeatures {
         compose = true
@@ -61,6 +71,8 @@ android {
         unitTests.all {
             it.systemProperty("slot17.screens", layout.buildDirectory.dir("screenshots").get().asFile.absolutePath)
             it.maxHeapSize = "2g"
+            // LanguageTest shares the languages over four classes.
+            it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 4).coerceIn(1, 4)
             // Compose's captureToImage needs Robolectric's hardware PixelCopy.
             it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
         }
@@ -91,9 +103,12 @@ dependencies {
     implementation(libs.compose.icons)
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.activity.compose)
+    implementation(libs.car.app)
+    implementation(libs.car.app.projected)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
+    testImplementation(libs.car.app.testing)
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
     debugImplementation(libs.compose.ui.test.manifest)

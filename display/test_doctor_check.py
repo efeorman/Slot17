@@ -50,6 +50,30 @@ class CarSide(unittest.TestCase):
         self.assertFalse(d.due(100.0 + pubm.DOCTOR_EVERY_S - 1))
         self.assertTrue(d.due(100.0 + pubm.DOCTOR_EVERY_S))
 
+    def test_a_new_fault_brings_it_forward_once(self):
+        d = pubm.Doctor(run=lambda: {"items": ITEMS})
+        d.last = 100.0
+        self.assertFalse(d.due(100.0 + pubm.DOCTOR_FAULT_S - 1, ["low disk"]))
+        self.assertTrue(d.due(100.0 + pubm.DOCTOR_FAULT_S, ["low disk"]))
+        d.start(500.0)                                      # any check covers what is reported then
+        self.wait(d)
+        self.assertFalse(d.due(1500.0, ["low disk"]))
+        self.assertTrue(d.due(1500.0, ["low disk", "temperature"]))
+        self.assertFalse(d.due(1600.0, []))                 # gone, and back: looked at again
+        self.assertTrue(d.due(1700.0, ["low disk"]))
+
+    def test_a_check_that_failed_covers_no_fault(self):
+        d = pubm.Doctor(run=mock.Mock(side_effect=OSError("no")))
+        d.due(100.0, ["low disk"])
+        d.start(100.0)
+        self.wait(d)
+        self.assertTrue(d.due(100.0 + pubm.DOCTOR_FAULT_S, ["low disk"]))
+
+    def wait(self, d):
+        until = time.monotonic() + 5
+        while d.busy and time.monotonic() < until:
+            time.sleep(.01)
+
     def test_sent_when_new_and_not_with_every_push(self):
         answers = []
         d = pubm.Doctor(run=lambda: {"items": ITEMS})
@@ -88,7 +112,7 @@ class CarSide(unittest.TestCase):
             return {"items": ITEMS}
         answers = []
         d = pubm.Doctor(run=slow)
-        d.start(time.monotonic())                          # the publisher's own, every 15 minutes
+        d.start(time.monotonic())                          # the publisher's own, every hour
         d.start(time.monotonic(), then=lambda ok, detail: answers.append((ok, detail)))
         d.start(time.monotonic(), then=lambda ok, detail: answers.append((ok, detail)))
         self.assertTrue(d.busy)
