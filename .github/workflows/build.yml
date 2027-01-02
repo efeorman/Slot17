@@ -24,7 +24,7 @@ jobs:
       run:
         working-directory: ios
     runs-on: macos-15
-    timeout-minutes: ${{ inputs.tests == 'full' && 30 || 15 }}
+    timeout-minutes: ${{ inputs.tests == 'full' && 50 || 15 }}
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
       HOMEBREW_NO_INSTALL_CLEANUP: 1

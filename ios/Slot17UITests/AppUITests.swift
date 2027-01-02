@@ -542,6 +542,10 @@ final class EndToEndTests: Base {
 
         // Save a recording, then the Pi's logs, from the Pi screen.
         tab("Pi")
+        // Recording is off unless someone turns it on, and the button waits for that.
+        reveal(any("setting-recording")).tap()
+        let on = expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: app.buttons["save-recording"].firstMatch)
+        XCTAssertEqual(XCTWaiter().wait(for: [on], timeout: 30), .completed, "the Pi turned recording on")
         reveal(app.buttons["save-recording"]).tap()
         shot("23-e2e-pi")
         open("logs")

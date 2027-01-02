@@ -12,8 +12,11 @@ from pathlib import Path
 import sys
 import threading
 import time
+import os
+import subprocess
 from types import SimpleNamespace
 
+os.environ["SLOT17_RECORDING_SETTINGS"] = str(Path(sys.argv[1]) / "recording.json")       # never this computer's own
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "display"))
 import display_publisher as pub  # noqa: E402
 import server as srv             # noqa: E402
@@ -51,7 +54,8 @@ def fake_run(cmd, **_):
     raise FileNotFoundError(cmd[0] if cmd else "?")
 
 
-pub.subprocess = SimpleNamespace(run=fake_run)
+pub.subprocess = SimpleNamespace(run=fake_run, SubprocessError=subprocess.SubprocessError,
+                                 TimeoutExpired=subprocess.TimeoutExpired)
 
 
 def write_heartbeat():
