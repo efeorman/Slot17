@@ -17,6 +17,7 @@ SLOT_S = 255 / SYMBOL_RATE      # exact slot duration, no accumulated rounding d
 FRAME_S = 4 * SLOT_S            # 56.667 ms - 4 slots per frame
 NUB_SYMBOLS = 231               # normal uplink burst content, of 255 in a slot
 CUB_SYMBOLS = 103               # useful CUB symbols; guard/ramp is separate
+DSB_SYMBOLS = 235               # direct-mode synchronisation burst, EN 300 396-2 table 16
 RAMP_SYMBOLS = 4                # transmitter power ramp at each end
 
 # pi/4-DQPSK phase changes per dibit, per ETSI EN 300 392-2.
@@ -48,7 +49,11 @@ def modulate(n_symbols, sps, rng, training=None):
     """pi/4-DQPSK symbols, RRC-shaped, at `sps` samples per symbol."""
     bits = rng.integers(0, 2, size=(n_symbols, 2))
     phase = 0.0
-    if training:
+    if training == "dsb":
+        from phy import DIRECT_FIELD_BITS, DIRECT_SYNC_BITS
+        for at, field in ((0, "000101000111"), (14, DIRECT_FIELD_BITS), (214, DIRECT_SYNC_BITS)):   # preamble P3 first
+            bits.reshape(-1)[at:at + len(field)] = [int(b) for b in field]
+    elif training:
         from phy import TRAINING_BITS
         word = np.array([int(b) for b in TRAINING_BITS[training]]).reshape(-1, 2)
         centre = (n_symbols - len(word)) // 2
@@ -72,8 +77,8 @@ def modulate(n_symbols, sps, rng, training=None):
 
 def burst(kind, sps, rng, training=True):
     """One shaped burst with power ramps at both ends."""
-    n = {"nub": NUB_SYMBOLS, "cub": CUB_SYMBOLS}[kind]
-    x = modulate(n, sps, rng, ("cub" if kind == "cub" else "nub1") if training else None)
+    n = {"nub": NUB_SYMBOLS, "cub": CUB_SYMBOLS, "dsb": DSB_SYMBOLS}[kind]
+    x = modulate(n, sps, rng, {"nub": "nub1"}.get(kind, kind) if training else None)
     # Separate ramps from the useful symbols, rather than shortening the data.
     x = np.pad(x, (RAMP_SYMBOLS * sps, RAMP_SYMBOLS * sps), mode="edge")
     ramp = RAMP_SYMBOLS * sps

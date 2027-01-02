@@ -93,6 +93,55 @@ def resample(x, up, down):
     return resample_poly(x, up, down) if taps is None else resample_poly(x, up, down, window=taps)
 
 
+# The direct-mode synchronisation burst (radios without a mast), EN 300 396-2 V1.4.1 table 16: 235 symbols, with a
+# training word of its own (equation 66) and, 100 symbols before it, a fixed 80-bit frequency-correction field
+# (equations 55 to 57). Both have to fit, at one and the same carrier offset. Direct-mode speech has the normal
+# training words and isn't told apart here.
+# The limits come from generated bursts only. Until saved recordings have been examined the two scores are kept on
+# a burst nothing else matched, and DIRECT_MODE = False accepts none.
+DIRECT_MODE = False
+DIRECT_SYNC_BITS = "11000001100111001110100111000001100111"
+DIRECT_FIELD_BITS = "1" * 8 + "0" * 64 + "1" * 8
+DIRECT_SYNC_LIMIT = 0.88                # as for the normal words, and no symbol errors
+DIRECT_FIELD_LIMIT = 0.70
+
+
+def _steps(bits):
+    pairs = np.fromiter((int(b) for b in bits), dtype=int).reshape(-1, 2)
+    return np.exp(1j * PHASE[pairs[:, 0] * 2 + pairs[:, 1]])
+
+
+DIRECT_SYNC, DIRECT_FIELD = _steps(DIRECT_SYNC_BITS), _steps(DIRECT_FIELD_BITS)
+
+
+def direct_sync(y, a, b):
+    """The best fit of a direct-mode synchronisation burst in matched-filter output y (SPS a symbol), for an envelope
+    from sample a to b: its scores, symbol errors, carrier offset and symbols, or None where it can't lie."""
+    best = None
+    for phase in range(SPS):
+        z = y[phase::SPS]
+        d = z[1:] * np.conj(z[:-1])
+        d /= np.maximum(np.abs(d), 1e-20)
+        # The word's first step is 11 before the burst's middle; the envelope's edges are good to +/- 12 symbols.
+        expected = int(((a + b) / 2 - phase) / SPS) - 11
+        lower, upper = max(100, expected - 12), min(len(d) - len(DIRECT_SYNC) + 1, expected + 13)
+        if upper <= lower:
+            continue
+        residual = np.lib.stride_tricks.sliding_window_view(d, len(DIRECT_SYNC))[lower:upper] * np.conj(DIRECT_SYNC)
+        means = residual.mean(axis=1)
+        ix = int(np.argmax(np.abs(means)))
+        turn = np.exp(-1j * np.angle(means[ix]))
+        at = lower + ix - 100
+        field = float(np.mean(d[at:at + len(DIRECT_FIELD)] * np.conj(DIRECT_FIELD) * turn).real)
+        sync = float(abs(means[ix]))
+        if best is None or sync + field > best["sync"] + best["field"]:
+            first, last = max(0, math.ceil((a - phase) / SPS) + 2), max(0, int((b - phase) / SPS) - 2)
+            best = {"sync": sync, "field": field, "z": z[first:last],
+                    "errors": int(np.count_nonzero(np.abs(np.angle(residual[ix] * turn)) > np.pi / 4)),
+                    "hz": float(np.angle(means[ix])) * SYMBOL_RATE / (2 * np.pi)}
+    return best
+
+
 @lru_cache(maxsize=3)
 def template(kind):
     bits = np.fromiter((int(b) for b in TRAINING_BITS[kind]), dtype=int).reshape(-1, 2)
@@ -326,6 +375,19 @@ def inspect_burst(bb, fs, start=0, stop=None):
         best["coherent_correlation"] = round(best_coh["correlation"], 4)
         best["coherent_training"] = best_coh["training"]
         best["coherent_tail_errors"] = best_coh["tail_errors"]
+    direct = direct_sync(y, a, b) if not best["accepted"] and duration >= 0.009 else None
+    if direct is not None:
+        if (DIRECT_MODE and direct["sync"] >= DIRECT_SYNC_LIMIT and direct["errors"] == 0
+                and direct["field"] >= DIRECT_FIELD_LIMIT):
+            # A rule of its own: only "standard" matches teach the receiver's frequency (autocal.py), and a radio
+            # without a mast may be 1 kHz off.
+            best_z = direct["z"]
+            best = {**empty, "accepted": True, "training": "direct_sync", "rule": "direct",
+                    "residual_offset_hz": round(direct["hz"], 1), "tail_symbols_checked": 0,
+                    "tail_symbol_errors": None, "correlation": round(direct["sync"], 4),
+                    "modulation_coherence": best["modulation_coherence"], "symbol_errors": 0}
+        best = {**best, "direct_sync": round(direct["sync"], 4), "direct_field": round(direct["field"], 4),
+                "direct_errors": direct["errors"]}
     if best["accepted"] and best_z is not None:
         try:
             carrier = carrier_frequency(best_z)
