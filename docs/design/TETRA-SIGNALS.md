@@ -130,8 +130,9 @@ you a radio exists and is registered with a mast whose cell you happen to share.
 **Direct Mode (DMO)** - radios talking to each other with no mast, used for exactly the
 roadside-check scenario people want detected - is a different standard (EN 300 396) with
 its own synchronisation, burst layout and tail positions, usually in a separate sub-band.
-We have no DMO recogniser and should not expect to detect it; but because DMO shares the
-normal training words, accidental acceptance is not mathematically excluded either.
+`phy.direct_sync` scores its synchronisation burst, but accepts none while `DIRECT_MODE` is
+off: it has only been tested on generated bursts. Direct-mode speech shares the normal training
+words, so accidental acceptance is not mathematically excluded either.
 
 ---
 
